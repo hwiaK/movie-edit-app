@@ -12,8 +12,9 @@ export function Home() {
   const [tab, setTab] = useState<'projects' | 'templates'>('projects');
   const [list, setList] = useState<ProjectInfo[]>([]);
   const [aspect, setAspect] = useState('16:9');
+  const [version, setVersion] = useState('');
   const refresh = () => window.moa.listProjects().then(setList);
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => { refresh(); window.moa.appVersion().then(setVersion); }, []);
 
   const create = () => {
     const a = ASPECTS.find((x) => x.id === aspect)!;
@@ -31,6 +32,7 @@ export function Home() {
         <button className={tab === 'projects' ? 'on' : ''} onClick={() => setTab('projects')}><Icon name="media" /> 내 프로젝트</button>
         <button className={tab === 'templates' ? 'on' : ''} onClick={() => setTab('templates')}><Icon name="template" /> 템플릿</button>
         <div className="grow" />
+        <p className="app-version">버전 {version}</p>
         <p className="privacy">모든 작업은 이 컴퓨터 안에서만 처리돼요. 영상이 어디에도 업로드되지 않아요.</p>
       </aside>
       <main className="home-main">

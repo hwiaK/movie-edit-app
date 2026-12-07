@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { buildAudioMixArgs, AudioSegment } from './audioMix';
+import { checkForUpdate, installUpdate, UpdateInfo } from './updater';
 
 // ffmpeg binary that ships with the app. When packaged, it lives outside the asar archive.
 function ffmpegPath(): string {
@@ -392,6 +393,16 @@ function registerIpc() {
   });
 
   ipcMain.handle('shell:showItem', (_e, p: string) => shell.showItemInFolder(p));
+
+  ipcMain.handle('app:version', () => app.getVersion());
+  ipcMain.handle('update:check', async () => {
+    try {
+      return await checkForUpdate();
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle('update:install', (_e, info: UpdateInfo) => installUpdate(info, win));
 }
 
 app.whenReady().then(async () => {

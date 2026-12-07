@@ -3,6 +3,7 @@ import { useStore } from './model/store';
 import { Home } from './ui/Home';
 import { Editor } from './ui/Editor';
 import { startAutosave } from './lib/persist';
+import { UpdateBanner } from './ui/UpdateBanner';
 
 export function App() {
   const screen = useStore((s) => s.screen);
@@ -11,7 +12,10 @@ export function App() {
   useEffect(() => startAutosave(), []);
   return (
     <>
-      {screen === 'home' ? <Home /> : <Editor />}
+      <div className="app-root">
+        <UpdateBanner />
+        <div className="app-body">{screen === 'home' ? <Home /> : <Editor />}</div>
+      </div>
       {toast && <div className="toast">{toast}</div>}
       {busy && (
         <div className="busy">

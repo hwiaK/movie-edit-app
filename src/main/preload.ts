@@ -35,6 +35,15 @@ const api = {
   saveText: (name: string, ext: string, text: string): Promise<boolean> => ipcRenderer.invoke('file:saveText', name, ext, text),
   openText: (ext: string): Promise<string | null> => ipcRenderer.invoke('file:openText', ext),
   showItem: (p: string) => ipcRenderer.invoke('shell:showItem', p),
+  appVersion: (): Promise<string> => ipcRenderer.invoke('app:version'),
+  checkUpdate: (): Promise<{ version: string; notes: string; pageUrl: string; assetUrl: string | null; assetName: string | null } | null> =>
+    ipcRenderer.invoke('update:check'),
+  installUpdate: (info: unknown): Promise<string> => ipcRenderer.invoke('update:install', info),
+  onUpdateProgress: (cb: (p: number) => void) => {
+    const fn = (_: unknown, p: number) => cb(p);
+    ipcRenderer.on('update:progress', fn);
+    return () => ipcRenderer.removeListener('update:progress', fn);
+  },
   pathForFile: (f: File): string => webUtils.getPathForFile(f),
   platform: process.platform,
 };
