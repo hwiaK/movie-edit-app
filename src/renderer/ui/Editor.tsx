@@ -11,6 +11,7 @@ import {
 } from '../lib/actions';
 import { projectDuration } from '../model/defaults';
 import { saveNow } from '../lib/persist';
+import { isTextEditing } from '../lib/keys';
 
 export function Editor() {
   const project = useStore((s) => s.project!);
@@ -29,19 +30,15 @@ export function Editor() {
   useEffect(() => {
     // Shortcuts follow CapCut (desktop) and Final Cut Pro; Cmd on Mac = Ctrl on Windows.
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement).tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (isTextEditing(e.target)) return;
       const s = useStore.getState();
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
       const fps = s.project!.fps;
       const handled = () => e.preventDefault();
       if (e.code === 'Space') { handled(); s.setPlaying(!s.playing); }
-      else if (mod && k === 'z' && !e.shiftKey) { handled(); s.undo(); }
-      else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { handled(); s.redo(); }
-      else if (mod && k === 'c') copySelected();
-      else if (mod && k === 'x') cutSelected();
-      else if (mod && k === 'v') paste();
+      // Cmd/Ctrl+Z, C, X, V come through the app menu (see App.tsx) so they also work in text fields
+      else if (mod && k === 'y') { handled(); s.redo(); }
       else if (mod && k === 'd') { handled(); duplicateSelected(); }
       else if (mod && k === 's') { handled(); saveNow(); }
       else if (mod && k === 'b') { handled(); splitAtPlayhead(); }

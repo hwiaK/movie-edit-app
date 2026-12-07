@@ -16,7 +16,7 @@ import { previewCanvasRef } from './Preview';
 
 const HEAD_W = 132;
 const RULER_H = 26;
-const ROW_H: Record<Track['kind'], number> = { video: 60, audio: 44, text: 30, sticker: 30, effect: 28 };
+const ROW_H: Record<Track['kind'], number> = { video: 72, audio: 44, text: 30, sticker: 30, effect: 28 };
 
 function displayOrder(p: Project) {
   const visual = p.tracks.filter((t) => t.kind !== 'audio').reverse();
@@ -25,7 +25,7 @@ function displayOrder(p: Project) {
 }
 
 // ---------- waveform ----------
-function Waveform({ media, clip, zoom }: { media: Media; clip: Clip; zoom: number }) {
+function Waveform({ media, clip, zoom, height = 40 }: { media: Media; clip: Clip; zoom: number; height?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [, force] = useState(0);
   useEffect(() => { const off = onWaveformReady(() => force((x) => x + 1)); return () => { off(); }; }, []);
@@ -35,20 +35,20 @@ function Waveform({ media, clip, zoom }: { media: Media; clip: Clip; zoom: numbe
     if (!c) return;
     const peaks = getPeaks(media);
     c.width = width;
-    c.height = 40;
+    c.height = height;
     const ctx = c.getContext('2d')!;
-    ctx.clearRect(0, 0, width, 40);
+    ctx.clearRect(0, 0, width, height);
     if (!peaks) return;
-    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
     for (let x = 0; x < width; x++) {
       const st = clip.in + (x / zoom) * clip.speed;
       const i = Math.floor(st * PEAKS_PER_SEC);
       const v = (peaks[i] ?? 0) * Math.min(2, clip.volume);
-      const h = Math.max(1, v * 36);
-      ctx.fillRect(x, 20 - h / 2, 1, h);
+      const h = Math.max(1, Math.min(1, v) * (height - 4));
+      ctx.fillRect(x, height / 2 - h / 2, 1, h);
     }
   });
-  return <canvas ref={ref} className="wave" style={{ width }} />;
+  return <canvas ref={ref} className="wave" style={{ width, height }} />;
 }
 
 // ---------- clip ----------
@@ -74,7 +74,7 @@ function ClipView({
         : m?.name ?? '';
   return (
     <div
-      className={`clip clip-${kind} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
+      className={`clip clip-${kind} ${kind === 'video' && m?.hasAudio ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
       style={{
         left: HEAD_W + clip.start * zoom,
         width: Math.max(4, clip.duration * zoom),
@@ -84,6 +84,7 @@ function ClipView({
       data-clip={clip.id}
     >
       {kind === 'audio' && m && <Waveform media={m} clip={clip} zoom={zoom} />}
+      {kind === 'video' && m?.hasAudio && <div className="clip-wave"><Waveform media={m} clip={clip} zoom={zoom} height={20} /></div>}
       <div className="clip-label">
         {kind === 'text' && <Icon name="text" size={12} />}
         {kind === 'effect' && <Icon name="effect" size={12} />}
@@ -192,6 +193,7 @@ export function Timeline() {
   const onClipDown = (e: React.PointerEvent, clip: Clip, track: Track, mode: 'move' | 'left' | 'right') => {
     if (e.button !== 0) return;
     e.preventDefault();
+    (document.activeElement as HTMLElement | null)?.blur?.();
     select(clip.id);
     if (track.locked) return;
     const x0 = e.clientX;

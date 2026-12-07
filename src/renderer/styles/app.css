@@ -314,3 +314,6 @@ kbd { background: var(--panel-3); border-radius: 4px; padding: 1px 5px; font-siz
 .update-banner .err { color: #ff8787; }
 .mini-progress { width: 200px; height: 6px; margin: 0; }
 .app-version { color: var(--muted); font-size: 11px; padding: 0 8px 8px; }
+.clip-wave { position: absolute; left: 0; right: 0; bottom: 0; height: 22px; background: rgba(10, 30, 26, 0.75); pointer-events: none; overflow: hidden; }
+.clip-wave .wave { bottom: 1px; }
+.clip-video.has-wave { background-size: auto calc(100% - 22px); background-position: 0 0; }

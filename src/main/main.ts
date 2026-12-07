@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron';
 import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -79,6 +79,38 @@ async function serveFile(request: Request): Promise<Response> {
 }
 
 let win: BrowserWindow | null = null;
+
+/**
+ * Our own menu: the default Electron menu grabs keys like Cmd+Z / Cmd+= / Cmd+R before the editor sees them.
+ * Edit commands are forwarded to the page, which applies them to a text field or to the timeline.
+ */
+function buildMenu() {
+  const forward = (cmd: string) => () => win?.webContents.send('menu:command', cmd);
+  const edit: Electron.MenuItemConstructorOptions = {
+    label: '편집',
+    submenu: [
+      { label: '실행 취소', accelerator: 'CmdOrCtrl+Z', click: forward('undo') },
+      { label: '다시 실행', accelerator: 'Shift+CmdOrCtrl+Z', click: forward('redo') },
+      { type: 'separator' },
+      { label: '잘라내기', accelerator: 'CmdOrCtrl+X', click: forward('cut') },
+      { label: '복사', accelerator: 'CmdOrCtrl+C', click: forward('copy') },
+      { label: '붙여넣기', accelerator: 'CmdOrCtrl+V', click: forward('paste') },
+      { label: '모두 선택', accelerator: 'CmdOrCtrl+A', click: forward('selectAll') },
+    ],
+  };
+  const template: Electron.MenuItemConstructorOptions[] = [];
+  if (process.platform === 'darwin') {
+    template.push({
+      label: app.name,
+      submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }],
+    });
+  }
+  template.push(edit, {
+    label: '창',
+    submenu: [{ role: 'minimize' }, { role: 'togglefullscreen' }, ...(process.platform === 'darwin' ? [{ role: 'close' } as const] : [])],
+  });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
 
 function createWindow() {
   win = new BrowserWindow({
@@ -220,6 +252,39 @@ function registerIpc() {
     if (r.code !== 0) throw new Error('되감기 실패: ' + r.stderr.slice(-400));
     await fsp.rename(out + '.part.mp4', out);
     return out;
+  });
+
+  // Audio waveform peaks (50 per second), computed with ffmpeg so any video/audio format works.
+  ipcMain.handle('media:peaks', async (_e, file: string) => {
+    const st = await fsp.stat(file);
+    const cacheFile = path.join(dirs.cache(), `peaks-${hashKey(file, st.size, st.mtimeMs)}.bin`);
+    if (fs.existsSync(cacheFile)) {
+      const b = await fsp.readFile(cacheFile);
+      return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+    }
+    const RATE = 4000, PER = 80; // 4000 samples/s -> 50 peaks/s
+    const peaks: number[] = [];
+    let carry: Buffer = Buffer.alloc(0);
+    let cur = 0, n = 0;
+    await new Promise<void>((resolve) => {
+      const p = spawn(ffmpegPath(), ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', 'pipe:1'], { windowsHide: true });
+      p.stdout.on('data', (chunk: Buffer) => {
+        const buf = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+        const usable = buf.length - (buf.length % 2);
+        for (let i = 0; i < usable; i += 2) {
+          const v = Math.abs(buf.readInt16LE(i));
+          if (v > cur) cur = v;
+          if (++n === PER) { peaks.push(Math.min(255, Math.round((cur / 32768) * 255))); cur = 0; n = 0; }
+        }
+        carry = buf.subarray(usable);
+      });
+      p.stderr.on('data', () => {});
+      p.on('close', () => resolve());
+      p.on('error', () => resolve());
+    });
+    const out = Buffer.from(peaks);
+    await fsp.writeFile(cacheFile, out).catch(() => {});
+    return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
   });
 
   ipcMain.handle('media:writeBinary', async (_e, name: string, data: ArrayBuffer) => {
@@ -409,6 +474,7 @@ app.whenReady().then(async () => {
   await ensureDirs();
   protocol.handle('moa', serveFile);
   registerIpc();
+  buildMenu();
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

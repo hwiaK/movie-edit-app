@@ -9,7 +9,7 @@ const api = {
   onProxyProgress: (cb: (p: { file: string; progress: number }) => void) => {
     const fn = (_: unknown, p: { file: string; progress: number }) => cb(p);
     ipcRenderer.on('media:proxyProgress', fn);
-    return () => ipcRenderer.removeListener('media:proxyProgress', fn);
+    return () => { ipcRenderer.removeListener('media:proxyProgress', fn); };
   },
 
   saveExportDialog: (name: string): Promise<string | null> => ipcRenderer.invoke('dialog:saveExport', name),
@@ -42,7 +42,13 @@ const api = {
   onUpdateProgress: (cb: (p: number) => void) => {
     const fn = (_: unknown, p: number) => cb(p);
     ipcRenderer.on('update:progress', fn);
-    return () => ipcRenderer.removeListener('update:progress', fn);
+    return () => { ipcRenderer.removeListener('update:progress', fn); };
+  },
+  peaks: (file: string): Promise<Uint8Array> => ipcRenderer.invoke('media:peaks', file),
+  onMenuCommand: (cb: (cmd: string) => void) => {
+    const fn = (_: unknown, cmd: string) => cb(cmd);
+    ipcRenderer.on('menu:command', fn);
+    return () => { ipcRenderer.removeListener('menu:command', fn); };
   },
   pathForFile: (f: File): string => webUtils.getPathForFile(f),
   platform: process.platform,
