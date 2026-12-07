@@ -51,6 +51,7 @@ const RELEASE = 8; // seconds: release clips this far away
 /** Keeps <video>/<audio> elements in sync with the playhead for real-time preview. */
 export class PreviewSources implements SourceProvider {
   private videos = new Map<string, HTMLVideoElement>();
+  private hasFrame = new WeakSet<HTMLMediaElement>();
   private audios = new Map<string, HTMLAudioElement>();
   readonly images = new ImageCache();
   private project: Project | null = null;
@@ -73,7 +74,8 @@ export class PreviewSources implements SourceProvider {
     if (m.kind === 'image') return this.images.get(mediaUrl(m.playPath));
     if (m.kind !== 'video') return null;
     const v = this.videos.get(clip.id);
-    if (!v || v.readyState < 2 || !v.videoWidth) return null;
+    // while a video seeks its readyState drops, but it still holds the last frame: keep drawing it (no black flashes)
+    if (!v || !v.videoWidth || !this.hasFrame.has(v)) return null;
     return { img: v, w: v.videoWidth, h: v.videoHeight };
   }
 
@@ -81,7 +83,7 @@ export class PreviewSources implements SourceProvider {
     el.preload = 'auto';
     el.crossOrigin = 'anonymous';
     el.src = mediaUrl(m.playPath);
-    el.addEventListener('loadeddata', () => this.onUpdate());
+    el.addEventListener('loadeddata', () => { this.hasFrame.add(el); this.onUpdate(); });
     el.addEventListener('seeked', () => this.onUpdate());
     el.addEventListener('error', () => this.onMediaError(m));
     return el;

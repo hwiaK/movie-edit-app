@@ -5,7 +5,7 @@ import { projectDuration, EFFECTS } from '../model/defaults';
 import { STICKERS } from '../model/stickers';
 
 const STICKER_NAME = (id: string) => STICKERS.find((s) => s.id === id)?.name ?? '스티커';
-import { findClip, maxDuration, MIN_CLIP, prevAdjacent, resolveOverlaps, snap, snapPoints, sortTrack } from '../model/ops';
+import { closeGaps, findClip, maxDuration, MIN_CLIP, prevAdjacent, resolveOverlaps, snap, snapPoints, sortTrack } from '../model/ops';
 import { fmtTime } from '../lib/util';
 import { getPeaks, onWaveformReady, PEAKS_PER_SEC } from '../lib/waveform';
 import {
@@ -139,20 +139,28 @@ export function Timeline() {
   const past = useStore((s) => s.past.length);
   const future = useStore((s) => s.future.length);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [snapOn, setSnapOn] = useState(true);
+  const snapOn = useStore((s) => s.snapOn);
+  const setSnapOn = useStore((s) => s.setSnap);
+  const fitTick = useStore((s) => s.fitTick);
   const [dropRow, setDropRow] = useState<string | null>(null);
   const rows = displayOrder(project);
   const duration = projectDuration(project);
   const [viewW, setViewW] = useState(800);
+  const [viewH, setViewH] = useState(300);
 
   useEffect(() => {
     const el = scrollRef.current!;
-    const ro = new ResizeObserver(() => setViewW(el.clientWidth - HEAD_W));
+    const ro = new ResizeObserver(() => { setViewW(el.clientWidth - HEAD_W); setViewH(el.clientHeight); });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  useEffect(() => { if (fitTick) setZoom(viewW / Math.max(5, duration + 2)); }, [fitTick]);
   const contentW = Math.max(viewW, (duration + 20) * zoom);
-  const totalH = RULER_H + rows.reduce((s, r) => s + ROW_H[r.kind] + 4, 0) + 60;
+  // keep the main track around the middle of the timeline, like Final Cut / CapCut
+  const mainTrack = project.tracks.find((t) => t.kind === 'video');
+  const aboveMain = rows.slice(0, rows.indexOf(mainTrack!)).reduce((s, r) => s + ROW_H[r.kind] + 8, 0);
+  const spacerH = Math.max(36, Math.round(viewH * 0.4) - RULER_H - aboveMain);
+  const totalH = RULER_H + spacerH + rows.reduce((s, r) => s + ROW_H[r.kind] + 8, 0) + 60;
 
   // keep the playhead visible while playing
   useEffect(
@@ -242,13 +250,22 @@ export function Timeline() {
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
-      if (moved) update((p) => { const f = findClip(p, clip.id); if (f) resolveOverlaps(f.track, clip.id); }, false);
+      if (moved)
+        update((p) => {
+          const f = findClip(p, clip.id);
+          if (!f) return;
+          if (f.track === p.tracks.find((t) => t.kind === 'video')) {
+            // magnetic main track: reorder by position and close gaps
+            sortTrack(f.track);
+            closeGaps(f.track);
+          } else resolveOverlaps(f.track, clip.id);
+        }, false);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
 
-  const onRowDrop = async (e: React.DragEvent, track: Track | null) => {
+  const onRowDrop = async (e: React.DragEvent, track: Track | null, overlay = false) => {
     e.preventDefault();
     setDropRow(null);
     const t = timeAt(e.clientX);
@@ -264,8 +281,11 @@ export function Timeline() {
     let at = t;
     for (const m of list) {
       const ok = track && (m.kind === 'audio' ? track.kind === 'audio' : track.kind === 'video');
-      addMediaToTimeline(m, at, ok ? track!.id : undefined);
-      at += m.kind === 'image' ? 4 : m.duration;
+      addMediaToTimeline(m, at, ok ? track!.id : undefined, overlay && m.kind !== 'audio');
+      const added = findClip(useStore.getState().project!, useStore.getState().selectedId);
+      at = added ? added.clip.start + added.clip.duration : at + (m.kind === 'image' ? 4 : m.duration);
+      overlay = false;
+      if (added && m.kind !== 'audio') track = added.track;
     }
   };
 
@@ -289,7 +309,7 @@ export function Timeline() {
         <button className="icon-btn" title="실행 취소 (Ctrl+Z)" disabled={!past} onClick={undo}><Icon name="undo" /></button>
         <button className="icon-btn" title="다시 실행 (Ctrl+Shift+Z)" disabled={!future} onClick={redo}><Icon name="redo" /></button>
         <span className="sep" />
-        <button className="tool-btn" title="자르기 (S)" onClick={splitAtPlayhead}><Icon name="split" /> 분할</button>
+        <button className="tool-btn" title="분할 (Ctrl/⌘ B)" onClick={splitAtPlayhead}><Icon name="split" /> 분할</button>
         <button className="tool-btn" title="삭제 (Delete)" disabled={!sel} onClick={() => deleteSelected()}><Icon name="trash" /> 삭제</button>
         <button className="tool-btn" title="복제 (Ctrl+D)" disabled={!sel} onClick={duplicateSelected}><Icon name="copy" /> 복제</button>
         {selMedia?.kind === 'video' && sel?.track.kind === 'video' && (
@@ -300,20 +320,31 @@ export function Timeline() {
           </>
         )}
         <span className="grow" />
-        <button className={`icon-btn ${snapOn ? 'on' : ''}`} title="자석 (붙이기)" onClick={() => setSnapOn(!snapOn)}><Icon name="magnet" /></button>
-        <button className="icon-btn" title="축소" onClick={() => setZoom(zoom / 1.4)}><Icon name="zoomOut" /></button>
+        <button className={`icon-btn ${snapOn ? 'on' : ''}`} title="자석 (N)" onClick={() => setSnapOn(!snapOn)}><Icon name="magnet" /></button>
+        <button className="icon-btn" title="축소 (Ctrl/⌘ -)" onClick={() => setZoom(zoom / 1.4)}><Icon name="zoomOut" /></button>
         <input className="zoom" type="range" min={Math.log(4)} max={Math.log(600)} step={0.01} value={Math.log(zoom)} onChange={(e) => setZoom(Math.exp(+e.target.value))} />
-        <button className="icon-btn" title="확대" onClick={() => setZoom(zoom * 1.4)}><Icon name="zoomIn" /></button>
-        <button className="tool-btn" title="전체 보기" onClick={() => setZoom(viewW / Math.max(5, duration + 2))}>맞춤</button>
+        <button className="icon-btn" title="확대 (Ctrl/⌘ =)" onClick={() => setZoom(zoom * 1.4)}><Icon name="zoomIn" /></button>
+        <button className="tool-btn" title="전체 보기 (Shift+Z)" onClick={() => setZoom(viewW / Math.max(5, duration + 2))}>맞춤</button>
       </div>
       <div className="tl-scroll" ref={scrollRef} onWheel={onWheel}>
         <div className="tl-content" style={{ width: contentW + HEAD_W, height: totalH }}>
           <Ruler zoom={zoom} width={contentW} onScrub={onScrub} />
+          <div
+            className={`tl-row spacer-row ${dropRow === 'above' ? 'drop' : ''}`}
+            style={{ height: spacerH }}
+            onPointerDown={(e) => { if (!(e.target as HTMLElement).closest('.track-head')) { select(null); onScrub(e); } }}
+            onDragOver={(e) => { e.preventDefault(); setDropRow('above'); }}
+            onDragLeave={() => setDropRow(null)}
+            onDrop={(e) => onRowDrop(e, null, true)}
+          >
+            <div className="track-head" style={{ width: HEAD_W }} />
+            {dropRow === 'above' && <div className="row-hint" style={{ left: HEAD_W + 12, top: 'auto', bottom: 4, transform: 'none' }}>여기에 놓으면 메인 영상 위에 겹쳐요 (오버레이)</div>}
+          </div>
           {rows.map((track) => (
             <div
               key={track.id}
-              className={`tl-row row-${track.kind} ${dropRow === track.id ? 'drop' : ''} ${track.hidden ? 'hidden-track' : ''}`}
-              style={{ height: ROW_H[track.kind] }}
+              className={`tl-row row-${track.kind} ${track === mainTrack ? "main-row" : ""} ${dropRow === track.id ? 'drop' : ''} ${track.hidden ? 'hidden-track' : ''}`}
+              style={{ height: ROW_H[track.kind], marginTop: 4, marginBottom: 4 }}
               data-track={track.id}
               onPointerDown={(e) => {
                 if ((e.target as HTMLElement).closest('.clip,.track-head,.tr-btn')) return;
@@ -355,7 +386,7 @@ export function Timeline() {
                   ) : null,
                 )}
               {track.kind === 'video' && track.clips.length === 0 && (
-                <div className="row-hint" style={{ left: HEAD_W + 12 }}>사진이나 영상을 여기로 끌어오세요</div>
+                <div className="row-hint" style={{ left: HEAD_W + 12 }}>메인 트랙: 사진이나 영상을 여기로 끌어오세요</div>
               )}
             </div>
           ))}

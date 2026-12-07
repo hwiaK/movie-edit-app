@@ -249,7 +249,9 @@ kbd { background: var(--panel-3); border-radius: 4px; padding: 1px 5px; font-siz
 .tick { position: absolute; bottom: 0; width: 1px; height: 5px; background: #4a4860; }
 .tick.major { height: 10px; background: #6b6982; }
 .tick span { position: absolute; left: 4px; bottom: 9px; font-size: 10px; color: var(--muted); white-space: nowrap; }
-.tl-row { position: relative; margin: 4px 0; }
+.tl-row { position: relative; margin: 0; }
+.spacer-row { margin: 0 !important; }
+.row-video:last-of-type {}
 .tl-row.drop { background: rgba(255, 122, 89, 0.08); }
 .tl-row.hidden-track .clip { opacity: 0.35; }
 .track-head {
@@ -302,3 +304,7 @@ kbd { background: var(--panel-3); border-radius: 4px; padding: 1px 5px; font-siz
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: #34334a; border-radius: 6px; border: 2px solid var(--panel); }
 ::-webkit-scrollbar-corner { background: transparent; }
+.ratio-pick { display: inline-flex; align-items: center; gap: 6px; background: var(--panel-3); border-radius: 8px; padding: 0 0 0 8px; color: var(--text); }
+.ratio-pick select { background: transparent; border: none; padding: 6px 6px 6px 0; font-size: 12px; }
+.tc-right { width: 220px; }
+.tl-row.row-video.main-row { background: rgba(255,255,255,0.025); }

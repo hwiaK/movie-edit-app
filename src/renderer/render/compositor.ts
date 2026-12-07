@@ -133,7 +133,8 @@ function applyAnim(m: Mods, type: string, q: number, entering: boolean) {
     case 'slide-up': m.dy += (entering ? 1 : -1) * away * 0.5; m.alpha *= q; break;
     case 'slide-down': m.dy += (entering ? -1 : 1) * away * 0.5; m.alpha *= q; break;
     case 'spin': m.rotation += away * (entering ? -180 : 180); m.scale *= Math.max(0.001, e); m.alpha *= q; break;
-    case 'blur': m.blur += away * 40; m.alpha *= Math.min(1, q * 1.5); break;
+    // un-blur without fading through black; a slight zoom hides the soft edges blur creates
+    case 'blur': m.blur += away * 40; m.scale *= 1 + away * 0.06; break;
     case 'typewriter': m.chars = q; break;
   }
 }
@@ -368,8 +369,8 @@ function drawTransition(
     case 'slide-left': A({ dx: -p }); B({ dx: 1 - p }); break;
     case 'slide-up': A({ dy: -p }); B({ dy: 1 - p }); break;
     case 'cover-left': A({}); B({ dx: 1 - p }); break;
-    case 'zoom-in': A({ scale: 1 + p * 0.6, alpha: 1 - p }); B({ scale: lerp(0.8, 1, p), alpha: p }); break;
-    case 'zoom-out': A({ scale: 1 - p * 0.3, alpha: 1 - p }); B({ scale: lerp(1.4, 1, p), alpha: p }); break;
+    case 'zoom-in': A({ scale: 1 + p * 0.6 }); B({ scale: lerp(0.8, 1, p), alpha: p }); break;
+    case 'zoom-out': A({ scale: 1 + p * 0.1 }); B({ scale: lerp(1.4, 1, p), alpha: p }); break;
     case 'wipe-right':
       A({});
       B({ clipPath: (c) => { c.beginPath(); c.rect(0, 0, W * p, H); } });
@@ -378,7 +379,7 @@ function drawTransition(
       A({});
       B({ clipPath: (c) => { c.beginPath(); c.arc(W / 2, H / 2, Math.hypot(W, H) * 0.5 * p + 0.5, 0, Math.PI * 2); } });
       break;
-    case 'blur': A({ blur: p * 40, alpha: 1 - p }); B({ blur: (1 - p) * 40, alpha: p }); break;
+    case 'blur': A({ blur: p * 40, scale: 1 + p * 0.06 }); B({ blur: (1 - p) * 40, scale: 1 + (1 - p) * 0.06, alpha: p }); break;
     case 'spin': A({ rotation: p * 120, scale: 1 - p * 0.5, alpha: 1 - p }); B({ rotation: (p - 1) * 120, scale: lerp(0.5, 1, p), alpha: p }); break;
     case 'fade':
     default:

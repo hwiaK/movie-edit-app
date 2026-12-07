@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from '../model/store';
 import { Box, renderFrame } from '../render/compositor';
 import { PreviewSources } from '../render/previewSources';
-import { projectDuration } from '../model/defaults';
+import { ASPECTS, projectDuration } from '../model/defaults';
 import { findClip } from '../model/ops';
 import { fmtTime } from '../lib/util';
 import { setAnimProp } from '../lib/actions';
@@ -223,7 +223,21 @@ export function Preview() {
           <button className="play-btn" title="재생/정지 (Space)" onClick={() => setPlaying(!playing)}><Icon name={playing ? 'pause' : 'play'} size={20} /></button>
           <button className="icon-btn" title="다음 프레임 (→)" onClick={() => setTime(time + 1 / project.fps)}><Icon name="nextFrame" /></button>
         </div>
-        <span className="tc-right">{project.width}×{project.height}</span>
+        <span className="tc-right">
+          <label className="ratio-pick" title="화면 비율 (언제든 바꿀 수 있어요)">
+            <Icon name="ratio" size={15} />
+            <select
+              value={ASPECTS.find((a) => Math.abs(a.w / a.h - project.width / project.height) < 0.01)?.id ?? 'custom'}
+              onChange={(e) => {
+                const a = ASPECTS.find((x) => x.id === e.target.value);
+                if (a) useStore.getState().update((p) => { p.width = a.w; p.height = a.h; });
+              }}
+            >
+              {ASPECTS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+              {!ASPECTS.some((a) => Math.abs(a.w / a.h - project.width / project.height) < 0.01) && <option value="custom">{project.width}×{project.height}</option>}
+            </select>
+          </label>
+        </span>
       </div>
     </div>
   );

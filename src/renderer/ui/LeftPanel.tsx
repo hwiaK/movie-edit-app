@@ -162,7 +162,10 @@ function EffectTab() {
 }
 
 function TransitionTab() {
-  const sel = useStore((s) => (s.project ? findClip(s.project, s.selectedId) : null));
+  // select stable references only (a fresh object each time would re-render forever)
+  const project = useStore((s) => s.project);
+  const selectedId = useStore((s) => s.selectedId);
+  const sel = project ? findClip(project, selectedId) : null;
   const current = sel?.clip.transition?.type ?? null;
   return (
     <div>
@@ -186,7 +189,10 @@ function TransitionTab() {
 }
 
 function FilterTab() {
-  const sel = useStore((s) => (s.project ? findClip(s.project, s.selectedId) : null));
+  // select stable references only (a fresh object each time would re-render forever)
+  const project = useStore((s) => s.project);
+  const selectedId = useStore((s) => s.selectedId);
+  const sel = project ? findClip(project, selectedId) : null;
   const current = sel?.clip.filter.preset ?? null;
   return (
     <div>

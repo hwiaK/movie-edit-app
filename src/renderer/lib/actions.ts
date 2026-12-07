@@ -2,7 +2,7 @@ import { useStore } from '../model/store';
 import { AnimProp, Clip, Media, Project } from '../model/types';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
 import {
-  addTrack, clipForMedia, findClip, freeTrack, mediaOf, prevAdjacent, removeClip, resolveOverlaps, splitClip, trackEnd, trackFor,
+  addTrack, clipForMedia, closeGaps, findClip, freeTrack, mediaOf, prevAdjacent, removeClip, resolveOverlaps, splitClip, trackEnd, trackFor,
 } from '../model/ops';
 import { uid } from './util';
 import { importFiles } from './mediaImport';
@@ -18,8 +18,12 @@ export async function importMedia(paths?: string[]) {
   return media;
 }
 
-/** adds media to the timeline the way users expect: visuals on the main track at the playhead, audio below */
-export function addMediaToTimeline(m: Media, at?: number, trackId?: string) {
+/**
+ * adds media to the timeline the way users expect:
+ * visuals go on the magnetic main track (no gaps) unless dropped on an overlay track or the empty area above it,
+ * audio goes on an audio track under the main track.
+ */
+export function addMediaToTimeline(m: Media, at?: number, trackId?: string, newOverlay = false) {
   const { time } = S();
   let newId = '';
   S().update((p) => {
@@ -32,15 +36,28 @@ export function addMediaToTimeline(m: Media, at?: number, trackId?: string) {
       newId = c.id;
       return;
     }
-    const main = trackFor(p, 'video', trackId);
-    let start = at ?? Math.min(time, trackEnd(main));
-    // inserting inside an existing clip: split it so the new clip goes in between
-    const hit = main.clips.find((c) => start > c.start + 0.05 && start < c.start + c.duration - 0.05);
-    if (hit && at === undefined) splitClip(p, hit.id, start);
-    else if (hit) start = hit.start + hit.duration;
-    const c = clipForMedia(m, start);
-    main.clips.push(c);
-    resolveOverlaps(main, c.id);
+    const main = trackFor(p, 'video');
+    const target = newOverlay ? addTrack(p, 'video', '오버레이') : trackFor(p, 'video', trackId);
+    const c = clipForMedia(m, 0);
+    if (target === main) {
+      // magnetic main track: snap to the nearest cut, never leave a gap
+      const want = at ?? time;
+      const hit = main.clips.find((x) => want > x.start + 0.05 && want < x.start + x.duration - 0.05);
+      let start: number;
+      if (hit && at === undefined) {
+        splitClip(p, hit.id, want);
+        start = want;
+      } else if (hit) start = want - hit.start < hit.duration / 2 ? hit.start : hit.start + hit.duration;
+      else start = Math.min(want, trackEnd(main));
+      c.start = start;
+      main.clips.push(c);
+      resolveOverlaps(main, c.id);
+      closeGaps(main);
+    } else {
+      c.start = at ?? time;
+      target.clips.push(c);
+      resolveOverlaps(target, c.id);
+    }
     newId = c.id;
   });
   S().select(newId);
@@ -410,4 +427,58 @@ export async function toggleRecording(): Promise<boolean> {
 
 export function totalDuration(p: Project | null) {
   return p ? projectDuration(p) : 0;
+}
+
+/** CapCut Q/W, Final Cut Option-[ / Option-]: cut away the part of the selected clip before/after the playhead */
+export function trimToPlayhead(side: 'left' | 'right') {
+  const { project, selectedId, time } = S();
+  if (!project) return;
+  let f = findClip(project, selectedId);
+  if (!f || time <= f.clip.start || time >= f.clip.start + f.clip.duration) {
+    const main = project.tracks.find((t) => t.kind === 'video');
+    const c = main?.clips.find((x) => time > x.start && time < x.start + x.duration);
+    f = c ? findClip(project, c.id) : null;
+  }
+  if (!f) return S().showToast('재생 위치에 자를 클립이 없어요');
+  const id = f.clip.id;
+  S().update((p) => {
+    const ff = findClip(p, id)!;
+    const c = ff.clip;
+    const isMain = ff.track === p.tracks.find((t) => t.kind === 'video');
+    const lt = time - c.start;
+    if (side === 'left') {
+      if (c.mediaId) c.in += lt * c.speed;
+      c.duration -= lt;
+      for (const k of Object.keys(c.keyframes) as (keyof Clip['keyframes'])[]) {
+        c.keyframes[k] = c.keyframes[k]!.map((x) => ({ ...x, t: x.t - lt })).filter((x) => x.t >= 0);
+      }
+      c.transition = undefined;
+      if (isMain) {
+        // magnetic main track: close the gap
+        for (const o of ff.track.clips) if (o.start > c.start) o.start -= lt;
+      } else c.start = time;
+    } else {
+      const removed = c.duration - lt;
+      c.duration = lt;
+      if (isMain) for (const o of ff.track.clips) if (o !== c && o.start > c.start) o.start -= removed;
+    }
+  });
+  if (side === 'left') S().setTime(findClip(S().project!, id)!.clip.start);
+}
+
+/** jump the playhead to the previous/next cut on any track (Up/Down arrows) */
+export function jumpToEdit(dir: -1 | 1) {
+  const { project, time } = S();
+  if (!project) return;
+  const pts = new Set<number>([0]);
+  for (const t of project.tracks) for (const c of t.clips) { pts.add(c.start); pts.add(c.start + c.duration); }
+  const sorted = [...pts].sort((a, b) => a - b);
+  const eps = 1e-3;
+  const target = dir > 0 ? sorted.find((x) => x > time + eps) : [...sorted].reverse().find((x) => x < time - eps);
+  if (target !== undefined) S().setTime(target);
+}
+
+export function cutSelected() {
+  copySelected();
+  deleteSelected();
 }

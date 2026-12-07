@@ -291,14 +291,16 @@ function ProjectSection({ project }: { project: Project }) {
       <p className="hint">클립을 선택하면 여기에서 크기, 색, 속도, 애니메이션 등을 바꿀 수 있어요.</p>
       <div className="shortcuts">
         <h4>단축키</h4>
+        <p className="hint">캡컷·파이널컷과 같은 키예요. 맥은 ⌘, 윈도우는 Ctrl.</p>
         <ul>
-          <li><kbd>Space</kbd> 재생/정지</li>
-          <li><kbd>S</kbd> 또는 <kbd>Ctrl+B</kbd> 분할</li>
-          <li><kbd>Delete</kbd> 삭제</li>
-          <li><kbd>Ctrl+Z</kbd> 실행 취소 · <kbd>Ctrl+Shift+Z</kbd> 다시</li>
-          <li><kbd>Ctrl+C</kbd>/<kbd>V</kbd> 복사/붙여넣기 · <kbd>Ctrl+D</kbd> 복제</li>
-          <li><kbd>←</kbd>/<kbd>→</kbd> 한 프레임 이동</li>
-          <li><kbd>Ctrl+휠</kbd> 타임라인 확대/축소</li>
+          <li><kbd>Space</kbd> 재생/정지 · <kbd>J</kbd><kbd>K</kbd><kbd>L</kbd> 뒤로/정지/재생</li>
+          <li><kbd>⌘B</kbd> 분할</li>
+          <li><kbd>Q</kbd>/<kbd>W</kbd> 또는 <kbd>⌥[</kbd>/<kbd>⌥]</kbd> 재생 위치 앞/뒤 잘라내기</li>
+          <li><kbd>Delete</kbd> 삭제 · <kbd>⌘X</kbd><kbd>⌘C</kbd><kbd>⌘V</kbd> · <kbd>⌘D</kbd> 복제</li>
+          <li><kbd>⌘Z</kbd> 실행 취소 · <kbd>⇧⌘Z</kbd> 다시 실행</li>
+          <li><kbd>←</kbd>/<kbd>→</kbd> 1프레임 (<kbd>⇧</kbd> 10프레임) · <kbd>↑</kbd>/<kbd>↓</kbd> 이전/다음 컷</li>
+          <li><kbd>⌘=</kbd>/<kbd>⌘-</kbd> 타임라인 확대/축소 · <kbd>⇧Z</kbd> 전체 보기 · <kbd>N</kbd> 자석</li>
+          <li><kbd>⌘T</kbd> 디졸브 전환 · <kbd>⌘I</kbd> 가져오기 · <kbd>⌘E</kbd> 내보내기</li>
         </ul>
       </div>
     </section>

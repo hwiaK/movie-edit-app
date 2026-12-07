@@ -21,6 +21,12 @@ interface State {
   dirty: boolean;
   toast: string | null;
   busy: { label: string; progress: number } | null;
+  snapOn: boolean;
+  fitTick: number;
+  exportOpen: boolean;
+  setSnap: (b: boolean) => void;
+  requestFit: () => void;
+  setExportOpen: (b: boolean) => void;
 
   open: (p: Project) => void;
   close: () => void;
@@ -56,6 +62,12 @@ export const useStore = create<State>((set, get) => ({
   dirty: false,
   toast: null,
   busy: null,
+  snapOn: true,
+  fitTick: 0,
+  exportOpen: false,
+  setSnap: (b) => set({ snapOn: b }),
+  requestFit: () => set({ fitTick: get().fitTick + 1 }),
+  setExportOpen: (b) => set({ exportOpen: b }),
 
   open: (p) => set({ project: p, screen: 'editor', selectedId: null, time: 0, playing: false, past: [], future: [], dirty: false }),
   close: () => set({ project: null, screen: 'home', playing: false, selectedId: null, past: [], future: [] }),
