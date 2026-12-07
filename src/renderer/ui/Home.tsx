@@ -27,7 +27,7 @@ export function Home() {
   return (
     <div className="home">
       <aside className="home-side">
-        <div className="home-brand"><Logo size={36} /><div><b>Moa Studio</b><small>무료 · 광고 없음 · 오프라인</small></div></div>
+        <div className="home-brand"><Logo size={36} /><div><b>Movie Edit App</b><small>무료 · 광고 없음 · 오프라인</small></div></div>
         <button className={tab === 'projects' ? 'on' : ''} onClick={() => setTab('projects')}><Icon name="media" /> 내 프로젝트</button>
         <button className={tab === 'templates' ? 'on' : ''} onClick={() => setTab('templates')}><Icon name="template" /> 템플릿</button>
         <div className="grow" />

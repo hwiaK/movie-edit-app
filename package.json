@@ -1,9 +1,9 @@
 {
-  "name": "moa-studio",
-  "productName": "Moa Studio",
+  "name": "movie-edit-app",
+  "productName": "Movie Edit App",
   "version": "0.1.0",
   "description": "Free, offline desktop video editor",
-  "author": "Moa Studio",
+  "author": "Movie Edit App",
   "license": "MIT",
   "main": "dist/main/main.js",
   "scripts": {
@@ -19,8 +19,8 @@
     "test:templates": "node scripts/template-test.mjs"
   },
   "build": {
-    "appId": "app.moastudio.editor",
-    "productName": "Moa Studio",
+    "appId": "app.movieeditapp.editor",
+    "productName": "Movie Edit App",
     "files": [
       "dist/**/*",
       "package.json"
@@ -35,11 +35,11 @@
     "fileAssociations": [
       {
         "ext": "moa",
-        "name": "Moa Studio Project"
+        "name": "Movie Edit App Project"
       },
       {
         "ext": "moatpl",
-        "name": "Moa Studio Template"
+        "name": "Movie Edit App Template"
       }
     ],
     "win": {

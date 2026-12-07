@@ -57,7 +57,7 @@ function build(
       if (c.slot) slots.push({ index: c.slot, kind: t.kind === 'audio' ? 'audio' : 'visual', duration: c.duration, label: c.label ?? `장면 ${c.slot}` });
   slots.sort((a, b) => a.index - b.index);
   return {
-    format: 'moa-template', version: 1, id, name, description, author: 'Moa Studio', builtin: true, createdAt: 0,
+    format: 'moa-template', version: 1, id, name, description, author: 'Movie Edit App', builtin: true, createdAt: 0,
     width: w, height: h, fps: 30, background: '#000000', tracks, slots, tags,
   };
 }
@@ -148,7 +148,7 @@ export function builtinTemplates(): Template[] {
       track('video', [slot(1, 0, 10, { label: '인터뷰 영상' })], '메인'),
       track('text', [
         text('홍길동', 0.5, 4, 'pinkbox', { x: 0.28, y: 0.62, inA: 'slide-right', outA: 'fade', style: { size: 56, align: 'left' } }),
-        text('모아카페 대표', 0.8, 3.7, 'box', { x: 0.28, y: 0.68, inA: 'slide-right', outA: 'fade', style: { size: 40, align: 'left' } }),
+        text('카페 대표', 0.8, 3.7, 'box', { x: 0.28, y: 0.68, inA: 'slide-right', outA: 'fade', style: { size: 40, align: 'left' } }),
         text('첫 번째 자막을 입력하세요', 0.5, 3, 'caption', { y: 0.84, style: { isCaption: true } }),
         text('두 번째 자막을 입력하세요', 3.5, 3.2, 'caption', { y: 0.84, style: { isCaption: true } }),
         text('세 번째 자막을 입력하세요', 6.7, 3.3, 'caption', { y: 0.84, style: { isCaption: true } }),

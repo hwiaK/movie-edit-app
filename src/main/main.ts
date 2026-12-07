@@ -86,7 +86,7 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 700,
     backgroundColor: '#14131a',
-    title: 'Moa Studio',
+    title: 'Movie Edit App',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -354,7 +354,7 @@ function registerIpc() {
   ipcMain.handle('template:exportFile', async (_e, name: string, json: string) => {
     const r = await dialog.showSaveDialog(win!, {
       defaultPath: path.join(app.getPath('documents'), name.replace(/[\\/:*?"<>|]/g, '_') + '.moatpl'),
-      filters: [{ name: 'Moa Studio Template', extensions: ['moatpl'] }],
+      filters: [{ name: 'Movie Edit App Template', extensions: ['moatpl'] }],
     });
     if (r.canceled || !r.filePath) return false;
     await fsp.writeFile(r.filePath, json, 'utf8');
@@ -363,7 +363,7 @@ function registerIpc() {
   ipcMain.handle('template:importFile', async () => {
     const r = await dialog.showOpenDialog(win!, {
       properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Moa Studio Template', extensions: ['moatpl'] }],
+      filters: [{ name: 'Movie Edit App Template', extensions: ['moatpl'] }],
     });
     if (r.canceled) return [];
     const out: string[] = [];

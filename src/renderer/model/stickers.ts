@@ -1,4 +1,4 @@
-// Original sticker artwork for Moa Studio (hand-written SVG, free to use).
+// Original sticker artwork for Movie Edit App (hand-written SVG, free to use).
 const svg = (body: string, vb = '0 0 200 200') =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" width="400" height="${vb === '0 0 200 200' ? 400 : 200}">${body}</svg>`;
 

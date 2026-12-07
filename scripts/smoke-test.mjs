@@ -49,7 +49,7 @@ const result = await win.evaluate(async () => {
   actions.applyTransition('circle', 0.8);
   actions.applyFilterPreset('vintage');
   store.getState().setTime(1);
-  actions.addText('yellow', '모아 스튜디오 테스트');
+  actions.addText('yellow', 'Movie Edit App 테스트');
   const textId = store.getState().selectedId;
   actions.toggleKeyframe(textId, 'scale');
   store.getState().setTime(3);

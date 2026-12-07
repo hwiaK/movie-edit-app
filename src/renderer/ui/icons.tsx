@@ -1,6 +1,6 @@
 import React from 'react';
 
-// Moa Studio's own line icon set (24x24, 1.8 stroke).
+// Movie Edit App's own line icon set (24x24, 1.8 stroke).
 const P: Record<string, React.ReactNode> = {
   play: <path d="M7 5v14l12-7z" fill="currentColor" stroke="none" />,
   pause: <><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none" /><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none" /></>,
@@ -69,7 +69,7 @@ export function Icon({ name, size = 18, className, title }: { name: string; size
 
 export function Logo({ size = 28 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-label="Moa Studio">
+    <svg width={size} height={size} viewBox="0 0 64 64" aria-label="Movie Edit App">
       <defs>
         <linearGradient id="moa-g" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="#ff7a59" />
