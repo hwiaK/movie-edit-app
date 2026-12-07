@@ -1,0 +1,43 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
+
+const api = {
+  openMedia: (): Promise<string[]> => ipcRenderer.invoke('dialog:openMedia'),
+  probe: (file: string) => ipcRenderer.invoke('media:probe', file),
+  makeProxy: (file: string): Promise<string> => ipcRenderer.invoke('media:proxy', file),
+  makeReverse: (file: string, inT: number, outT: number): Promise<string> => ipcRenderer.invoke('media:reverse', file, inT, outT),
+  writeBinary: (name: string, data: ArrayBuffer): Promise<string> => ipcRenderer.invoke('media:writeBinary', name, data),
+  onProxyProgress: (cb: (p: { file: string; progress: number }) => void) => {
+    const fn = (_: unknown, p: { file: string; progress: number }) => cb(p);
+    ipcRenderer.on('media:proxyProgress', fn);
+    return () => ipcRenderer.removeListener('media:proxyProgress', fn);
+  },
+
+  saveExportDialog: (name: string): Promise<string | null> => ipcRenderer.invoke('dialog:saveExport', name),
+  exportStart: (opts: unknown) => ipcRenderer.invoke('export:start', opts),
+  exportFrame: (frame: Uint8Array) => ipcRenderer.invoke('export:frame', frame),
+  exportFinish: () => ipcRenderer.invoke('export:finish'),
+  exportCancel: () => ipcRenderer.invoke('export:cancel'),
+  decoderOpen: (id: string, o: unknown) => ipcRenderer.invoke('decoder:open', id, o),
+  decoderRead: (id: string): Promise<Uint8Array | null> => ipcRenderer.invoke('decoder:read', id),
+  decoderClose: (id: string) => ipcRenderer.invoke('decoder:close', id),
+
+  listProjects: () => ipcRenderer.invoke('project:list'),
+  saveProject: (id: string, json: string) => ipcRenderer.invoke('project:save', id, json),
+  loadProject: (id: string): Promise<string> => ipcRenderer.invoke('project:load', id),
+  deleteProject: (id: string) => ipcRenderer.invoke('project:delete', id),
+
+  listTemplates: (): Promise<string[]> => ipcRenderer.invoke('template:list'),
+  saveTemplate: (id: string, json: string) => ipcRenderer.invoke('template:save', id, json),
+  deleteTemplate: (id: string) => ipcRenderer.invoke('template:delete', id),
+  exportTemplateFile: (name: string, json: string): Promise<boolean> => ipcRenderer.invoke('template:exportFile', name, json),
+  importTemplateFiles: (): Promise<string[]> => ipcRenderer.invoke('template:importFile'),
+
+  saveText: (name: string, ext: string, text: string): Promise<boolean> => ipcRenderer.invoke('file:saveText', name, ext, text),
+  openText: (ext: string): Promise<string | null> => ipcRenderer.invoke('file:openText', ext),
+  showItem: (p: string) => ipcRenderer.invoke('shell:showItem', p),
+  pathForFile: (f: File): string => webUtils.getPathForFile(f),
+  platform: process.platform,
+};
+
+contextBridge.exposeInMainWorld('moa', api);
+export type MoaApi = typeof api;

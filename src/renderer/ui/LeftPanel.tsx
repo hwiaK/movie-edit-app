@@ -1,0 +1,235 @@
+import React, { useState } from 'react';
+import { LeftTab, useStore } from '../model/store';
+import { EFFECTS, FILTER_PRESETS, TEXT_PRESETS, TRANSITIONS } from '../model/defaults';
+import { EMOJIS, STICKERS, STICKER_GROUPS, stickerUrl } from '../model/stickers';
+import { fmtTime } from '../lib/util';
+import {
+  addEffect, addMediaToTimeline, addSticker, addText, applyFilterPreset, applyTransition, exportSrt, importMedia, importSrt,
+  isRecording, toggleRecording,
+} from '../lib/actions';
+import { findClip } from '../model/ops';
+import { Icon } from './icons';
+import { SaveTemplatePanel } from './TemplatePanels';
+
+const TABS: { id: LeftTab; name: string; icon: string }[] = [
+  { id: 'media', name: '미디어', icon: 'media' },
+  { id: 'audio', name: '오디오', icon: 'audio' },
+  { id: 'text', name: '텍스트', icon: 'text' },
+  { id: 'sticker', name: '스티커', icon: 'sticker' },
+  { id: 'effect', name: '효과', icon: 'effect' },
+  { id: 'transition', name: '전환', icon: 'transition' },
+  { id: 'filter', name: '필터', icon: 'filter' },
+  { id: 'template', name: '템플릿', icon: 'template' },
+];
+
+function MediaTab({ audioOnly = false }: { audioOnly?: boolean }) {
+  const media = useStore((s) => s.project!.media).filter((m) => (audioOnly ? m.kind === 'audio' : m.kind !== 'audio' || true));
+  const [over, setOver] = useState(false);
+  const onDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setOver(false);
+    const paths = [...e.dataTransfer.files].map((f) => window.moa.pathForFile(f)).filter(Boolean);
+    if (paths.length) await importMedia(paths);
+  };
+  return (
+    <div
+      className={`media-tab ${over ? 'over' : ''}`}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }}
+      onDragLeave={() => setOver(false)}
+      onDrop={onDrop}
+    >
+      <button className="import-btn" onClick={() => importMedia()}>
+        <Icon name="plus" size={20} />
+        <span>{audioOnly ? '음악·효과음 가져오기' : '사진·영상 가져오기'}</span>
+        <small>파일을 여기로 끌어와도 돼요</small>
+      </button>
+      <div className="media-grid">
+        {media.map((m) => (
+          <div
+            key={m.id}
+            className={`media-item kind-${m.kind}`}
+            draggable
+            onDragStart={(e) => e.dataTransfer.setData('application/x-moa-media', m.id)}
+            onDoubleClick={() => addMediaToTimeline(m)}
+            title={m.name}
+          >
+            <div className="media-thumb" style={{ backgroundImage: m.thumb ? `url(${m.thumb})` : undefined }}>
+              {m.kind === 'audio' && <Icon name="audio" size={26} />}
+              {m.kind !== 'image' && <span className="dur">{fmtTime(m.duration)}</span>}
+              <button className="add" title="타임라인에 추가" onClick={() => addMediaToTimeline(m)}><Icon name="plus" size={14} /></button>
+            </div>
+            <div className="media-name">{m.name}</div>
+          </div>
+        ))}
+      </div>
+      {!media.length && <p className="muted center">아직 가져온 파일이 없어요</p>}
+    </div>
+  );
+}
+
+function AudioTab() {
+  const [rec, setRec] = useState(isRecording());
+  return (
+    <div>
+      <button className={`wide-btn ${rec ? 'rec' : ''}`} onClick={async () => setRec(await toggleRecording())}>
+        <Icon name={rec ? 'record' : 'mic'} /> {rec ? '녹음 중… 눌러서 끝내기' : '목소리 녹음 (재생 위치에 추가)'}
+      </button>
+      <p className="hint">영상의 소리만 따로 쓰려면 영상 클립을 선택하고 타임라인 위의 "소리 분리"를 누르세요.</p>
+      <MediaTab audioOnly />
+    </div>
+  );
+}
+
+function TextTab() {
+  return (
+    <div>
+      <button className="wide-btn primary" onClick={() => addText('plain')}><Icon name="plus" /> 기본 텍스트 추가</button>
+      <h4>텍스트 스타일</h4>
+      <div className="preset-grid text-presets">
+        {TEXT_PRESETS.map((p) => (
+          <button key={p.id} className="text-preset" onClick={() => addText(p.id, p.name === '자막' ? '자막을 입력하세요' : '텍스트')}>
+            <span
+              style={{
+                color: p.style.color ?? '#fff',
+                background: p.style.bgOpacity ? p.style.bgColor : undefined,
+                WebkitTextStroke: p.style.strokeWidth ? `${Math.min(3, p.style.strokeWidth / 4)}px ${p.style.strokeColor}` : undefined,
+                fontFamily: p.style.font,
+                fontWeight: p.style.bold === false ? 400 : 800,
+                textShadow: p.style.shadow === false ? undefined : '0 2px 6px rgba(0,0,0,.6)',
+              }}
+            >
+              가Aa
+            </span>
+            <small>{p.name}</small>
+          </button>
+        ))}
+      </div>
+      <h4>자막</h4>
+      <button className="wide-btn" onClick={() => addText('caption', '자막을 입력하세요', true)}><Icon name="plus" /> 재생 위치에 자막 추가</button>
+      <div className="row2">
+        <button className="wide-btn" onClick={importSrt}>SRT 불러오기</button>
+        <button className="wide-btn" onClick={exportSrt}>SRT 내보내기</button>
+      </div>
+      <p className="hint">자동 자막(음성 인식)은 다음 단계에서 인터넷 없이 컴퓨터 안에서 동작하도록 추가할 예정이에요.</p>
+    </div>
+  );
+}
+
+function StickerTab() {
+  const addImage = async () => {
+    const paths = await window.moa.openMedia();
+    for (const p of paths) addSticker('image', p);
+  };
+  return (
+    <div>
+      <button className="wide-btn" onClick={addImage}><Icon name="plus" /> 내 이미지로 스티커 만들기</button>
+      {STICKER_GROUPS.map((g) => (
+        <div key={g}>
+          <h4>{g}</h4>
+          <div className="sticker-grid">
+            {STICKERS.filter((s) => s.group === g).map((s) => (
+              <button key={s.id} className="sticker-item" title={s.name} onClick={() => addSticker('svg', s.id)}>
+                <img src={stickerUrl(s.id)} alt={s.name} />
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <h4>이모지</h4>
+      <div className="sticker-grid emoji">
+        {EMOJIS.map((e) => (
+          <button key={e} className="sticker-item" onClick={() => addSticker('emoji', e)}>{e}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function EffectTab() {
+  return (
+    <div>
+      <p className="hint">효과는 재생 위치에 2초 길이로 들어가고, 그 아래 모든 화면에 적용돼요.</p>
+      <div className="preset-grid">
+        {EFFECTS.map((e) => (
+          <button key={e.id} className={`fx-item fx-${e.id}`} onClick={() => addEffect(e.id)}>
+            <span className="fx-swatch"><Icon name="effect" size={20} /></span>
+            <small>{e.name}</small>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function TransitionTab() {
+  const sel = useStore((s) => (s.project ? findClip(s.project, s.selectedId) : null));
+  const current = sel?.clip.transition?.type ?? null;
+  return (
+    <div>
+      <p className="hint">타임라인에서 두 클립 사이의 <Icon name="transition" size={11} /> 버튼을 누른 뒤 전환을 고르세요.</p>
+      <div className="preset-grid">
+        <button className={`tr-item ${current === null && sel ? 'active' : ''}`} onClick={() => applyTransition(null)}>
+          <span className="tr-swatch none">없음</span><small>없음</small>
+        </button>
+        {TRANSITIONS.map((t) => (
+          <button key={t.id} className={`tr-item ${current === t.id ? 'active' : ''}`} onClick={() => applyTransition(t.id)}>
+            <span className={`tr-swatch tr-${t.id}`}><i /><b /></span>
+            <small>{t.name}</small>
+          </button>
+        ))}
+      </div>
+      <button className="wide-btn" disabled={!current} onClick={() => applyTransition(current, sel?.clip.transition?.duration ?? 0.6, true)}>
+        이 전환을 모든 클립 사이에 적용
+      </button>
+    </div>
+  );
+}
+
+function FilterTab() {
+  const sel = useStore((s) => (s.project ? findClip(s.project, s.selectedId) : null));
+  const current = sel?.clip.filter.preset ?? null;
+  return (
+    <div>
+      <p className="hint">영상이나 사진 클립을 선택하고 필터를 고르세요. 세기는 오른쪽 패널에서 조절해요.</p>
+      <div className="preset-grid">
+        <button className={`filter-item ${!current ? 'active' : ''}`} onClick={() => applyFilterPreset(null)}>
+          <span className="filter-swatch" style={{ background: '#444' }}>없음</span><small>원본</small>
+        </button>
+        {FILTER_PRESETS.map((f) => (
+          <button key={f.id} className={`filter-item ${current === f.id ? 'active' : ''}`} onClick={() => applyFilterPreset(f.id)}>
+            <span className="filter-swatch" style={{ background: f.swatch }} />
+            <small>{f.name}</small>
+          </button>
+        ))}
+      </div>
+      <button className="wide-btn" disabled={!current} onClick={() => applyFilterPreset(current, true)}>이 필터를 모든 클립에 적용</button>
+    </div>
+  );
+}
+
+export function LeftPanel() {
+  const tab = useStore((s) => s.leftTab);
+  const setTab = useStore((s) => s.setLeftTab);
+  return (
+    <div className="left-panel">
+      <nav className="left-tabs">
+        {TABS.map((t) => (
+          <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)}>
+            <Icon name={t.icon} size={20} />
+            <span>{t.name}</span>
+          </button>
+        ))}
+      </nav>
+      <div className="left-body">
+        {tab === 'media' && <MediaTab />}
+        {tab === 'audio' && <AudioTab />}
+        {tab === 'text' && <TextTab />}
+        {tab === 'sticker' && <StickerTab />}
+        {tab === 'effect' && <EffectTab />}
+        {tab === 'transition' && <TransitionTab />}
+        {tab === 'filter' && <FilterTab />}
+        {tab === 'template' && <SaveTemplatePanel />}
+      </div>
+    </div>
+  );
+}

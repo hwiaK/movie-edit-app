@@ -1,0 +1,166 @@
+import { Clip, Media, Project, Track } from '../model/types';
+import { Drawable, SourceProvider, activeOnTrack, sourceTime } from './compositor';
+import { mediaUrl } from '../lib/util';
+import { stickerUrl } from '../model/stickers';
+
+/** Loads images once and keeps them. Shared by preview and export. */
+export class ImageCache {
+  private images = new Map<string, HTMLImageElement>();
+  onLoad: () => void = () => {};
+
+  get(src: string): Drawable | null {
+    let img = this.images.get(src);
+    if (!img) {
+      img = new Image();
+      img.decoding = 'async';
+      if (!src.startsWith('data:')) img.crossOrigin = 'anonymous';
+      img.onload = () => this.onLoad();
+      img.src = src;
+      this.images.set(src, img);
+    }
+    if (!img.complete || !img.naturalWidth) return null;
+    return { img, w: img.naturalWidth, h: img.naturalHeight };
+  }
+
+  async preload(srcs: string[]) {
+    await Promise.all(
+      srcs.map(
+        (s) =>
+          new Promise<void>((res) => {
+            this.get(s);
+            const img = this.images.get(s)!;
+            if (img.complete) return res();
+            img.addEventListener('load', () => res(), { once: true });
+            img.addEventListener('error', () => res(), { once: true });
+          }),
+      ),
+    );
+  }
+}
+
+export function stickerSrc(clip: Clip): string | null {
+  if (!clip.sticker) return null;
+  if (clip.sticker.kind === 'svg') return stickerUrl(clip.sticker.value);
+  if (clip.sticker.kind === 'image') return mediaUrl(clip.sticker.value);
+  return null;
+}
+
+const LOOKAHEAD = 2.5; // seconds: preload clips starting soon
+const RELEASE = 8; // seconds: release clips this far away
+
+/** Keeps <video>/<audio> elements in sync with the playhead for real-time preview. */
+export class PreviewSources implements SourceProvider {
+  private videos = new Map<string, HTMLVideoElement>();
+  private audios = new Map<string, HTMLAudioElement>();
+  readonly images = new ImageCache();
+  private project: Project | null = null;
+  onUpdate: () => void = () => {};
+  onMediaError: (m: Media) => void = () => {};
+
+  constructor() {
+    this.images.onLoad = () => this.onUpdate();
+  }
+
+  private media(c: Clip): Media | undefined {
+    return this.project?.media.find((m) => m.id === c.mediaId);
+  }
+
+  visual(clip: Clip, t: number): Drawable | null {
+    const ss = stickerSrc(clip);
+    if (ss) return this.images.get(ss);
+    const m = this.media(clip);
+    if (!m) return null;
+    if (m.kind === 'image') return this.images.get(mediaUrl(m.playPath));
+    if (m.kind !== 'video') return null;
+    const v = this.videos.get(clip.id);
+    if (!v || v.readyState < 2 || !v.videoWidth) return null;
+    return { img: v, w: v.videoWidth, h: v.videoHeight };
+  }
+
+  private makeElement<T extends HTMLMediaElement>(el: T, m: Media): T {
+    el.preload = 'auto';
+    el.crossOrigin = 'anonymous';
+    el.src = mediaUrl(m.playPath);
+    el.addEventListener('loadeddata', () => this.onUpdate());
+    el.addEventListener('seeked', () => this.onUpdate());
+    el.addEventListener('error', () => this.onMediaError(m));
+    return el;
+  }
+
+  private release(map: Map<string, HTMLMediaElement>, id: string) {
+    const el = map.get(id);
+    if (!el) return;
+    el.pause();
+    el.removeAttribute('src');
+    el.load();
+    map.delete(id);
+  }
+
+  /** volume including fades, 0..1 for HTML elements */
+  private volumeAt(c: Clip, track: Track, t: number) {
+    if (track.muted) return 0;
+    const lt = t - c.start;
+    let v = c.volume;
+    if (c.fadeIn > 0 && lt < c.fadeIn) v *= Math.max(0, lt / c.fadeIn);
+    if (c.fadeOut > 0 && lt > c.duration - c.fadeOut) v *= Math.max(0, (c.duration - lt) / c.fadeOut);
+    return Math.min(1, Math.max(0, v));
+  }
+
+  sync(project: Project, t: number, playing: boolean) {
+    this.project = project;
+    const alive = new Set<string>();
+    for (const track of project.tracks) {
+      if (track.kind === 'text' || track.kind === 'effect' || track.kind === 'sticker') continue;
+      const { clip: act, prev } = track.kind === 'video' ? activeOnTrack(track, t, project.fps) : { clip: null, prev: null };
+      for (const c of track.clips) {
+        const m = this.media(c);
+        if (!m || m.kind === 'image') continue;
+        const near = t > c.start - LOOKAHEAD && t < c.start + c.duration + 1;
+        const far = t < c.start - RELEASE || t > c.start + c.duration + RELEASE;
+        const isVideo = m.kind === 'video' && track.kind === 'video';
+        const map = isVideo ? this.videos : this.audios;
+        if (far) {
+          this.release(map, c.id);
+          continue;
+        }
+        alive.add(c.id);
+        let el = map.get(c.id) as HTMLMediaElement | undefined;
+        if (!el && near) {
+          el = isVideo ? this.makeElement(document.createElement('video'), m) : this.makeElement(new Audio(), m);
+          if (isVideo) (el as HTMLVideoElement).playsInline = true;
+          map.set(c.id, el);
+        }
+        if (!el) continue;
+        const active = isVideo ? c === act || c === prev : t >= c.start && t < c.start + c.duration;
+        const st = sourceTime(c, active ? t : Math.max(t, c.start), m.duration);
+        const hasSound = m.hasAudio || m.kind === 'audio';
+        el.volume = active && hasSound ? this.volumeAt(c, track, Math.min(t, c.start + c.duration - 0.001)) : 0;
+        el.muted = !active || !hasSound || c === prev || el.volume === 0;
+        el.playbackRate = Math.min(16, Math.max(0.0625, c.speed));
+        if (playing && active) {
+          if (el.paused) {
+            el.currentTime = st;
+            el.play().catch(() => {});
+          } else if (Math.abs(el.currentTime - st) > 0.25) {
+            el.currentTime = st;
+          }
+        } else {
+          if (!el.paused) el.pause();
+          if (el.readyState >= 1 && Math.abs(el.currentTime - st) > 0.5 / project.fps && !el.seeking) el.currentTime = st;
+        }
+      }
+    }
+    for (const id of [...this.videos.keys()]) if (!alive.has(id)) this.release(this.videos, id);
+    for (const id of [...this.audios.keys()]) if (!alive.has(id)) this.release(this.audios, id);
+  }
+
+  pauseAll() {
+    for (const v of this.videos.values()) v.pause();
+    for (const a of this.audios.values()) a.pause();
+  }
+
+  dispose() {
+    for (const id of [...this.videos.keys()]) this.release(this.videos, id);
+    for (const id of [...this.audios.keys()]) this.release(this.audios, id);
+  }
+}

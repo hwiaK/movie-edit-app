@@ -1,0 +1,51 @@
+export interface AudioSegment {
+  path: string;
+  /** source in/out points, seconds */
+  in: number;
+  out: number;
+  /** position on the timeline, seconds */
+  start: number;
+  speed: number;
+  volume: number;
+  fadeIn: number;
+  fadeOut: number;
+}
+
+/** atempo only accepts 0.5..2 per stage (older builds), so chain stages. */
+export function atempoChain(speed: number): string[] {
+  const out: string[] = [];
+  let s = speed;
+  while (s > 2) { out.push('atempo=2'); s /= 2; }
+  while (s < 0.5) { out.push('atempo=0.5'); s /= 0.5; }
+  if (Math.abs(s - 1) > 1e-4) out.push(`atempo=${s.toFixed(5)}`);
+  return out;
+}
+
+/** Builds ffmpeg args that mix every audio segment into one WAV of exactly `duration` seconds. */
+export function buildAudioMixArgs(segs: AudioSegment[], duration: number, outFile: string): string[] {
+  const args = ['-y'];
+  const filters: string[] = [];
+  const labels: string[] = [];
+  segs.forEach((s, i) => {
+    args.push('-i', s.path);
+    const len = (s.out - s.in) / s.speed; // length on the timeline
+    const chain = [
+      `atrim=start=${s.in.toFixed(4)}:end=${s.out.toFixed(4)}`,
+      'asetpts=PTS-STARTPTS',
+      'aformat=sample_rates=48000:channel_layouts=stereo',
+      ...atempoChain(s.speed),
+      `volume=${s.volume.toFixed(3)}`,
+    ];
+    if (s.fadeIn > 0) chain.push(`afade=t=in:st=0:d=${s.fadeIn.toFixed(3)}`);
+    if (s.fadeOut > 0) chain.push(`afade=t=out:st=${Math.max(0, len - s.fadeOut).toFixed(3)}:d=${s.fadeOut.toFixed(3)}`);
+    const ms = Math.max(0, Math.round(s.start * 1000));
+    chain.push(`adelay=${ms}|${ms}`);
+    filters.push(`[${i}:a]${chain.join(',')}[a${i}]`);
+    labels.push(`[a${i}]`);
+  });
+  filters.push(
+    `${labels.join('')}amix=inputs=${segs.length}:normalize=0:dropout_transition=0,apad,atrim=0:${duration.toFixed(3)}[out]`,
+  );
+  args.push('-filter_complex', filters.join(';'), '-map', '[out]', '-ar', '48000', '-ac', '2', outFile);
+  return args;
+}

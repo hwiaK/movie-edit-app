@@ -1,0 +1,162 @@
+export type TrackKind = 'video' | 'audio' | 'text' | 'sticker' | 'effect';
+export type MediaKind = 'video' | 'audio' | 'image';
+
+export interface Media {
+  id: string;
+  /** original file on disk (or a data: URL for embedded images) */
+  path: string;
+  /** file actually used for playback/decoding (proxy for unsupported codecs) */
+  playPath: string;
+  name: string;
+  kind: MediaKind;
+  duration: number;
+  width: number;
+  height: number;
+  hasAudio: boolean;
+  thumb?: string;
+}
+
+export type AnimProp = 'x' | 'y' | 'scale' | 'rotation' | 'opacity';
+export interface Keyframe {
+  /** seconds from the clip start (timeline time) */
+  t: number;
+  v: number;
+}
+
+export interface Transform {
+  /** centre position as a fraction of the canvas (0.5 = centre) */
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+  opacity: number;
+}
+
+export interface FilterSettings {
+  preset: string | null;
+  intensity: number; // 0..1, strength of the preset
+  brightness: number; // -1..1
+  contrast: number; // -1..1
+  saturation: number; // -1..1
+  temperature: number; // -1..1 (cool..warm)
+  hue: number; // -180..180
+  blur: number; // 0..1
+  vignette: number; // 0..1
+}
+
+export interface TextStyle {
+  content: string;
+  font: string;
+  size: number; // px at 1080p height
+  bold: boolean;
+  italic: boolean;
+  color: string;
+  strokeColor: string;
+  strokeWidth: number;
+  bgColor: string;
+  bgOpacity: number;
+  shadow: boolean;
+  align: 'left' | 'center' | 'right';
+  lineHeight: number;
+  letterSpacing: number;
+  isCaption?: boolean;
+}
+
+export interface StickerData {
+  kind: 'svg' | 'emoji' | 'image';
+  /** svg id, emoji character, or image path / data URL */
+  value: string;
+}
+
+export interface AnimSpec {
+  type: string;
+  duration: number;
+}
+
+export interface EffectSpec {
+  type: string;
+  strength: number;
+}
+
+export interface Clip {
+  id: string;
+  start: number;
+  duration: number;
+  /** media clips */
+  mediaId?: string;
+  in: number;
+  speed: number;
+  volume: number;
+  fadeIn: number;
+  fadeOut: number;
+  reversedPath?: string;
+  /** visual */
+  transform: Transform;
+  fit: 'fit' | 'fill';
+  flipH: boolean;
+  flipV: boolean;
+  crop: { l: number; t: number; r: number; b: number };
+  filter: FilterSettings;
+  keyframes: Partial<Record<AnimProp, Keyframe[]>>;
+  transition?: AnimSpec;
+  animIn?: AnimSpec;
+  animOut?: AnimSpec;
+  text?: TextStyle;
+  sticker?: StickerData;
+  effect?: EffectSpec;
+  /** template placeholder number (1-based) */
+  slot?: number;
+  label?: string;
+}
+
+export interface Track {
+  id: string;
+  kind: TrackKind;
+  name: string;
+  clips: Clip[];
+  muted: boolean;
+  hidden: boolean;
+  locked: boolean;
+}
+
+export interface Project {
+  format: 'moa-project';
+  version: 1;
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  fps: number;
+  background: string;
+  /** visual tracks are drawn in array order: index 0 is the bottom layer */
+  tracks: Track[];
+  media: Media[];
+  createdAt: number;
+  updatedAt: number;
+  thumbnail?: string | null;
+}
+
+export interface TemplateSlot {
+  index: number;
+  kind: 'visual' | 'audio';
+  duration: number;
+  label: string;
+}
+
+export interface Template {
+  format: 'moa-template';
+  version: 1;
+  id: string;
+  name: string;
+  description: string;
+  author: string;
+  builtin?: boolean;
+  createdAt: number;
+  width: number;
+  height: number;
+  fps: number;
+  background: string;
+  tracks: Track[];
+  slots: TemplateSlot[];
+  tags: string[];
+}

@@ -1,0 +1,107 @@
+import { create } from 'zustand';
+import { Clip, Project } from './types';
+import { findClip } from './ops';
+
+const HISTORY_LIMIT = 100;
+
+export type Screen = 'home' | 'editor';
+export type LeftTab = 'media' | 'audio' | 'text' | 'sticker' | 'effect' | 'transition' | 'filter' | 'template';
+
+interface State {
+  screen: Screen;
+  project: Project | null;
+  selectedId: string | null;
+  time: number;
+  playing: boolean;
+  zoom: number; // px per second
+  leftTab: LeftTab;
+  past: Project[];
+  future: Project[];
+  clipboard: Clip | null;
+  dirty: boolean;
+  toast: string | null;
+  busy: { label: string; progress: number } | null;
+
+  open: (p: Project) => void;
+  close: () => void;
+  /** apply a change; records undo history unless record=false */
+  update: (fn: (p: Project) => void, record?: boolean) => void;
+  /** push current state to history (used before a drag that updates without recording) */
+  checkpoint: () => void;
+  undo: () => void;
+  redo: () => void;
+  select: (id: string | null) => void;
+  setTime: (t: number) => void;
+  setPlaying: (b: boolean) => void;
+  setZoom: (z: number) => void;
+  setLeftTab: (t: LeftTab) => void;
+  setClipboard: (c: Clip | null) => void;
+  showToast: (s: string) => void;
+  setBusy: (b: State['busy']) => void;
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+export const useStore = create<State>((set, get) => ({
+  screen: 'home',
+  project: null,
+  selectedId: null,
+  time: 0,
+  playing: false,
+  zoom: 60,
+  leftTab: 'media',
+  past: [],
+  future: [],
+  clipboard: null,
+  dirty: false,
+  toast: null,
+  busy: null,
+
+  open: (p) => set({ project: p, screen: 'editor', selectedId: null, time: 0, playing: false, past: [], future: [], dirty: false }),
+  close: () => set({ project: null, screen: 'home', playing: false, selectedId: null, past: [], future: [] }),
+
+  update: (fn, record = true) => {
+    const cur = get().project;
+    if (!cur) return;
+    const next = structuredClone(cur);
+    fn(next);
+    next.updatedAt = Date.now();
+    if (record) {
+      const past = [...get().past, cur].slice(-HISTORY_LIMIT);
+      set({ project: next, past, future: [], dirty: true });
+    } else set({ project: next, dirty: true });
+    const sel = get().selectedId;
+    if (sel && !findClip(next, sel)) set({ selectedId: null });
+  },
+  checkpoint: () => {
+    const cur = get().project;
+    if (!cur) return;
+    set({ past: [...get().past, cur].slice(-HISTORY_LIMIT), future: [] });
+  },
+  undo: () => {
+    const { past, project, future } = get();
+    if (!past.length || !project) return;
+    const prev = past[past.length - 1];
+    set({ project: prev, past: past.slice(0, -1), future: [project, ...future], dirty: true });
+  },
+  redo: () => {
+    const { past, project, future } = get();
+    if (!future.length || !project) return;
+    set({ project: future[0], past: [...past, project], future: future.slice(1), dirty: true });
+  },
+  select: (id) => set({ selectedId: id }),
+  setTime: (t) => set({ time: Math.max(0, t) }),
+  setPlaying: (b) => set({ playing: b }),
+  setZoom: (z) => set({ zoom: Math.min(600, Math.max(4, z)) }),
+  setLeftTab: (t) => set({ leftTab: t }),
+  setClipboard: (c) => set({ clipboard: c }),
+  showToast: (s) => {
+    clearTimeout(toastTimer);
+    set({ toast: s });
+    toastTimer = setTimeout(() => set({ toast: null }), 2600);
+  },
+  setBusy: (b) => set({ busy: b }),
+}));
+
+export const selectedClip = (s: { project: Project | null; selectedId: string | null }) =>
+  s.project ? findClip(s.project, s.selectedId) : null;

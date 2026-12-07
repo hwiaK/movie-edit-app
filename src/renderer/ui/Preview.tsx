@@ -1,0 +1,230 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useStore } from '../model/store';
+import { Box, renderFrame } from '../render/compositor';
+import { PreviewSources } from '../render/previewSources';
+import { projectDuration } from '../model/defaults';
+import { findClip } from '../model/ops';
+import { fmtTime } from '../lib/util';
+import { setAnimProp } from '../lib/actions';
+import { Icon } from './icons';
+import { propValue } from '../render/compositor';
+
+export const previewCanvasRef: { current: HTMLCanvasElement | null } = { current: null };
+
+// playback clock shared with the rest of the app
+const clock = { base: 0, t0: 0, lastSet: -1 };
+
+export function Preview() {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [box, setBox] = useState<Box | null>(null);
+  const [css, setCss] = useState({ w: 0, h: 0, k: 1 });
+  const project = useStore((s) => s.project!);
+  const selectedId = useStore((s) => s.selectedId);
+  const playing = useStore((s) => s.playing);
+  const boxesRef = useRef(new Map<string, Box>());
+  const srcRef = useRef<PreviewSources | null>(null);
+  const drawRef = useRef<() => void>(() => {});
+
+  // fit the canvas into the available area keeping the project's aspect ratio
+  useLayoutEffect(() => {
+    const el = wrapRef.current!;
+    const fit = () => {
+      const r = el.getBoundingClientRect();
+      const aspect = project.width / project.height;
+      let w = r.width - 24, h = w / aspect;
+      if (h > r.height - 24) { h = r.height - 24; w = h * aspect; }
+      w = Math.max(10, Math.floor(w)); h = Math.max(10, Math.floor(h));
+      const dpr = window.devicePixelRatio || 1;
+      const cw = Math.min(project.width, Math.round(w * dpr));
+      const c = canvasRef.current!;
+      c.width = cw;
+      c.height = Math.round(cw / aspect);
+      setCss({ w, h, k: w / c.width });
+      drawRef.current();
+    };
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    fit();
+    return () => ro.disconnect();
+  }, [project.width, project.height]);
+
+  useEffect(() => {
+    const src = new PreviewSources();
+    srcRef.current = src;
+    previewCanvasRef.current = canvasRef.current;
+    let pending = false;
+    const draw = () => {
+      const s = useStore.getState();
+      const c = canvasRef.current;
+      if (!s.project || !c) return;
+      const ctx = c.getContext('2d')!;
+      src.sync(s.project, s.time, s.playing);
+      boxesRef.current.clear();
+      renderFrame(ctx, s.project, s.time, src, { boxes: boxesRef.current });
+      const b = s.selectedId ? boxesRef.current.get(s.selectedId) ?? null : null;
+      setBox((old) => (old && b && old.cx === b.cx && old.cy === b.cy && old.w === b.w && old.h === b.h && old.rotation === b.rotation ? old : b));
+    };
+    const request = () => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => { pending = false; draw(); });
+    };
+    drawRef.current = request;
+    src.onUpdate = request;
+    src.onMediaError = (m) => useStore.getState().showToast(`재생할 수 없는 파일: ${m.name}`);
+    const unsub = useStore.subscribe((s, prev) => {
+      if (s.time !== prev.time && s.playing && s.time !== clock.lastSet) {
+        // the user moved the playhead while playing
+        clock.base = performance.now();
+        clock.t0 = s.time;
+      }
+      if (s.project !== prev.project || s.time !== prev.time || s.selectedId !== prev.selectedId || s.playing !== prev.playing) request();
+    });
+    request();
+    return () => {
+      unsub();
+      src.dispose();
+    };
+  }, []);
+
+  // playback loop
+  useEffect(() => {
+    if (!playing) {
+      srcRef.current?.pauseAll();
+      return;
+    }
+    const s0 = useStore.getState();
+    const dur = projectDuration(s0.project!);
+    if (s0.time >= dur - 0.05) s0.setTime(0);
+    clock.base = performance.now();
+    clock.t0 = useStore.getState().time;
+    let raf = 0;
+    const tick = () => {
+      const s = useStore.getState();
+      const t = clock.t0 + (performance.now() - clock.base) / 1000;
+      const d = projectDuration(s.project!);
+      if (t >= d) {
+        clock.lastSet = d;
+        s.setTime(d);
+        s.setPlaying(false);
+        return;
+      }
+      clock.lastSet = t;
+      s.setTime(t);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing]);
+
+  // ---------- direct manipulation on the canvas ----------
+  const toCanvas = (e: React.PointerEvent | PointerEvent) => {
+    const r = canvasRef.current!.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / css.k, y: (e.clientY - r.top) / css.k };
+  };
+
+  const hitTest = (x: number, y: number) => {
+    const entries = [...boxesRef.current.entries()].reverse(); // topmost first
+    for (const [id, b] of entries) {
+      const a = (-b.rotation * Math.PI) / 180;
+      const dx = x - b.cx, dy = y - b.cy;
+      const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
+      if (Math.abs(lx) <= b.w / 2 && Math.abs(ly) <= b.h / 2) return id;
+    }
+    return null;
+  };
+
+  const startDrag = (e: React.PointerEvent, mode: 'move' | 'scale' | 'rotate', b: Box | null = box) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const s = useStore.getState();
+    const id = s.selectedId;
+    const box = b;
+    if (!id || !box) return;
+    const f = findClip(s.project!, id);
+    if (!f || f.track.locked) return;
+    const c = f.clip;
+    const lt = s.time - c.start;
+    const W = canvasRef.current!.width, H = canvasRef.current!.height;
+    const start = toCanvas(e);
+    const x0 = propValue(c, 'x', lt), y0 = propValue(c, 'y', lt), sc0 = propValue(c, 'scale', lt), r0 = propValue(c, 'rotation', lt);
+    const d0 = Math.hypot(start.x - box.cx, start.y - box.cy);
+    const a0 = Math.atan2(start.y - box.cy, start.x - box.cx);
+    s.checkpoint();
+    const move = (ev: PointerEvent) => {
+      const p = toCanvas(ev);
+      if (mode === 'move') {
+        let nx = x0 + (p.x - start.x) / W, ny = y0 + (p.y - start.y) / H;
+        // snap to centre lines
+        if (Math.abs(nx - 0.5) < 0.012) nx = 0.5;
+        if (Math.abs(ny - 0.5) < 0.012) ny = 0.5;
+        setAnimProp(id, 'x', nx, false);
+        setAnimProp(id, 'y', ny, false);
+      } else if (mode === 'scale') {
+        const d = Math.hypot(p.x - box.cx, p.y - box.cy);
+        setAnimProp(id, 'scale', Math.max(0.05, Math.min(10, sc0 * (d / Math.max(1, d0)))), false);
+      } else {
+        const a = Math.atan2(p.y - box.cy, p.x - box.cx);
+        let r = r0 + ((a - a0) * 180) / Math.PI;
+        const snapTo = Math.round(r / 45) * 45;
+        if (Math.abs(r - snapTo) < 3) r = snapTo;
+        setAnimProp(id, 'rotation', Math.round(r * 10) / 10, false);
+      }
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  const onCanvasDown = (e: React.PointerEvent) => {
+    const p = toCanvas(e);
+    const id = hitTest(p.x, p.y);
+    useStore.getState().select(id);
+    if (id) startDrag(e, 'move', boxesRef.current.get(id) ?? null);
+  };
+
+  const time = useStore((s) => s.time);
+  const dur = projectDuration(project);
+  const setPlaying = useStore((s) => s.setPlaying);
+  const setTime = useStore((s) => s.setTime);
+
+  return (
+    <div className="preview">
+      <div className="preview-stage" ref={wrapRef}>
+        <div className="preview-canvas-wrap" style={{ width: css.w, height: css.h }}>
+          <canvas ref={canvasRef} style={{ width: css.w, height: css.h }} onPointerDown={onCanvasDown} onDoubleClick={() => document.getElementById('text-content-input')?.focus()} />
+          {box && selectedId && (
+            <div
+              className="sel-box"
+              style={{
+                left: box.cx * css.k, top: box.cy * css.k, width: box.w * css.k, height: box.h * css.k,
+                transform: `translate(-50%,-50%) rotate(${box.rotation}deg)`,
+              }}
+              onPointerDown={(e) => startDrag(e, 'move')}
+              onDoubleClick={() => document.getElementById('text-content-input')?.focus()}
+            >
+              <span className="h h-tl" onPointerDown={(e) => startDrag(e, 'scale')} />
+              <span className="h h-tr" onPointerDown={(e) => startDrag(e, 'scale')} />
+              <span className="h h-bl" onPointerDown={(e) => startDrag(e, 'scale')} />
+              <span className="h h-br" onPointerDown={(e) => startDrag(e, 'scale')} />
+              <span className="h-rot" title="회전" onPointerDown={(e) => startDrag(e, 'rotate')}><Icon name="reverse" size={12} /></span>
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="transport">
+        <span className="tc">{fmtTime(time, project.fps, true)} <em>/ {fmtTime(dur, project.fps, true)}</em></span>
+        <div className="transport-mid">
+          <button className="icon-btn" title="이전 프레임 (←)" onClick={() => setTime(Math.max(0, time - 1 / project.fps))}><Icon name="prevFrame" /></button>
+          <button className="play-btn" title="재생/정지 (Space)" onClick={() => setPlaying(!playing)}><Icon name={playing ? 'pause' : 'play'} size={20} /></button>
+          <button className="icon-btn" title="다음 프레임 (→)" onClick={() => setTime(time + 1 / project.fps)}><Icon name="nextFrame" /></button>
+        </div>
+        <span className="tc-right">{project.width}×{project.height}</span>
+      </div>
+    </div>
+  );
+}

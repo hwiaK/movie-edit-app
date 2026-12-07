@@ -1,0 +1,112 @@
+import React, { useRef, useState } from 'react';
+import { useStore } from '../model/store';
+import { runExport, ExportHandle } from '../render/exporter';
+import { projectDuration } from '../model/defaults';
+import { fmtTime } from '../lib/util';
+import { Icon } from './icons';
+
+const RES = [
+  { id: 720, label: '720p (빠름)' },
+  { id: 1080, label: '1080p (추천)' },
+  { id: 1440, label: '2K' },
+  { id: 2160, label: '4K' },
+];
+
+export function ExportDialog({ onClose }: { onClose: () => void }) {
+  const project = useStore((s) => s.project!);
+  const [res, setRes] = useState(1080);
+  const [fps, setFps] = useState(project.fps);
+  const [quality, setQuality] = useState<'high' | 'medium' | 'low'>('high');
+  const [state, setState] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
+  const [progress, setProgress] = useState(0);
+  const [error, setError] = useState('');
+  const [outPath, setOutPath] = useState('');
+  const handle = useRef<ExportHandle | null>(null);
+  const started = useRef(0);
+
+  // the short side of the video gets the chosen resolution
+  const short = Math.min(project.width, project.height);
+  const k = res / short;
+  const W = Math.round((project.width * k) / 2) * 2;
+  const H = Math.round((project.height * k) / 2) * 2;
+  const dur = projectDuration(project);
+
+  const start = async () => {
+    const out = await window.moa.saveExportDialog(`${project.name}.mp4`);
+    if (!out) return;
+    setOutPath(out);
+    setState('running');
+    setProgress(0);
+    useStore.getState().setPlaying(false);
+    started.current = performance.now();
+    handle.current = runExport(project, { outPath: out, width: W, height: H, fps, quality }, setProgress);
+    try {
+      await handle.current.promise;
+      setState('done');
+    } catch (e) {
+      if (String(e).includes('cancelled')) setState('idle');
+      else { setError(String(e instanceof Error ? e.message : e)); setState('error'); }
+    }
+  };
+
+  const elapsed = (performance.now() - started.current) / 1000;
+  const eta = progress > 0.02 ? (elapsed / progress) * (1 - progress) : 0;
+
+  return (
+    <div className="modal-bg">
+      <div className="modal export-modal">
+        {state !== 'running' && <button className="modal-x" onClick={onClose}><Icon name="close" /></button>}
+        <h2>내보내기</h2>
+        {state === 'idle' && (
+          <>
+            <label className="field">
+              <span>해상도</span>
+              <select value={res} onChange={(e) => setRes(+e.target.value)}>
+                {RES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+              </select>
+            </label>
+            <label className="field">
+              <span>프레임</span>
+              <select value={fps} onChange={(e) => setFps(+e.target.value)}>
+                {[24, 25, 30, 50, 60].map((f) => <option key={f} value={f}>{f} fps</option>)}
+              </select>
+            </label>
+            <label className="field">
+              <span>화질</span>
+              <select value={quality} onChange={(e) => setQuality(e.target.value as 'high')}>
+                <option value="high">높음 (파일 큼)</option>
+                <option value="medium">보통</option>
+                <option value="low">낮음 (파일 작음)</option>
+              </select>
+            </label>
+            <p className="muted">{W}×{H} · {fmtTime(dur)} · MP4 (H.264)</p>
+            <p className="hint">워터마크 없이 저장돼요. 인터넷 연결도 필요 없어요.</p>
+            <button className="wide-btn primary big" disabled={dur <= 0} onClick={start}><Icon name="export" /> 내보내기 시작</button>
+          </>
+        )}
+        {state === 'running' && (
+          <>
+            <div className="progress"><div style={{ width: `${progress * 100}%` }} /></div>
+            <p>{Math.round(progress * 100)}% {eta > 0 && <span className="muted">· 약 {fmtTime(eta)} 남음</span>}</p>
+            <button className="wide-btn" onClick={() => handle.current?.cancel()}>취소</button>
+          </>
+        )}
+        {state === 'done' && (
+          <>
+            <p className="ok"><Icon name="check" /> 저장했어요!</p>
+            <p className="muted path">{outPath}</p>
+            <button className="wide-btn primary" onClick={() => window.moa.showItem(outPath)}><Icon name="folder" /> 폴더에서 보기</button>
+            <button className="wide-btn" onClick={onClose}>닫기</button>
+          </>
+        )}
+        {state === 'error' && (
+          <>
+            <p className="err">내보내기에 실패했어요.</p>
+            <pre className="err-detail">{error}</pre>
+            <button className="wide-btn" onClick={() => setState('idle')}>다시 시도</button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

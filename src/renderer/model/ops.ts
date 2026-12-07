@@ -1,0 +1,202 @@
+import { Clip, Media, Project, Track, TrackKind } from './types';
+import { makeClip, makeTrack } from './defaults';
+import { uid } from '../lib/util';
+
+export const MIN_CLIP = 0.1;
+
+export function findClip(p: Project, id: string | null) {
+  if (!id) return null;
+  for (const track of p.tracks) {
+    const i = track.clips.findIndex((c) => c.id === id);
+    if (i >= 0) return { track, clip: track.clips[i], index: i };
+  }
+  return null;
+}
+
+export const mediaOf = (p: Project, c: Clip | undefined | null): Media | undefined =>
+  c?.mediaId ? p.media.find((m) => m.id === c.mediaId) : undefined;
+
+/** longest timeline duration a media clip may have from its current in-point */
+export function maxDuration(p: Project, c: Clip) {
+  const m = mediaOf(p, c);
+  if (!m || m.kind === 'image') return Infinity;
+  return (m.duration - c.in) / c.speed;
+}
+
+export function sortTrack(t: Track) {
+  t.clips.sort((a, b) => a.start - b.start);
+}
+
+/** keeps `fixedId` where it is and pushes later overlapping clips to the right */
+export function resolveOverlaps(t: Track, fixedId: string) {
+  const fixed = t.clips.find((c) => c.id === fixedId);
+  if (!fixed) return;
+  const eps = 1e-4;
+  // a clip that starts before the fixed one and overlaps it: snap the fixed clip after it
+  for (const c of t.clips) {
+    if (c === fixed) continue;
+    if (c.start < fixed.start - eps && c.start + c.duration > fixed.start + eps) fixed.start = c.start + c.duration;
+  }
+  sortTrack(t);
+  const idx = t.clips.indexOf(fixed);
+  let end = fixed.start + fixed.duration;
+  for (let i = idx + 1; i < t.clips.length; i++) {
+    const c = t.clips[i];
+    if (c.start < end - eps) c.start = end;
+    end = c.start + c.duration;
+  }
+  sortTrack(t);
+}
+
+export function trackFor(p: Project, kind: TrackKind, preferId?: string | null): Track {
+  if (preferId) {
+    const t = p.tracks.find((x) => x.id === preferId && x.kind === kind);
+    if (t) return t;
+  }
+  const existing = p.tracks.find((x) => x.kind === kind);
+  if (existing) return existing;
+  return addTrack(p, kind);
+}
+
+/** visual tracks go above all other visual tracks; audio tracks at the end */
+export function addTrack(p: Project, kind: TrackKind, name?: string): Track {
+  const t = makeTrack(kind, name);
+  p.tracks.push(t);
+  return t;
+}
+
+/** finds a track of `kind` with free room at [start, start+dur), creating one if needed */
+export function freeTrack(p: Project, kind: TrackKind, start: number, dur: number): Track {
+  for (const t of p.tracks) {
+    if (t.kind !== kind || t.locked) continue;
+    if (!t.clips.some((c) => c.start < start + dur - 1e-4 && c.start + c.duration > start + 1e-4)) return t;
+  }
+  return addTrack(p, kind);
+}
+
+export function trackEnd(t: Track) {
+  return t.clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+}
+
+export function clipForMedia(m: Media, start: number): Clip {
+  return makeClip({
+    start,
+    mediaId: m.id,
+    duration: m.kind === 'image' ? 4 : m.duration,
+    fit: 'fit',
+  });
+}
+
+/** split clip at timeline time t; returns id of the new right-hand clip */
+export function splitClip(p: Project, id: string, t: number): string | null {
+  const f = findClip(p, id);
+  if (!f) return null;
+  const c = f.clip;
+  const lt = t - c.start;
+  if (lt < MIN_CLIP || c.duration - lt < MIN_CLIP) return null;
+  const right: Clip = structuredClone(c);
+  right.id = uid('c_');
+  right.start = t;
+  right.duration = c.duration - lt;
+  right.in = c.in + lt * c.speed;
+  right.transition = undefined;
+  right.animIn = undefined;
+  right.fadeIn = 0;
+  c.duration = lt;
+  c.animOut = undefined;
+  c.fadeOut = 0;
+  // split keyframes between the two halves
+  for (const k of Object.keys(c.keyframes) as (keyof Clip['keyframes'])[]) {
+    const all = c.keyframes[k] ?? [];
+    c.keyframes[k] = all.filter((x) => x.t <= lt);
+    right.keyframes[k] = all.filter((x) => x.t >= lt).map((x) => ({ ...x, t: x.t - lt }));
+    if (!c.keyframes[k]!.length) delete c.keyframes[k];
+    if (!right.keyframes[k]!.length) delete right.keyframes[k];
+  }
+  f.track.clips.splice(f.index + 1, 0, right);
+  return right.id;
+}
+
+export function removeClip(p: Project, id: string, ripple = false) {
+  const f = findClip(p, id);
+  if (!f) return;
+  f.track.clips.splice(f.index, 1);
+  if (ripple) for (const c of f.track.clips) if (c.start > f.clip.start) c.start = Math.max(0, c.start - f.clip.duration);
+  cleanupTracks(p);
+}
+
+/** remove empty tracks except the main video track */
+export function cleanupTracks(p: Project) {
+  const main = p.tracks.find((t) => t.kind === 'video');
+  p.tracks = p.tracks.filter((t) => t.clips.length > 0 || t === main);
+  const usedMedia = new Set<string>();
+  for (const t of p.tracks) for (const c of t.clips) if (c.mediaId) usedMedia.add(c.mediaId);
+}
+
+export function setSpeed(p: Project, c: Clip, speed: number) {
+  const srcLen = c.duration * c.speed;
+  c.speed = speed;
+  c.duration = Math.max(MIN_CLIP, srcLen / speed);
+  const f = findClip(p, c.id);
+  if (f) resolveOverlaps(f.track, c.id);
+}
+
+export function changeClipStartIfGap(t: Track) {
+  sortTrack(t);
+}
+
+/** closes gaps on a track (magnetic) */
+export function closeGaps(t: Track) {
+  sortTrack(t);
+  let end = 0;
+  for (const c of t.clips) {
+    c.start = end;
+    end += c.duration;
+  }
+}
+
+export function snapPoints(p: Project, excludeId: string | null, playhead: number) {
+  const pts = [0, playhead];
+  for (const t of p.tracks)
+    for (const c of t.clips) {
+      if (c.id === excludeId) continue;
+      pts.push(c.start, c.start + c.duration);
+    }
+  return pts;
+}
+
+export function snap(value: number, pts: number[], threshold: number) {
+  let best = value, bd = threshold;
+  for (const s of pts) {
+    const d = Math.abs(s - value);
+    if (d < bd) { bd = d; best = s; }
+  }
+  return best;
+}
+
+/** previous adjacent clip (for transitions) */
+export function prevAdjacent(t: Track, c: Clip, fps: number) {
+  return t.clips.find((x) => x !== c && Math.abs(x.start + x.duration - c.start) < 1.5 / fps) ?? null;
+}
+export function nextAdjacent(t: Track, c: Clip, fps: number) {
+  return t.clips.find((x) => x !== c && Math.abs(c.start + c.duration - x.start) < 1.5 / fps) ?? null;
+}
+
+/** splits any track whose clips overlap into several tracks of the same kind (keeps layer order) */
+export function separateOverlaps(tracks: Track[]): Track[] {
+  const out: Track[] = [];
+  for (const t of tracks) {
+    const lanes: Track[] = [];
+    for (const c of [...t.clips].sort((a, b) => a.start - b.start)) {
+      let lane = lanes.find((l) => l.clips.every((o) => o.start + o.duration <= c.start + 1e-4 || o.start >= c.start + c.duration - 1e-4));
+      if (!lane) {
+        lane = { ...t, id: lanes.length ? uid('t_') : t.id, clips: [] };
+        lanes.push(lane);
+      }
+      lane.clips.push(c);
+    }
+    if (!lanes.length) lanes.push({ ...t, clips: [] });
+    out.push(...lanes);
+  }
+  return out;
+}
