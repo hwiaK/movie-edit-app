@@ -21,7 +21,7 @@ const ok = (name, cond, extra = '') => console.log(`${cond ? 'PASS' : 'FAIL'} ${
 const desc = () => win.evaluate(() => window.__moa.store.getState().project.tracks.map((t) => t.kind + '[' + t.clips.map((c) => c.start.toFixed(1) + '+' + c.duration.toFixed(1)).join(' ') + ']').join(' | '));
 
 // photo length preference
-await win.evaluate(() => localStorage.setItem('moa.photoDuration', '2.5'));
+await win.evaluate(() => { localStorage.removeItem('moa.textStyles'); localStorage.setItem('moa.photoDuration', '2.5'); });
 await win.evaluate(async (dir) => {
   const { actions } = window.__moa;
   const ms = await actions.importMedia([dir + '/clip1.mp4', dir + '/clip2.mp4', dir + '/photo.png']);

@@ -366,3 +366,7 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .cover-thumb.empty { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; }
 .cover-btns { display: flex; flex-direction: column; gap: 4px; flex: 1; }
 .cover-btns .hint { margin: 2px 0 0; }
+
+.full-select { width: 100%; margin: 4px 0 8px; }
+.chip-color { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding: 0 6px; }
+.chip-color input { width: 26px; height: 22px; padding: 0; border: none; background: none; }

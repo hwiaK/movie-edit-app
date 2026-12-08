@@ -5,6 +5,7 @@ const api = {
   probe: (file: string) => ipcRenderer.invoke('media:probe', file),
   makeProxy: (file: string): Promise<string> => ipcRenderer.invoke('media:proxy', file),
   makeReverse: (file: string, inT: number, outT: number): Promise<string> => ipcRenderer.invoke('media:reverse', file, inT, outT),
+  makeAudioFx: (file: string, preset: string, denoise: boolean): Promise<string> => ipcRenderer.invoke('media:audioFx', file, preset, denoise),
   writeBinary: (name: string, data: ArrayBuffer): Promise<string> => ipcRenderer.invoke('media:writeBinary', name, data),
   onProxyProgress: (cb: (p: { file: string; progress: number }) => void) => {
     const fn = (_: unknown, p: { file: string; progress: number }) => cb(p);
@@ -14,6 +15,7 @@ const api = {
 
   saveExportDialog: (name: string): Promise<string | null> => ipcRenderer.invoke('dialog:saveExport', name),
   exportStart: (opts: unknown) => ipcRenderer.invoke('export:start', opts),
+  exportAudioOnly: (outPath: string, duration: number, segs: unknown[]): Promise<boolean> => ipcRenderer.invoke('export:audioOnly', outPath, duration, segs),
   exportFrame: (frame: Uint8Array) => ipcRenderer.invoke('export:frame', frame),
   exportFinish: () => ipcRenderer.invoke('export:finish'),
   exportCancel: () => ipcRenderer.invoke('export:cancel'),

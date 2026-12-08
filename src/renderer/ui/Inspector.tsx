@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { useStore } from '../model/store';
-import { AnimProp, Clip, Project } from '../model/types';
+import { AnimProp, Clip, MaskSpec, Project } from '../model/types';
 import {
   ANIMATIONS_IN, ANIMATIONS_OUT, ASPECTS, EFFECTS, FILTER_PRESETS, TEXT_PRESETS, TRANSITIONS, defaultFilter,
 } from '../model/defaults';
 import { findClip, mediaOf, prevAdjacent, setSpeed } from '../model/ops';
 import { propValue, transitionDefaultDir } from '../render/compositor';
 import {
-  applyStyleToAllCaptions, detachAudio, hasKeyframeAt, pickBackgroundImage, pickCoverImage, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
+  VOICE_PRESETS, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
 } from '../lib/actions';
 import { mediaUrl } from '../lib/util';
 import { Icon } from './icons';
@@ -87,6 +87,7 @@ function TransformSection({ clip, project, time }: { clip: Clip; project: Projec
           <div className="btn-row"><button onClick={() => replaceClipMedia(clip.id)}>클립 교체 (다른 사진·영상으로)</button></div>
           <h4>화면 채우기</h4>
           <Seg value={clip.fit} options={[{ v: 'fit', l: '맞춤 (전체 보이기)' }, { v: 'fill', l: '채우기 (꽉 차게)' }]} onChange={(v) => edit(clip.id, (c) => { c.fit = v; }, false)} />
+          <ChromaSection clip={clip} />
           <h4>자르기 (크롭)</h4>
           <Slider label="왼쪽" value={clip.crop.l} min={0} max={0.45} onChange={(v) => edit(clip.id, (c) => { c.crop.l = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
           <Slider label="오른쪽" value={clip.crop.r} min={0} max={0.45} onChange={(v) => edit(clip.id, (c) => { c.crop.r = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
@@ -94,7 +95,89 @@ function TransformSection({ clip, project, time }: { clip: Clip; project: Projec
           <Slider label="아래" value={clip.crop.b} min={0} max={0.45} onChange={(v) => edit(clip.id, (c) => { c.crop.b = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
         </>
       )}
+      <h4>혼합 모드</h4>
+      <select className="full-select" value={clip.blend ?? 'source-over'} onChange={(e) => edit(clip.id, (c) => { c.blend = e.target.value === 'source-over' ? undefined : e.target.value; }, false)}>
+        {BLENDS.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+      </select>
+      <MaskSection clip={clip} />
     </section>
+  );
+}
+
+const BLENDS = [
+  { id: 'source-over', name: '보통' },
+  { id: 'multiply', name: '곱하기 (어둡게 겹치기)' },
+  { id: 'screen', name: '스크린 (밝게 겹치기)' },
+  { id: 'overlay', name: '오버레이' },
+  { id: 'soft-light', name: '소프트 라이트' },
+  { id: 'hard-light', name: '하드 라이트' },
+  { id: 'darken', name: '어둡게' },
+  { id: 'lighten', name: '밝게' },
+  { id: 'color-dodge', name: '색상 닷지' },
+  { id: 'color-burn', name: '색상 번' },
+  { id: 'difference', name: '차이' },
+  { id: 'exclusion', name: '제외' },
+  { id: 'hue', name: '색조' },
+  { id: 'saturation', name: '채도' },
+  { id: 'color', name: '색상' },
+  { id: 'luminosity', name: '광도' },
+];
+
+const MASKS: { id: MaskSpec['type']; name: string }[] = [
+  { id: 'circle', name: '원' },
+  { id: 'rect', name: '네모' },
+  { id: 'linear', name: '선형' },
+  { id: 'mirror', name: '띠' },
+];
+function MaskSection({ clip }: { clip: Clip }) {
+  const mk = clip.mask;
+  const set = (fn: (m: MaskSpec) => void, live = true) => edit(clip.id, (c) => { if (c.mask) fn(c.mask); }, live);
+  return (
+    <>
+      <h4>마스크 (모양대로 보이기)</h4>
+      <div className="anim-chips">
+        <button className={!mk ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.mask = undefined; }, false)}>없음</button>
+        {MASKS.map((m) => (
+          <button key={m.id} className={mk?.type === m.id ? 'on' : ''} onClick={() => edit(clip.id, (c) => {
+            c.mask = { x: 0, y: 0, w: 0.6, h: m.id === 'mirror' ? 0.4 : 0.6, rotation: 0, round: 0, feather: 0.2, invert: false, ...c.mask, type: m.id };
+          }, false)}>{m.name}</button>
+        ))}
+      </div>
+      {mk && (
+        <>
+          <Slider label="가로 위치" value={mk.x} min={-0.5} max={0.5} onChange={(v) => set((m) => { m.x = v; })} fmt={(v) => Math.round(v * 100) + ''} />
+          <Slider label="세로 위치" value={mk.y} min={-0.5} max={0.5} onChange={(v) => set((m) => { m.y = v; })} fmt={(v) => Math.round(v * 100) + ''} />
+          {mk.type !== 'linear' && mk.type !== 'mirror' && <Slider label="너비" value={mk.w} min={0.05} max={1.5} onChange={(v) => set((m) => { m.w = v; })} fmt={(v) => Math.round(v * 100) + '%'} />}
+          {mk.type !== 'linear' && <Slider label="높이" value={mk.h} min={0.05} max={1.5} onChange={(v) => set((m) => { m.h = v; })} fmt={(v) => Math.round(v * 100) + '%'} />}
+          <Slider label="회전" value={mk.rotation} min={-180} max={180} step={1} onChange={(v) => set((m) => { m.rotation = v; })} fmt={(v) => Math.round(v) + '°'} />
+          {mk.type === 'rect' && <Slider label="둥근 모서리" value={mk.round} min={0} max={1} onChange={(v) => set((m) => { m.round = v; })} fmt={(v) => Math.round(v * 100) + '%'} />}
+          <Slider label="부드럽게" value={mk.feather} min={0} max={1} onChange={(v) => set((m) => { m.feather = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
+          <label className="check"><input type="checkbox" checked={mk.invert} onChange={(e) => set((m) => { m.invert = e.target.checked; }, false)} /> 반대로 (모양 안쪽을 지우기)</label>
+        </>
+      )}
+    </>
+  );
+}
+
+function ChromaSection({ clip }: { clip: Clip }) {
+  const ck = clip.chroma;
+  const set = (fn: (c: NonNullable<Clip['chroma']>) => void, live = true) => edit(clip.id, (c) => { if (c.chroma) fn(c.chroma); }, live);
+  return (
+    <>
+      <h4>크로마키 (초록·파란 배경 지우기)</h4>
+      <div className="anim-chips">
+        <button className={!ck ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.chroma = undefined; }, false)}>끄기</button>
+        <button className={ck?.color === '#00b140' ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.chroma = { similarity: 0.35, smooth: 0.25, ...c.chroma, color: '#00b140' }; }, false)}>초록 배경</button>
+        <button className={ck?.color === '#0047bb' ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.chroma = { similarity: 0.35, smooth: 0.25, ...c.chroma, color: '#0047bb' }; }, false)}>파란 배경</button>
+        <label className="chip-color">직접 고르기 <input type="color" value={ck?.color ?? '#00b140'} onPointerDown={() => S().checkpoint()} onChange={(e) => edit(clip.id, (c) => { c.chroma = { similarity: 0.35, smooth: 0.25, ...c.chroma, color: e.target.value }; })} /></label>
+      </div>
+      {ck && (
+        <>
+          <Slider label="지우는 범위" value={ck.similarity} min={0} max={1} onChange={(v) => set((c) => { c.similarity = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
+          <Slider label="경계 부드럽게" value={ck.smooth} min={0} max={1} onChange={(v) => set((c) => { c.smooth = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
+        </>
+      )}
+    </>
   );
 }
 
@@ -187,6 +270,15 @@ function AudioSection({ clip, project }: { clip: Clip; project: Project }) {
           <button onClick={() => detachAudio(clip.id)}>소리 분리</button>
         )}
       </div>
+      <h4>목소리 바꾸기</h4>
+      <div className="anim-chips">
+        {VOICE_PRESETS.map((v) => (
+          <button key={v.id} className={(clip.voice?.preset ?? 'none') === v.id ? 'on' : ''} onClick={() => setVoice(clip.id, v.id, !!clip.voice?.denoise)}>{v.name}</button>
+        ))}
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={!!clip.voice?.denoise} onChange={(e) => setVoice(clip.id, clip.voice?.preset ?? 'none', e.target.checked)} /> 잡음 없애기 (바람·웅웅 소리 줄이기)
+      </label>
     </section>
   );
 }

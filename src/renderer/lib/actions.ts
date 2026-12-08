@@ -201,6 +201,7 @@ export function detachAudio(clipId: string) {
       start: f.clip.start, duration: f.clip.duration, mediaId: m.id, in: f.clip.in, speed: f.clip.speed,
       volume: f.clip.volume, fadeIn: f.clip.fadeIn, fadeOut: f.clip.fadeOut,
     });
+    a.voice = f.clip.voice;
     const tr = freeTrack(p, 'audio', a.start, a.duration);
     tr.clips.push(a);
     f.clip.volume = 0;
@@ -730,4 +731,39 @@ export async function pickBackgroundImage() {
   const m = list.find((x) => x.kind === 'image');
   if (!m) return list.length ? S().showToast('배경은 사진 파일만 쓸 수 있어요') : undefined;
   S().update((p) => { p.background = 'media:' + m.id; });
+}
+
+export const VOICE_PRESETS = [
+  { id: 'none', name: '원래 목소리' },
+  { id: 'high', name: '높은 목소리' },
+  { id: 'chipmunk', name: '다람쥐' },
+  { id: 'low', name: '낮은 목소리' },
+  { id: 'monster', name: '괴물' },
+  { id: 'robot', name: '로봇' },
+  { id: 'echo', name: '메아리' },
+  { id: 'cave', name: '동굴' },
+  { id: 'phone', name: '전화기' },
+  { id: 'radio', name: '라디오' },
+];
+
+/** voice effect and/or noise removal for a clip's sound (processed copy made with ffmpeg) */
+export async function setVoice(clipId: string, preset: string, denoise: boolean) {
+  const { project } = S();
+  const f = project && findClip(project, clipId);
+  const m = project && mediaOf(project, f?.clip);
+  if (!f || !m || !(m.hasAudio || m.kind === 'audio')) return S().showToast('소리가 있는 클립에만 쓸 수 있어요');
+  if (preset === 'none' && !denoise) {
+    S().update((p) => { const ff = findClip(p, clipId); if (ff) ff.clip.voice = undefined; });
+    return;
+  }
+  S().setBusy({ label: denoise && preset === 'none' ? '잡음 없애는 중…' : '목소리 바꾸는 중…', progress: 0.5 });
+  try {
+    const file = await window.moa.makeAudioFx(m.playPath, preset, denoise);
+    S().update((p) => { const ff = findClip(p, clipId); if (ff) ff.clip.voice = { preset, denoise, file }; });
+  } catch (e) {
+    S().showToast('소리 효과를 만들지 못했어요');
+    console.error(e);
+  } finally {
+    S().setBusy(null);
+  }
 }

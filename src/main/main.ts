@@ -5,7 +5,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
-import { buildAudioMixArgs, AudioSegment } from './audioMix';
+import { atempoChain, buildAudioMixArgs, AudioSegment } from './audioMix';
 import { checkForUpdate, installUpdate, UpdateInfo } from './updater';
 
 // ffmpeg binary that ships with the app. When packaged, it lives outside the asar archive.
@@ -254,6 +254,32 @@ function registerIpc() {
     return out;
   });
 
+  // Voice effects / noise removal: writes a processed copy of the whole sound track with the same timing.
+  ipcMain.handle('media:audioFx', async (_e, file: string, preset: string, denoise: boolean) => {
+    const st = await fsp.stat(file);
+    const out = path.join(dirs.cache(), `afx-${hashKey(file, st.size, st.mtimeMs, preset, String(denoise))}.flac`);
+    if (fs.existsSync(out)) return out;
+    const pitch = (k: number) => [`asetrate=${Math.round(48000 * k)}`, 'aresample=48000', ...atempoChain(1 / k)];
+    const PRESETS: Record<string, string[]> = {
+      none: [],
+      high: pitch(1.45),
+      chipmunk: pitch(1.8),
+      low: pitch(0.78),
+      monster: pitch(0.6),
+      robot: ["afftfilt=real='hypot(re,im)*sin(0)':imag='hypot(re,im)*cos(0)':win_size=512:overlap=0.75"],
+      echo: ['aecho=0.8:0.85:120|240:0.45|0.25'],
+      cave: ['aecho=0.8:0.9:400|800|1200:0.4|0.25|0.15'],
+      phone: ['highpass=f=300', 'lowpass=f=3400', 'acompressor=threshold=0.1:ratio=6', 'volume=1.6'],
+      radio: ['highpass=f=500', 'lowpass=f=2800', 'acrusher=bits=10:mix=0.25', 'volume=1.5'],
+    };
+    const chain = ['aresample=48000', ...(denoise ? ['highpass=f=70', 'afftdn=nf=-28:tn=1'] : []), ...(PRESETS[preset] ?? [])];
+    const args = ['-y', '-i', file, '-vn', '-af', chain.join(','), '-ac', '2', '-ar', '48000', '-c:a', 'flac', out + '.part.flac'];
+    const r = await run(args);
+    if (r.code !== 0) throw new Error('소리 효과 실패: ' + r.stderr.slice(-400));
+    await fsp.rename(out + '.part.flac', out);
+    return out;
+  });
+
   // Audio waveform peaks (50 per second), computed with ffmpeg so any video/audio format works.
   ipcMain.handle('media:peaks', async (_e, file: string) => {
     const st = await fsp.stat(file);
@@ -295,9 +321,11 @@ function registerIpc() {
   });
 
   ipcMain.handle('dialog:saveExport', async (_e, suggested: string) => {
+    const ext = path.extname(suggested).slice(1).toLowerCase() || 'mp4';
+    const names: Record<string, string> = { mp4: 'MP4 Video', gif: 'GIF', mp3: 'MP3 Audio', wav: 'WAV Audio' };
     const r = await dialog.showSaveDialog(win!, {
-      defaultPath: path.join(app.getPath('videos'), suggested),
-      filters: [{ name: 'MP4 Video', extensions: ['mp4'] }],
+      defaultPath: path.join(app.getPath(ext === 'mp3' || ext === 'wav' ? 'music' : 'videos'), suggested),
+      filters: [{ name: names[ext] ?? ext.toUpperCase(), extensions: [ext] }],
     });
     return r.canceled ? null : r.filePath;
   });
@@ -306,9 +334,24 @@ function registerIpc() {
     'export:start',
     async (
       _e,
-      opts: { outPath: string; width: number; height: number; fps: number; duration: number; quality: string; audio: AudioSegment[]; cover?: string },
+      opts: { outPath: string; width: number; height: number; fps: number; duration: number; quality: string; audio: AudioSegment[]; cover?: string; format?: 'mp4' | 'gif' },
     ) => {
       if (exportSession) throw new Error('이미 내보내기가 진행 중입니다');
+      if (opts.format === 'gif') {
+        // animated GIF: best 256-colour palette for the whole clip, loops forever, no sound
+        const args = [
+          '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${opts.width}x${opts.height}`, '-r', String(opts.fps), '-i', '-',
+          '-vf', 'split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4',
+          '-loop', '0', '-t', opts.duration.toFixed(3), opts.outPath,
+        ];
+        const proc = spawn(ffmpegPath(), args, { windowsHide: true });
+        let stderr = '';
+        proc.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 100_000) stderr = stderr.slice(-50_000); });
+        proc.stdin.on('error', () => {});
+        const done = new Promise<{ code: number; stderr: string }>((resolve) => proc.on('close', (code) => resolve({ code: code ?? 1, stderr })));
+        exportSession = { proc, done, tmpAudio: undefined, cancelled: false };
+        return true;
+      }
       let tmpAudio: string | undefined;
       if (opts.audio.length) {
         tmpAudio = path.join(dirs.cache(), `mix-${Date.now()}.wav`);
@@ -350,6 +393,21 @@ function registerIpc() {
       return true;
     },
   );
+
+  // sound only: mix every clip's sound, then save as MP3 (or WAV)
+  ipcMain.handle('export:audioOnly', async (_e, outPath: string, duration: number, segs: AudioSegment[]) => {
+    if (!segs.length) throw new Error('소리가 있는 클립이 없어요');
+    const wav = outPath.toLowerCase().endsWith('.wav');
+    const mix = wav ? outPath : path.join(dirs.cache(), `mix-${Date.now()}.wav`);
+    const r = await run(buildAudioMixArgs(segs, duration, mix));
+    if (r.code !== 0) throw new Error('오디오 합치기 실패: ' + r.stderr.slice(-600));
+    if (!wav) {
+      const e = await run(['-y', '-i', mix, '-c:a', 'libmp3lame', '-b:a', '192k', outPath]);
+      fsp.unlink(mix).catch(() => {});
+      if (e.code !== 0) throw new Error('MP3 저장 실패: ' + e.stderr.slice(-600));
+    }
+    return true;
+  });
 
   ipcMain.handle('export:frame', async (_e, frame: Uint8Array) => {
     const s = exportSession;

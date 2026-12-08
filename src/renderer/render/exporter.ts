@@ -12,6 +12,7 @@ export interface ExportOptions {
   height: number;
   fps: number;
   quality: 'high' | 'medium' | 'low';
+  format?: 'mp4' | 'gif';
 }
 
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
@@ -56,7 +57,7 @@ class ExportSources implements SourceProvider {
         const w = even(m.width * k), h = even(m.height * k);
         const id = c.id + '-' + Math.random().toString(36).slice(2, 7);
         await window.moa.decoderOpen(id, {
-          path: m.playPath, in: c.in, sourceLen: (c.duration + tail) * c.speed + 0.1, speed: c.speed, fps: this.fps, width: w, height: h,
+          path: c.voice?.file ?? m.playPath, in: c.in, sourceLen: (c.duration + tail) * c.speed + 0.1, speed: c.speed, fps: this.fps, width: w, height: h,
         });
         d = { id, canvas: new OffscreenCanvas(w, h), w, h, index: -1, ended: false, tail };
         this.decoders.set(c.id, d);
@@ -96,7 +97,7 @@ export function collectAudio(project: Project) {
       const m = project.media.find((x) => x.id === c.mediaId);
       if (c.disabled || !m || m.kind === 'image' || !(m.hasAudio || m.kind === 'audio') || c.volume <= 0) continue;
       segs.push({
-        path: m.playPath, in: c.in, out: c.in + c.duration * c.speed, start: c.start, speed: c.speed,
+        path: c.voice?.file ?? m.playPath, in: c.in, out: c.in + c.duration * c.speed, start: c.start, speed: c.speed,
         volume: c.volume, fadeIn: c.fadeIn, fadeOut: c.fadeOut,
       });
     }
@@ -135,6 +136,7 @@ export function runExport(project: Project, opts: ExportOptions, onProgress: (p:
     await window.moa.exportStart({
       outPath: opts.outPath, width: W, height: H, fps: opts.fps, duration, quality: opts.quality, audio: collectAudio(project),
       cover: project.media.find((m) => m.id === project.cover)?.path,
+      format: opts.format ?? 'mp4',
     });
     const canvas = new OffscreenCanvas(W, H);
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!;

@@ -80,10 +80,11 @@ export class PreviewSources implements SourceProvider {
     return { img: v, w: v.videoWidth, h: v.videoHeight };
   }
 
-  private makeElement<T extends HTMLMediaElement>(el: T, m: Media): T {
+  private makeElement<T extends HTMLMediaElement>(el: T, m: Media, file = m.playPath): T {
     el.preload = 'auto';
     el.crossOrigin = 'anonymous';
-    el.src = mediaUrl(m.playPath);
+    el.dataset.file = file;
+    el.src = mediaUrl(file);
     el.addEventListener('loadeddata', () => { this.hasFrame.add(el); this.onUpdate(); });
     el.addEventListener('seeked', () => this.onUpdate());
     el.addEventListener('error', () => this.onMediaError(m));
@@ -127,29 +128,46 @@ export class PreviewSources implements SourceProvider {
           continue;
         }
         alive.add(c.id);
+        const active = !c.disabled && (isVideo ? c === act || c === prev : t >= c.start && t < c.start + c.duration);
+        const hasSound = m.hasAudio || m.kind === 'audio';
+        // with a voice effect the sound comes from a processed copy, played by a separate audio element
+        const fxFile = c.voice?.file;
+        const soundFile = isVideo ? fxFile : fxFile ?? m.playPath;
+        const drive = (el: HTMLMediaElement, withSound: boolean) => {
+          const st = sourceTime(c, active ? t : Math.max(t, c.start), m.duration);
+          el.volume = active && withSound ? this.volumeAt(c, track, Math.min(t, c.start + c.duration - 0.001)) : 0;
+          el.muted = !active || !withSound || c === prev || el.volume === 0;
+          el.playbackRate = Math.min(16, Math.max(0.0625, c.speed * rate));
+          if (playing && active) {
+            if (el.paused) {
+              el.currentTime = st;
+              el.play().catch(() => {});
+            } else if (Math.abs(el.currentTime - st) > 0.25 * rate) {
+              el.currentTime = st;
+            }
+          } else {
+            if (!el.paused) el.pause();
+            if (el.readyState >= 1 && Math.abs(el.currentTime - st) > 0.5 / project.fps && !el.seeking) el.currentTime = st;
+          }
+        };
         let el = map.get(c.id) as HTMLMediaElement | undefined;
+        if (el && !isVideo && el.dataset.file !== soundFile) { this.release(map, c.id); el = undefined; }
         if (!el && near) {
-          el = isVideo ? this.makeElement(document.createElement('video'), m) : this.makeElement(new Audio(), m);
+          el = isVideo ? this.makeElement(document.createElement('video'), m) : this.makeElement(new Audio(), m, soundFile);
           if (isVideo) (el as HTMLVideoElement).playsInline = true;
           map.set(c.id, el);
         }
         if (!el) continue;
-        const active = !c.disabled && (isVideo ? c === act || c === prev : t >= c.start && t < c.start + c.duration);
-        const st = sourceTime(c, active ? t : Math.max(t, c.start), m.duration);
-        const hasSound = m.hasAudio || m.kind === 'audio';
-        el.volume = active && hasSound ? this.volumeAt(c, track, Math.min(t, c.start + c.duration - 0.001)) : 0;
-        el.muted = !active || !hasSound || c === prev || el.volume === 0;
-        el.playbackRate = Math.min(16, Math.max(0.0625, c.speed * rate));
-        if (playing && active) {
-          if (el.paused) {
-            el.currentTime = st;
-            el.play().catch(() => {});
-          } else if (Math.abs(el.currentTime - st) > 0.25 * rate) {
-            el.currentTime = st;
+        drive(el, hasSound && !(isVideo && fxFile));
+        if (isVideo) {
+          const key = 'fx:' + c.id;
+          let fx = this.audios.get(key);
+          if (fx && fx.dataset.file !== fxFile) { this.release(this.audios, key); fx = undefined; }
+          if (fxFile && hasSound) {
+            alive.add(key);
+            if (!fx) { fx = this.makeElement(new Audio(), m, fxFile); this.audios.set(key, fx); }
+            drive(fx, true);
           }
-        } else {
-          if (!el.paused) el.pause();
-          if (el.readyState >= 1 && Math.abs(el.currentTime - st) > 0.5 / project.fps && !el.seeking) el.currentTime = st;
         }
       }
     }

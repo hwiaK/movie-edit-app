@@ -288,7 +288,8 @@ function drawClip(
   boxes?.set(clip.id, { cx: x, cy: y, w: size.w * scale, h: size.h * scale, rotation: rot });
 
   const rf = resolveFilter(clip.filter);
-  const needsLayer = !clip.text && (Math.abs(rf.temperature) > 0.01 || rf.vignette > 0.01);
+  const blend = clip.blend && clip.blend !== 'source-over' ? (clip.blend as GlobalCompositeOperation) : null;
+  const needsLayer = (!clip.text && (Math.abs(rf.temperature) > 0.01 || rf.vignette > 0.01)) || !!clip.mask || !!blend;
   const blurPx = (m.blur * Math.min(W, H)) / 1080;
 
   let target: Ctx = ctx;
@@ -319,11 +320,42 @@ function drawClip(
     target.fillText(clip.sticker.value, 0, px * 0.05);
   } else if (d) {
     target.filter = cssFilter(rf, blurPx);
-    const sx = d.w * clip.crop.l, sy = d.h * clip.crop.t;
-    const sw = d.w * (1 - clip.crop.l - clip.crop.r), sh = d.h * (1 - clip.crop.t - clip.crop.b);
-    target.drawImage(d.img, sx, sy, sw, sh, -size.w / 2, -size.h / 2, size.w, size.h);
+    const src = clip.chroma ? chromaKey(d, clip.chroma, clip.crop) : null;
+    if (src) {
+      target.drawImage(src.img, 0, 0, src.w, src.h, -size.w / 2, -size.h / 2, size.w, size.h);
+    } else {
+      const sx = d.w * clip.crop.l, sy = d.h * clip.crop.t;
+      const sw = d.w * (1 - clip.crop.l - clip.crop.r), sh = d.h * (1 - clip.crop.t - clip.crop.b);
+      target.drawImage(d.img, sx, sy, sw, sh, -size.w / 2, -size.h / 2, size.w, size.h);
+    }
   }
   target.restore();
+
+  if (layer && clip.mask) {
+    // keep (or cut out) a shape in the clip's own space, with a soft edge
+    const mk = clip.mask;
+    const lc = layer.ctx;
+    lc.save();
+    lc.globalCompositeOperation = mk.invert ? 'destination-out' : 'destination-in';
+    lc.translate(x, y);
+    lc.rotate((rot * Math.PI) / 180);
+    lc.scale(scale, scale);
+    const fpx = mk.feather * Math.min(size.w, size.h) * 0.12 * scale;
+    if (fpx > 0.3) lc.filter = `blur(${fpx.toFixed(1)}px)`;
+    lc.translate(mk.x * size.w, mk.y * size.h);
+    lc.rotate((mk.rotation * Math.PI) / 180);
+    lc.fillStyle = '#000';
+    const big = (size.w + size.h) * 4;
+    lc.beginPath();
+    if (mk.type === 'circle') lc.ellipse(0, 0, Math.max(0.5, (mk.w * size.w) / 2), Math.max(0.5, (mk.h * size.h) / 2), 0, 0, Math.PI * 2);
+    else if (mk.type === 'rect') {
+      const w = mk.w * size.w, h = mk.h * size.h;
+      lc.roundRect(-w / 2, -h / 2, w, h, (Math.min(w, h) / 2) * clamp(mk.round, 0, 1));
+    } else if (mk.type === 'linear') lc.rect(-big, 0, big * 2, big);
+    else lc.rect(-big, (-mk.h * size.h) / 2, big * 2, mk.h * size.h);
+    lc.fill();
+    lc.restore();
+  }
 
   if (layer) {
     const lc = layer.ctx;
@@ -345,9 +377,46 @@ function drawClip(
     lc.restore();
     ctx.save();
     ctx.globalAlpha = alpha;
+    if (blend) ctx.globalCompositeOperation = blend;
     ctx.drawImage(layer.c, 0, 0);
     ctx.restore();
   }
+}
+
+// ---------- chroma key ----------
+const hexRgb = (h: string) => {
+  const n = parseInt(h.replace('#', '').padEnd(6, '0').slice(0, 6), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+};
+/** removes the key colour from a (cropped) source image; returns a canvas with transparency */
+function chromaKey(d: Drawable, ck: NonNullable<Clip['chroma']>, crop: Clip['crop']): Drawable | null {
+  const sx = d.w * crop.l, sy = d.h * crop.t;
+  const sw = d.w * (1 - crop.l - crop.r), sh = d.h * (1 - crop.t - crop.b);
+  const k = Math.min(1, 1280 / Math.max(sw, sh));
+  const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
+  const sc = getScratch('chroma', w, h);
+  const c = sc.ctx as OffscreenCanvasRenderingContext2D;
+  c.drawImage(d.img, sx, sy, sw, sh, 0, 0, w, h);
+  const img = c.getImageData(0, 0, w, h);
+  const px = img.data;
+  const [kr, kg, kb] = hexRgb(ck.color);
+  // compare colours in the chroma plane (ignores brightness, so shadows on the screen are removed too)
+  const kcb = -0.169 * kr - 0.331 * kg + 0.5 * kb, kcr = 0.5 * kr - 0.419 * kg - 0.081 * kb;
+  const lo = 8 + ck.similarity * 120, hi = lo + 4 + ck.smooth * 90;
+  const greenish = kg >= kr && kg >= kb, bluish = kb > kr && kb > kg;
+  for (let i = 0; i < px.length; i += 4) {
+    const r = px[i], g = px[i + 1], b = px[i + 2];
+    const cb = -0.169 * r - 0.331 * g + 0.5 * b, cr = 0.5 * r - 0.419 * g - 0.081 * b;
+    const dist = Math.hypot(cb - kcb, cr - kcr);
+    if (dist >= hi) continue;
+    const a = dist <= lo ? 0 : (dist - lo) / (hi - lo);
+    px[i + 3] = px[i + 3] * a;
+    // spill suppression: remove the green/blue tint left on edges
+    if (greenish && g > Math.max(r, b)) px[i + 1] = Math.max(r, b) + (g - Math.max(r, b)) * a * 0.3;
+    else if (bluish && b > Math.max(r, g)) px[i + 2] = Math.max(r, g) + (b - Math.max(r, g)) * a * 0.3;
+  }
+  c.putImageData(img, 0, 0);
+  return { img: sc.c, w, h };
 }
 
 // ---------- transitions ----------

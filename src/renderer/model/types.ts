@@ -84,6 +84,22 @@ export interface EffectSpec {
   strength: number;
 }
 
+export interface MaskSpec {
+  type: 'circle' | 'rect' | 'linear' | 'mirror';
+  /** centre offset from the clip centre, fraction of clip width/height */
+  x: number;
+  y: number;
+  /** size, fraction of clip width/height (linear: unused, mirror: band height) */
+  w: number;
+  h: number;
+  rotation: number;
+  /** rounded corners for rect, 0..1 */
+  round: number;
+  /** soft edge 0..1 */
+  feather: number;
+  invert: boolean;
+}
+
 export interface Clip {
   id: string;
   start: number;
@@ -96,6 +112,14 @@ export interface Clip {
   fadeIn: number;
   fadeOut: number;
   reversedPath?: string;
+  /** voice effect / noise removal: a processed copy of the media's sound (same timing) is played instead */
+  voice?: { preset: string; denoise: boolean; file: string };
+  /** green/blue screen removal */
+  chroma?: { color: string; similarity: number; smooth: number };
+  /** shape mask in the clip's own space (fractions of the clip size) */
+  mask?: MaskSpec;
+  /** how the clip mixes with the layers under it (canvas composite operation) */
+  blend?: string;
   /** visual */
   transform: Transform;
   fit: 'fit' | 'fill';
