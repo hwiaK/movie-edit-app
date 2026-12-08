@@ -306,7 +306,7 @@ function registerIpc() {
     'export:start',
     async (
       _e,
-      opts: { outPath: string; width: number; height: number; fps: number; duration: number; quality: string; audio: AudioSegment[] },
+      opts: { outPath: string; width: number; height: number; fps: number; duration: number; quality: string; audio: AudioSegment[]; cover?: string },
     ) => {
       if (exportSession) throw new Error('이미 내보내기가 진행 중입니다');
       let tmpAudio: string | undefined;
@@ -320,9 +320,17 @@ function registerIpc() {
       ];
       if (tmpAudio) args.push('-i', tmpAudio);
       else args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
+      const cover = opts.cover && fs.existsSync(opts.cover) ? opts.cover : null;
+      if (cover) args.push('-i', cover);
+      args.push('-map', '0:v', '-map', '1:a');
+      // cover picture: stored as the file's thumbnail, and saved next to the video for uploading
+      if (cover) {
+        args.push('-map', '2:v', '-c:v:1', 'mjpeg', '-disposition:v:1', 'attached_pic');
+        const ext = path.extname(cover) || '.png';
+        fsp.copyFile(cover, opts.outPath.replace(/\.mp4$/i, '') + '-cover' + ext).catch(() => {});
+      }
       args.push(
-        '-map', '0:v', '-map', '1:a',
-        '-c:v', 'libx264', '-preset', 'medium', '-crf', String(QUALITY_CRF[opts.quality] ?? 21), '-pix_fmt', 'yuv420p',
+        '-c:v:0', 'libx264', '-preset', 'medium', '-crf', String(QUALITY_CRF[opts.quality] ?? 21), '-pix_fmt:v:0', 'yuv420p',
         '-c:a', 'aac', '-b:a', '192k',
         '-t', opts.duration.toFixed(3),
         '-movflags', '+faststart',
@@ -450,6 +458,15 @@ function registerIpc() {
     if (r.canceled || !r.filePath) return false;
     await fsp.writeFile(r.filePath, text, 'utf8');
     return true;
+  });
+  ipcMain.handle('file:saveBinary', async (_e, name: string, ext: string, data: ArrayBuffer) => {
+    const r = await dialog.showSaveDialog(win!, {
+      defaultPath: path.join(app.getPath('pictures'), name),
+      filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    await fsp.writeFile(r.filePath, Buffer.from(data));
+    return r.filePath;
   });
   ipcMain.handle('file:openText', async (_e, ext: string) => {
     const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });

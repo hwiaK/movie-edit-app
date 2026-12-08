@@ -54,6 +54,7 @@ export class PreviewSources implements SourceProvider {
   private hasFrame = new WeakSet<HTMLMediaElement>();
   private audios = new Map<string, HTMLAudioElement>();
   readonly images = new ImageCache();
+  image(src: string) { return this.images.get(src); }
   private project: Project | null = null;
   onUpdate: () => void = () => {};
   onMediaError: (m: Media) => void = () => {};

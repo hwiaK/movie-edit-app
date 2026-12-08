@@ -19,6 +19,7 @@ const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
 /** Decodes video clips frame-by-frame through ffmpeg so the export is exact and independent of playback speed. */
 class ExportSources implements SourceProvider {
   images = new ImageCache();
+  image(src: string) { return this.images.get(src); }
   private decoders = new Map<string, {
     id: string; canvas: OffscreenCanvas; w: number; h: number; index: number; ended: boolean; tail: number;
   }>();
@@ -124,11 +125,16 @@ export function runExport(project: Project, opts: ExportOptions, onProgress: (p:
         const m = project.media.find((x) => x.id === c.mediaId);
         if (m?.kind === 'image') imgs.push(mediaUrl(m.playPath));
       }
+    if (project.background.startsWith('media:')) {
+      const bm = project.media.find((x) => x.id === project.background.slice(6));
+      if (bm) imgs.push(mediaUrl(bm.playPath));
+    }
     await src.images.preload(imgs);
     await ensureProjectFonts(project);
 
     await window.moa.exportStart({
       outPath: opts.outPath, width: W, height: H, fps: opts.fps, duration, quality: opts.quality, audio: collectAudio(project),
+      cover: project.media.find((m) => m.id === project.cover)?.path,
     });
     const canvas = new OffscreenCanvas(W, H);
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!;

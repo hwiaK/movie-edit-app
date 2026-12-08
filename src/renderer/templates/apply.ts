@@ -7,7 +7,7 @@ import { cleanupTracks, separateOverlaps } from '../model/ops';
 export function projectFromTemplate(tpl: Template, filled: Map<number, Media>): Project {
   const p = makeProject(tpl.name, tpl.width, tpl.height);
   p.fps = tpl.fps;
-  p.background = tpl.background;
+  p.background = tpl.background.startsWith('media:') ? '#000000' : tpl.background;
   p.tracks = separateOverlaps(structuredClone(tpl.tracks));
   p.media = [...new Set(filled.values())];
   for (const t of p.tracks) {
@@ -72,7 +72,7 @@ export async function templateFromProject(p: Project, name: string, description:
       }
   return {
     format: 'moa-template', version: 1, id: uid('tpl_'), name, description, author: '', createdAt: Date.now(),
-    width: p.width, height: p.height, fps: p.fps, background: p.background, tracks, slots, tags: thumbnail ? [] : [],
+    width: p.width, height: p.height, fps: p.fps, background: p.background.startsWith('media:') ? '#000000' : p.background, tracks, slots, tags: thumbnail ? [] : [],
   };
 }
 

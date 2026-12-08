@@ -9,9 +9,12 @@ import { addTrack, cleanupTracks, closeGaps, findClip, freeTrack, maxDuration, m
 import { fmtTime } from '../lib/util';
 import { getPeaks, onWaveformReady, PEAKS_PER_SEC } from '../lib/waveform';
 import {
-  addMediaToTimeline, deleteSelected, detachAudio, duplicateSelected, freezeFrame, importMedia, reverseClip, splitAtPlayhead,
+  addMediaToTimeline, copySelected, cutSelected, deleteSelected, detachAudio, duplicateSelected, freezeFrame, importMedia, paste,
+  replaceClipMedia, reverseClip, saveFrameAsPhoto, selectedIds, setCoverFromFrame, splitAtPlayhead, toggleDisabled,
 } from '../lib/actions';
+import { ContextMenu, MenuEntry } from './ContextMenu';
 import { Icon } from './icons';
+import { photoDuration } from '../lib/prefs';
 import { previewCanvasRef } from './Preview';
 
 const HEAD_W = 150;
@@ -136,6 +139,9 @@ export function Timeline() {
   const project = useStore((s) => s.project!);
   const zoom = useStore((s) => s.zoom);
   const selectedId = useStore((s) => s.selectedId);
+  const multi = useStore((s) => s.multi);
+  const [menu, setMenu] = useState<{ x: number; y: number; clipId: string | null } | null>(null);
+  const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const { update, select, setTime, setZoom, checkpoint, undo, redo, setLeftTab } = useStore.getState();
   const past = useStore((s) => s.past.length);
   const future = useStore((s) => s.future.length);
@@ -232,8 +238,12 @@ export function Timeline() {
       if (newId) select(newId);
       return;
     }
+    if (e.shiftKey || e.metaKey || e.ctrlKey) { useStore.getState().toggleMulti(clip.id); return; }
     select(clip.id);
     if (track.locked) return;
+    // dragging one clip of a multi-selection moves the whole group in time
+    const group = mode === 'move' ? useStore.getState().multi.filter((id) => id !== clip.id) : [];
+    if (group.length) return moveGroup(e, clip.id, group);
     const x0 = e.clientX;
     const origTrack = track.id;
     const orig = { start: clip.start, dur: clip.duration, in: clip.in };
@@ -333,6 +343,73 @@ export function Timeline() {
     window.addEventListener('pointerup', up);
   };
 
+  /** moves several selected clips together (each stays on its own track) */
+  const moveGroup = (e: React.PointerEvent, leadId: string, others: string[]) => {
+    const x0 = e.clientX;
+    const p0 = useStore.getState().project!;
+    const ids = [leadId, ...others];
+    const starts = new Map(ids.map((id) => [id, findClip(p0, id)?.clip.start ?? 0]));
+    const minStart = Math.min(...starts.values());
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+      if (!moved) { checkpoint(); moved = true; }
+      const dt = Math.max(-minStart, (ev.clientX - x0) / zoom);
+      update((p) => { for (const id of ids) { const f = findClip(p, id); if (f && !f.track.locked) f.clip.start = starts.get(id)! + dt; } }, false);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      if (!moved) { select(leadId); return; }
+      update((p) => {
+        const main = p.tracks.find((t) => t.kind === 'video');
+        const touched = new Set(ids.map((id) => findClip(p, id)?.track).filter(Boolean));
+        for (const t of touched) {
+          sortTrack(t!);
+          if (t === main) closeGaps(t!);
+          else for (const id of ids) if (t!.clips.some((c) => c.id === id)) resolveOverlaps(t!, id);
+        }
+      }, false);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  /** empty-area press: a click moves the playhead, a drag draws a selection box */
+  const onEmptyDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    const content = (e.currentTarget as HTMLElement).closest('.tl-content') as HTMLElement;
+    const rect = () => content.getBoundingClientRect();
+    const r0 = rect();
+    const x0 = e.clientX - r0.left, y0 = e.clientY - r0.top;
+    const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+    const before = additive ? useStore.getState().multi : [];
+    let dragging = false;
+    if (!additive) { select(null); onScrub(e); }
+    const move = (ev: PointerEvent) => {
+      const r = rect();
+      const x1 = ev.clientX - r.left, y1 = ev.clientY - r.top;
+      if (!dragging && Math.hypot(x1 - x0, y1 - y0) < 6) return;
+      if (!dragging) { dragging = true; setTime(timeAt(e.clientX)); }
+      setMarquee({ x0, y0, x1, y1 });
+      const L = Math.min(x0, x1), R = Math.max(x0, x1), T = Math.min(y0, y1), B = Math.max(y0, y1);
+      const hit: string[] = [];
+      content.querySelectorAll<HTMLElement>('.clip[data-clip]').forEach((el) => {
+        const b = el.getBoundingClientRect();
+        const cl = b.left - r.left, cr = b.right - r.left, ct = b.top - r.top, cb = b.bottom - r.top;
+        if (cr > L && cl < R && cb > T && ct < B) hit.push(el.dataset.clip!);
+      });
+      useStore.getState().setMulti([...new Set([...before, ...hit])]);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setMarquee(null);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
   const onRowDrop = async (e: React.DragEvent, track: Track | null, overlay = false) => {
     e.preventDefault();
     setDropRow(null);
@@ -351,7 +428,7 @@ export function Timeline() {
       const ok = track && (m.kind === 'audio' ? track.kind === 'audio' : track.kind === 'video');
       addMediaToTimeline(m, at, ok ? track!.id : undefined, overlay && m.kind !== 'audio');
       const added = findClip(useStore.getState().project!, useStore.getState().selectedId);
-      at = added ? added.clip.start + added.clip.duration : at + (m.kind === 'image' ? 4 : m.duration);
+      at = added ? added.clip.start + added.clip.duration : at + (m.kind === 'image' ? photoDuration() : m.duration);
       overlay = false;
       if (added && m.kind !== 'audio') track = added.track;
     }
@@ -368,6 +445,41 @@ export function Timeline() {
 
   const sel = findClip(project, selectedId);
   const selMedia = sel?.clip.mediaId ? project.media.find((m) => m.id === sel.clip.mediaId) : undefined;
+  const menuItems = (clipId: string | null): MenuEntry[] => {
+    const st = useStore.getState();
+    const canPaste = !!st.clipboard?.length;
+    if (!clipId) return [
+      { label: '붙여넣기', hint: '⌘V', onClick: paste, disabled: !canPaste },
+      { label: '모두 선택', hint: '⌘A', onClick: () => st.setMulti(st.project!.tracks.flatMap((t) => t.clips.map((c) => c.id))) },
+      '-',
+      { label: '지금 화면을 사진으로 저장', onClick: saveFrameAsPhoto },
+      { label: '지금 화면을 커버로 쓰기', onClick: setCoverFromFrame },
+    ];
+    const f = findClip(st.project!, clipId);
+    if (!f) return [];
+    const many = selectedIds().length > 1;
+    const m = st.project!.media.find((x) => x.id === f.clip.mediaId);
+    const isVideo = m?.kind === 'video';
+    return [
+      { label: '재생 위치에서 자르기', hint: '⌘B', onClick: splitAtPlayhead, disabled: many },
+      { label: '복사', hint: '⌘C', onClick: copySelected },
+      { label: '잘라내기', hint: '⌘X', onClick: cutSelected },
+      { label: '붙여넣기', hint: '⌘V', onClick: paste, disabled: !canPaste },
+      { label: '복제', hint: '⌘D', onClick: duplicateSelected, disabled: many },
+      '-',
+      { label: '클립 교체…', onClick: () => replaceClipMedia(clipId), disabled: many || !f.clip.mediaId },
+      { label: '소리 분리', onClick: () => detachAudio(clipId), disabled: many || !isVideo || !m?.hasAudio || f.clip.volume === 0 },
+      { label: '거꾸로 재생', onClick: () => reverseClip(clipId), disabled: many || !isVideo },
+      { label: '정지 화면 만들기', hint: '⌥F', onClick: () => freezeFrame(previewCanvasRef.current), disabled: many || !isVideo },
+      { label: f.clip.disabled ? '클립 켜기' : '클립 끄기', hint: 'V', onClick: toggleDisabled },
+      '-',
+      { label: '지금 화면을 사진으로 저장', onClick: saveFrameAsPhoto },
+      { label: '지금 화면을 커버로 쓰기', onClick: setCoverFromFrame },
+      '-',
+      { label: many ? `${selectedIds().length}개 삭제` : '삭제', hint: '⌫', onClick: () => deleteSelected(), danger: true },
+    ];
+  };
+
   const toggleTrack = (id: string, key: 'muted' | 'hidden' | 'locked') =>
     update((p) => { const t = p.tracks.find((x) => x.id === id); if (t) t[key] = !t[key]; });
 
@@ -405,6 +517,15 @@ export function Timeline() {
         className={`tl-scroll tool-${tool}`}
         ref={scrollRef}
         onWheel={onWheel}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if ((e.target as HTMLElement).closest('.track-head,.ruler')) return;
+          const el = (e.target as HTMLElement).closest('[data-clip]') as HTMLElement | null;
+          const id = el?.dataset.clip ?? null;
+          if (id && !useStore.getState().multi.includes(id)) select(id);
+          if (!id) setTime(timeAt(e.clientX));
+          setMenu({ x: e.clientX, y: e.clientY, clipId: id });
+        }}
         onPointerMove={(e) => setBladeX(tool === 'blade' ? bladeTime(e.clientX) : null)}
         onPointerLeave={() => setBladeX(null)}
         onPointerDownCapture={(e) => {
@@ -418,7 +539,7 @@ export function Timeline() {
             className={`tl-row spacer-row ${dropRow === 'above' ? 'drop' : ''}`}
             style={{ height: spacerH }}
             data-newtrack="visual"
-            onPointerDown={(e) => { if (!(e.target as HTMLElement).closest('.track-head')) { select(null); onScrub(e); } }}
+            onPointerDown={(e) => { if (!(e.target as HTMLElement).closest('.track-head')) onEmptyDown(e); }}
             onDragOver={(e) => { e.preventDefault(); setDropRow('above'); }}
             onDragLeave={() => setDropRow(null)}
             onDrop={(e) => onRowDrop(e, null, true)}
@@ -434,8 +555,7 @@ export function Timeline() {
               data-track={track.id}
               onPointerDown={(e) => {
                 if ((e.target as HTMLElement).closest('.clip,.track-head,.tr-btn')) return;
-                select(null);
-                onScrub(e);
+                onEmptyDown(e);
               }}
               onDragOver={(e) => { e.preventDefault(); setDropRow(track.id); }}
               onDragLeave={() => setDropRow(null)}
@@ -460,7 +580,7 @@ export function Timeline() {
                 </span>
               </div>
               {track.clips.map((c) => (
-                <ClipView key={c.id} clip={c} track={track} project={project} zoom={zoom} selected={c.id === selectedId} onPointerDown={(e, mode) => onClipDown(e, c, track, mode)} />
+                <ClipView key={c.id} clip={c} track={track} project={project} zoom={zoom} selected={c.id === selectedId || multi.includes(c.id)} onPointerDown={(e, mode) => onClipDown(e, c, track, mode)} />
               ))}
               {track.kind === 'video' &&
                 track.clips.map((c) =>
@@ -494,6 +614,10 @@ export function Timeline() {
             <div className="row-hint" style={{ left: HEAD_W + 12 }}>여기에 놓으면 새 트랙이 생겨요</div>
           </div>
           <Playhead zoom={zoom} height={totalH} />
+          {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.clipId)} onClose={() => setMenu(null)} />}
+          {marquee && (
+            <div className="marquee" style={{ left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1), width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0) }} />
+          )}
           {bladeX !== null && <div className="blade-line" style={{ left: HEAD_W + bladeX * zoom, height: totalH }} />}
         </div>
       </div>

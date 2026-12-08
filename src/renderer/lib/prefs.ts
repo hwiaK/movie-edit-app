@@ -1,0 +1,20 @@
+import { TextStyle } from '../model/types';
+
+// app-wide preferences kept on this computer (not inside projects)
+const get = <T,>(k: string, d: T): T => {
+  try {
+    const v = localStorage.getItem('moa.' + k);
+    return v == null ? d : (JSON.parse(v) as T);
+  } catch {
+    return d;
+  }
+};
+const put = (k: string, v: unknown) => localStorage.setItem('moa.' + k, JSON.stringify(v));
+
+/** how long a photo lasts when it is added to the timeline (seconds) */
+export const photoDuration = () => Math.min(60, Math.max(0.5, get('photoDuration', 4)));
+export const setPhotoDuration = (s: number) => put('photoDuration', s);
+
+export interface SavedTextStyle { id: string; name: string; style: Omit<TextStyle, 'content' | 'isCaption'> }
+export const savedTextStyles = () => get<SavedTextStyle[]>('textStyles', []);
+export const setSavedTextStyles = (list: SavedTextStyle[]) => put('textStyles', list);

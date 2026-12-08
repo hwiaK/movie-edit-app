@@ -142,6 +142,8 @@ export interface Project {
   createdAt: number;
   updatedAt: number;
   thumbnail?: string | null;
+  /** cover picture (an image media id): saved as the video's thumbnail on export */
+  cover?: string;
 }
 
 export interface TemplateSlot {

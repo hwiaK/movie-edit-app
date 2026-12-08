@@ -6,9 +6,13 @@ import {
 } from '../model/defaults';
 import { findClip, mediaOf, prevAdjacent, setSpeed } from '../model/ops';
 import { propValue, transitionDefaultDir } from '../render/compositor';
-import { applyStyleToAllCaptions, detachAudio, hasKeyframeAt, setAnimProp, toggleKeyframe } from '../lib/actions';
+import {
+  applyStyleToAllCaptions, detachAudio, hasKeyframeAt, pickBackgroundImage, pickCoverImage, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
+} from '../lib/actions';
+import { mediaUrl } from '../lib/util';
 import { Icon } from './icons';
 import { FontPicker } from './FontPicker';
+import { photoDuration, savedTextStyles, setPhotoDuration, setSavedTextStyles } from '../lib/prefs';
 
 const S = () => useStore.getState();
 
@@ -80,6 +84,7 @@ function TransformSection({ clip, project, time }: { clip: Clip; project: Projec
       </div>
       {isMedia && (
         <>
+          <div className="btn-row"><button onClick={() => replaceClipMedia(clip.id)}>클립 교체 (다른 사진·영상으로)</button></div>
           <h4>화면 채우기</h4>
           <Seg value={clip.fit} options={[{ v: 'fit', l: '맞춤 (전체 보이기)' }, { v: 'fill', l: '채우기 (꽉 차게)' }]} onChange={(v) => edit(clip.id, (c) => { c.fit = v; }, false)} />
           <h4>자르기 (크롭)</h4>
@@ -90,6 +95,34 @@ function TransformSection({ clip, project, time }: { clip: Clip; project: Projec
         </>
       )}
     </section>
+  );
+}
+
+function MyTextStyles({ clip }: { clip: Clip }) {
+  const [list, setList] = useState(savedTextStyles);
+  const save = () => {
+    const name = `내 스타일 ${list.length + 1}`;
+    const { content: _c, isCaption: _i, ...style } = clip.text!;
+    const next = [...list, { id: 's' + Date.now().toString(36), name, style }];
+    setSavedTextStyles(next);
+    setList(next);
+    S().showToast('지금 글자 모양을 "내 스타일"에 저장했어요');
+  };
+  const remove = (id: string) => { const next = list.filter((x) => x.id !== id); setSavedTextStyles(next); setList(next); };
+  return (
+    <div className="my-styles">
+      <h4>내 스타일</h4>
+      <div className="preset-chips">
+        {list.map((st) => (
+          <span key={st.id} className="my-style">
+            <button style={{ fontFamily: st.style.font, color: st.style.color, WebkitTextStroke: st.style.strokeWidth ? `0.5px ${st.style.strokeColor}` : undefined, background: st.style.bgOpacity > 0.05 ? st.style.bgColor : undefined }}
+              onClick={() => edit(clip.id, (c) => { c.text = { ...c.text!, ...st.style }; }, false)}>{st.name}</button>
+            <button className="x" title="지우기" onClick={() => remove(st.id)}>×</button>
+          </span>
+        ))}
+        <button className="add-style" onClick={save}>+ 지금 모양 저장</button>
+      </div>
+    </div>
   );
 }
 
@@ -111,6 +144,7 @@ function TextSection({ clip }: { clip: Clip }) {
           <button key={p.id} onClick={() => set((c) => { c.text = { ...c.text!, ...p.style, content: c.text!.content, isCaption: c.text!.isCaption }; })}>{p.name}</button>
         ))}
       </div>
+      <MyTextStyles clip={clip} />
       <div className="field font-field">
         <span>글꼴</span>
         <FontPicker value={t.font} onChange={(v) => set((c) => { c.text!.font = v; })} />
@@ -295,6 +329,28 @@ function EffectSection({ clip }: { clip: Clip }) {
   );
 }
 
+const GRADIENTS = ['#ff9a8b,#ff6a88', '#a18cd1,#fbc2eb', '#84fab0,#8fd3f4', '#f6d365,#fda085', '#30cfd0,#330867', '#232526,#414345'];
+
+function CoverPicker({ project }: { project: Project }) {
+  const m = project.media.find((x) => x.id === project.cover);
+  return (
+    <div className="cover-row">
+      {m ? <img className="cover-thumb" src={mediaUrl(m.playPath)} alt="" /> : <div className="cover-thumb empty">없음</div>}
+      <div className="cover-btns">
+        <button onClick={setCoverFromFrame}>지금 화면으로</button>
+        <button onClick={pickCoverImage}>사진 고르기…</button>
+        {m && <button onClick={() => S().update((p) => { p.cover = undefined; })}>지우기</button>}
+        <p className="hint">내보낼 때 영상 썸네일로 들어가고, 같은 폴더에 커버 사진도 따로 저장돼요.</p>
+      </div>
+    </div>
+  );
+}
+
+function PhotoLength() {
+  const [v, setV] = useState(photoDuration);
+  return <Slider label="사진 길이" value={v} min={0.5} max={15} step={0.5} onChange={(x) => { setV(x); setPhotoDuration(x); }} fmt={(x) => x.toFixed(1) + '초'} />;
+}
+
 function ProjectSection({ project }: { project: Project }) {
   const aspect = ASPECTS.find((a) => Math.abs(a.w / a.h - project.width / project.height) < 0.01)?.id ?? 'custom';
   return (
@@ -321,6 +377,17 @@ function ProjectSection({ project }: { project: Project }) {
         ))}
         <input type="color" value={project.background.startsWith('#') ? project.background : '#000000'} onChange={(e) => S().update((p) => { p.background = e.target.value; }, false)} onPointerDown={() => S().checkpoint()} />
       </div>
+      <div className="bg-row">
+        {GRADIENTS.map((g) => (
+          <button key={g} className={`swatch ${project.background === 'grad:' + g ? 'on' : ''}`} style={{ background: `linear-gradient(135deg, ${g})` }} title="그라데이션" onClick={() => S().update((p) => { p.background = 'grad:' + g; })} />
+        ))}
+        <button className={project.background.startsWith('media:') ? 'on' : ''} onClick={pickBackgroundImage}>사진으로…</button>
+      </div>
+      <h4>커버 (썸네일)</h4>
+      <CoverPicker project={project} />
+      <h4>사진 기본 길이</h4>
+      <PhotoLength />
+      <div className="btn-row"><button onClick={saveFrameAsPhoto}>지금 화면을 사진으로 저장</button></div>
       <p className="hint">클립을 선택하면 여기에서 크기, 색, 속도, 애니메이션 등을 바꿀 수 있어요.</p>
       <div className="shortcuts">
         <h4>단축키</h4>

@@ -1,3 +1,4 @@
+import { photoDuration } from '../lib/prefs';
 import { Clip, Media, Project, Track, TrackKind } from './types';
 import { makeClip, makeTrack } from './defaults';
 import { uid } from '../lib/util';
@@ -82,7 +83,7 @@ export function clipForMedia(m: Media, start: number): Clip {
   return makeClip({
     start,
     mediaId: m.id,
-    duration: m.kind === 'image' ? 4 : m.duration,
+    duration: m.kind === 'image' ? photoDuration() : m.duration,
     fit: 'fit',
   });
 }

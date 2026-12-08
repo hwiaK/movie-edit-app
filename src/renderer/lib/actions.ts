@@ -119,12 +119,19 @@ export function splitAtPlayhead() {
   if (newId) S().select(newId);
 }
 
+/** ids of the selected clips (multi-selection or the single selected clip) */
+export function selectedIds(): string[] {
+  const { multi, selectedId } = S();
+  return multi.length ? multi : selectedId ? [selectedId] : [];
+}
+
 export function deleteSelected(ripple = false) {
-  const { selectedId } = S();
-  if (!selectedId) return;
+  const ids = selectedIds();
+  if (!ids.length) return;
   S().update((p) => {
-    const f = findClip(p, selectedId);
-    removeClip(p, selectedId, ripple || (f?.track === p.tracks.find((t) => t.kind === 'video')));
+    // remove later clips first so ripple shifts stay correct
+    const found = ids.map((id) => findClip(p, id)).filter(Boolean).sort((a, b) => b!.clip.start - a!.clip.start);
+    for (const f of found) removeClip(p, f!.clip.id, ripple || (f!.track === p.tracks.find((t) => t.kind === 'video')));
   });
   S().select(null);
 }
@@ -140,38 +147,48 @@ export function duplicateSelected() {
     c.id = uid('c_');
     c.start = f.clip.start + f.clip.duration;
     c.transition = undefined;
-    f.track.clips.push(c);
-    resolveOverlaps(f.track, c.id);
+    if (f.track === p.tracks.find((t) => t.kind === 'video')) {
+      // magnetic main track: the copy goes right after the original and later clips move along
+      f.track.clips.splice(f.index + 1, 0, c);
+      let end = 0;
+      for (const x of f.track.clips) { x.start = end; end += x.duration; }
+    } else {
+      f.track.clips.push(c);
+      resolveOverlaps(f.track, c.id);
+    }
     id = c.id;
   });
   if (id) S().select(id);
 }
 
 export function copySelected() {
-  const { project, selectedId } = S();
-  const f = project && findClip(project, selectedId);
-  if (f) {
-    S().setClipboard(structuredClone(f.clip));
-    S().showToast('복사했어요');
-  }
+  const { project } = S();
+  if (!project) return;
+  const clips = selectedIds().map((id) => findClip(project, id)?.clip).filter(Boolean) as Clip[];
+  if (!clips.length) return;
+  S().setClipboard(structuredClone(clips).sort((a, b) => a.start - b.start));
+  S().showToast(clips.length > 1 ? `${clips.length}개 복사했어요` : '복사했어요');
 }
 
 export function paste() {
   const { clipboard, time, project } = S();
-  if (!clipboard || !project) return;
-  let id = '';
+  if (!clipboard?.length || !project) return;
+  const ids: string[] = [];
+  const t0 = Math.min(...clipboard.map((c) => c.start));
   S().update((p) => {
-    const c: Clip = structuredClone(clipboard);
-    c.id = uid('c_');
-    c.start = time;
-    c.transition = undefined;
-    const kind = c.text ? 'text' : c.sticker ? 'sticker' : c.effect ? 'effect' : mediaOf(p, c)?.kind === 'audio' ? 'audio' : 'video';
-    const tr = freeTrack(p, kind, time, c.duration);
-    tr.clips.push(c);
-    resolveOverlaps(tr, c.id);
-    id = c.id;
+    for (const src of clipboard) {
+      const c: Clip = structuredClone(src);
+      c.id = uid('c_');
+      c.start = time + (src.start - t0);
+      c.transition = undefined;
+      const kind = c.text ? 'text' : c.sticker ? 'sticker' : c.effect ? 'effect' : mediaOf(p, c)?.kind === 'audio' ? 'audio' : 'video';
+      const tr = freeTrack(p, kind, c.start, c.duration);
+      tr.clips.push(c);
+      resolveOverlaps(tr, c.id);
+      ids.push(c.id);
+    }
   });
-  S().select(id);
+  if (ids.length > 1) S().setMulti(ids); else S().select(ids[0]);
 }
 
 /** separates a video's sound onto an audio track */
@@ -487,9 +504,9 @@ export function cutSelected() {
 
 /** V: turn the selected clip off/on */
 export function toggleDisabled() {
-  const { selectedId } = S();
-  if (!selectedId) return;
-  S().update((p) => { const f = findClip(p, selectedId); if (f) f.clip.disabled = !f.clip.disabled; });
+  const ids = selectedIds();
+  if (!ids.length) return;
+  S().update((p) => { for (const id of ids) { const f = findClip(p, id); if (f) f.clip.disabled = !f.clip.disabled; } });
 }
 
 /** Shift+Cmd+B: blade every track at the playhead */
@@ -637,4 +654,80 @@ export function addTitle(lowerThird = false) {
     const f = findClip(p, S().selectedId);
     if (f) { f.clip.transform.x = 0.28; f.clip.transform.y = 0.8; f.clip.animIn = { type: 'slide-right', duration: 0.4 }; }
   });
+}
+
+// ---------- basics: replace clip, frame capture, cover, picture background ----------
+
+/** swaps the media of a clip (keeps position, length, effects and animations) */
+export async function replaceClipMedia(clipId: string, picked?: Media) {
+  const { project } = S();
+  const f = project && findClip(project, clipId);
+  if (!f || !f.clip.mediaId) return S().showToast('사진이나 영상 클립만 교체할 수 있어요');
+  const old = mediaOf(project!, f.clip);
+  let m = picked;
+  if (!m) {
+    const list = await importMedia();
+    m = list.find((x) => (old?.kind === 'audio' ? x.kind === 'audio' : x.kind !== 'audio'));
+  }
+  if (!m) return;
+  if ((old?.kind === 'audio') !== (m.kind === 'audio')) return S().showToast('소리는 소리로, 영상·사진은 영상·사진으로 바꿀 수 있어요');
+  const media = m;
+  S().update((p) => {
+    const ff = findClip(p, clipId);
+    if (!ff) return;
+    const c = ff.clip;
+    c.mediaId = media.id;
+    c.in = 0;
+    c.crop = { l: 0, t: 0, r: 0, b: 0 };
+    if (media.kind !== 'image') {
+      const maxLen = media.duration / c.speed;
+      if (c.duration > maxLen) c.duration = Math.max(0.1, maxLen);
+    }
+    const main = p.tracks.find((t) => t.kind === 'video');
+    if (ff.track === main) closeGaps(main);
+  });
+  S().showToast('클립을 교체했어요');
+}
+
+const stamp = () => {
+  const d = new Date();
+  const z = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+};
+
+/** saves the frame under the playhead as a PNG picture */
+export async function saveFrameAsPhoto() {
+  const { captureFrame } = await import('../ui/Preview');
+  const data = await captureFrame();
+  if (!data) return;
+  const name = `${S().project?.name ?? 'frame'}-${stamp()}.png`.replace(/[\\/:*?"<>|]/g, '_');
+  const out = await window.moa.saveBinary(name, 'png', data);
+  if (out) S().showToast('사진으로 저장했어요');
+}
+
+/** uses the frame under the playhead as the video's cover */
+export async function setCoverFromFrame() {
+  const { captureFrame } = await import('../ui/Preview');
+  const data = await captureFrame();
+  if (!data) return;
+  const path = await window.moa.writeBinary(`cover-${stamp()}.png`, data);
+  const [m] = await importFiles([path]);
+  if (!m) return;
+  S().update((p) => { p.media.push(m); p.cover = m.id; });
+  S().showToast('지금 화면을 커버로 정했어요');
+}
+
+export async function pickCoverImage() {
+  const list = await importMedia();
+  const m = list.find((x) => x.kind === 'image');
+  if (!m) return list.length ? S().showToast('커버는 사진 파일만 쓸 수 있어요') : undefined;
+  S().update((p) => { p.cover = m.id; });
+  S().showToast('커버 사진을 정했어요');
+}
+
+export async function pickBackgroundImage() {
+  const list = await importMedia();
+  const m = list.find((x) => x.kind === 'image');
+  if (!m) return list.length ? S().showToast('배경은 사진 파일만 쓸 수 있어요') : undefined;
+  S().update((p) => { p.background = 'media:' + m.id; });
 }

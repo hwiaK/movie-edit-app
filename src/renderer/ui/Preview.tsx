@@ -11,6 +11,19 @@ import { Icon } from './icons';
 import { propValue } from '../render/compositor';
 
 export const previewCanvasRef: { current: HTMLCanvasElement | null } = { current: null };
+const previewSourcesRef: { current: PreviewSources | null } = { current: null };
+
+/** the current frame at full project resolution, as PNG bytes */
+export async function captureFrame(): Promise<ArrayBuffer | null> {
+  const s = useStore.getState();
+  const src = previewSourcesRef.current;
+  if (!s.project || !src) return null;
+  await ensureProjectFonts(s.project);
+  const c = new OffscreenCanvas(s.project.width, s.project.height);
+  renderFrame(c.getContext('2d')!, s.project, s.time, src);
+  const blob = await c.convertToBlob({ type: 'image/png' });
+  return blob.arrayBuffer();
+}
 
 // playback clock shared with the rest of the app
 const clock = { base: 0, t0: 0, lastSet: -1 };
@@ -53,6 +66,7 @@ export function Preview() {
   useEffect(() => {
     const src = new PreviewSources();
     srcRef.current = src;
+    previewSourcesRef.current = src;
     previewCanvasRef.current = canvasRef.current;
     let pending = false;
     const draw = () => {

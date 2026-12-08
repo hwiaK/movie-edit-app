@@ -20,6 +20,7 @@ function onMenuCommand(cmd: string) {
   else if (cmd === 'copy') copySelected();
   else if (cmd === 'cut') cutSelected();
   else if (cmd === 'paste') paste();
+  else if (cmd === 'selectAll' && s.project) s.setMulti(s.project.tracks.flatMap((t) => t.clips.map((c) => c.id)));
 }
 
 export function App() {

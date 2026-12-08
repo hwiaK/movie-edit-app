@@ -346,3 +346,23 @@ kbd { background: var(--panel-3); border-radius: 4px; padding: 1px 5px; font-siz
 .font-name { font-size: 10.5px; color: var(--muted); }
 .small-note { font-size: 10.5px; margin: 6px 2px 0; }
 button.link { background: none; padding: 0; color: var(--accent); text-decoration: underline; }
+
+.marquee { position: absolute; z-index: 6; border: 1px solid var(--accent); background: rgba(255, 122, 89, 0.12); pointer-events: none; border-radius: 3px; }
+.ctx-menu { position: fixed; z-index: 1000; min-width: 210px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 4px; box-shadow: 0 12px 30px rgba(0,0,0,.5); }
+.ctx-menu button { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 16px; background: transparent; padding: 6px 10px; border-radius: 6px; font-size: 12.5px; text-align: left; }
+.ctx-menu button:hover:not(:disabled) { background: var(--accent); color: #fff; }
+.ctx-menu button:disabled { opacity: .4; }
+.ctx-menu button.danger { color: #ff8a8a; }
+.ctx-menu button.danger:hover { color: #fff; }
+.ctx-menu kbd { font-size: 10.5px; color: inherit; opacity: .7; background: none; border: none; padding: 0; }
+.ctx-sep { height: 1px; background: var(--line); margin: 4px 6px; }
+
+.my-style { display: inline-flex; align-items: stretch; }
+.my-style button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.my-style .x { padding: 0 6px; border-top-left-radius: 0; border-bottom-left-radius: 0; color: var(--muted); }
+.add-style { border: 1px dashed var(--line) !important; background: transparent !important; color: var(--muted); }
+.cover-row { display: flex; gap: 10px; align-items: flex-start; margin: 6px 0; }
+.cover-thumb { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; background: var(--panel-2); flex-shrink: 0; }
+.cover-thumb.empty { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; }
+.cover-btns { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.cover-btns .hint { margin: 2px 0 0; }

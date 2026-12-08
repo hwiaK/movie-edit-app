@@ -1,3 +1,4 @@
+import { mediaUrl } from '../lib/util';
 import { AnimProp, Clip, FilterSettings, Project, TextStyle, Track } from '../model/types';
 import { FILTER_PRESETS } from '../model/defaults';
 import { clamp, easeInOut, easeOut, easeOutBack, lerp } from '../lib/util';
@@ -11,6 +12,8 @@ export interface Drawable {
 export interface SourceProvider {
   /** image for a media or image-sticker clip at timeline time t (may be past the clip end during transitions) */
   visual(clip: Clip, t: number): Drawable | null;
+  /** a still image by URL (used for picture backgrounds) */
+  image?(src: string): Drawable | null;
 }
 
 export interface Box {
@@ -697,9 +700,24 @@ export function renderFrame(
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
   ctx.filter = 'none';
-  const bgBlur = project.background === 'blur';
-  ctx.fillStyle = bgBlur ? '#000' : project.background;
+  const bg = project.background;
+  const bgBlur = bg === 'blur';
+  if (bg.startsWith('grad:')) {
+    const [c1, c2] = bg.slice(5).split(',');
+    const g = ctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, c1 || '#000');
+    g.addColorStop(1, c2 || c1 || '#000');
+    ctx.fillStyle = g;
+  } else ctx.fillStyle = bgBlur || bg.startsWith('media:') ? '#000' : bg;
   ctx.fillRect(0, 0, W, H);
+  if (bg.startsWith('media:')) {
+    const m = project.media.find((x) => x.id === bg.slice(6));
+    const d = m && provider.image ? provider.image(mediaUrl(m.playPath)) : null;
+    if (d) {
+      const k = Math.max(W / d.w, H / d.h);
+      ctx.drawImage(d.img, W / 2 - (d.w * k) / 2, H / 2 - (d.h * k) / 2, d.w * k, d.h * k);
+    }
+  }
 
   if (bgBlur) {
     const main = project.tracks.find((tr) => tr.kind === 'video' && !tr.hidden);

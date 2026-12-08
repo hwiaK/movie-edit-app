@@ -13,13 +13,15 @@ interface State {
   screen: Screen;
   project: Project | null;
   selectedId: string | null;
+  /** every selected clip (includes selectedId); more than one = multi-selection */
+  multi: string[];
   time: number;
   playing: boolean;
   zoom: number; // px per second
   leftTab: LeftTab;
   past: Project[];
   future: Project[];
-  clipboard: Clip | null;
+  clipboard: Clip[] | null;
   dirty: boolean;
   toast: string | null;
   busy: { label: string; progress: number } | null;
@@ -49,11 +51,13 @@ interface State {
   undo: () => void;
   redo: () => void;
   select: (id: string | null) => void;
+  toggleMulti: (id: string) => void;
+  setMulti: (ids: string[]) => void;
   setTime: (t: number) => void;
   setPlaying: (b: boolean) => void;
   setZoom: (z: number) => void;
   setLeftTab: (t: LeftTab) => void;
-  setClipboard: (c: Clip | null) => void;
+  setClipboard: (c: Clip[] | null) => void;
   showToast: (s: string) => void;
   setBusy: (b: State['busy']) => void;
 }
@@ -64,6 +68,7 @@ export const useStore = create<State>((set, get) => ({
   screen: 'home',
   project: null,
   selectedId: null,
+  multi: [],
   time: 0,
   playing: false,
   zoom: 60,
@@ -91,8 +96,8 @@ export const useStore = create<State>((set, get) => ({
   requestFit: () => set({ fitTick: get().fitTick + 1 }),
   setExportOpen: (b) => set({ exportOpen: b }),
 
-  open: (p) => set({ project: p, screen: 'editor', selectedId: null, time: 0, playing: false, past: [], future: [], dirty: false }),
-  close: () => set({ project: null, screen: 'home', playing: false, selectedId: null, past: [], future: [] }),
+  open: (p) => set({ project: p, screen: 'editor', selectedId: null, multi: [], time: 0, playing: false, past: [], future: [], dirty: false }),
+  close: () => set({ project: null, screen: 'home', playing: false, selectedId: null, multi: [], past: [], future: [] }),
 
   update: (fn, record = true) => {
     const cur = get().project;
@@ -106,6 +111,11 @@ export const useStore = create<State>((set, get) => ({
     } else set({ project: next, dirty: true });
     const sel = get().selectedId;
     if (sel && !findClip(next, sel)) set({ selectedId: null });
+    const multi = get().multi;
+    if (multi.length) {
+      const keep = multi.filter((id) => findClip(next, id));
+      if (keep.length !== multi.length) set({ multi: keep });
+    }
   },
   checkpoint: () => {
     const cur = get().project;
@@ -123,7 +133,17 @@ export const useStore = create<State>((set, get) => ({
     if (!future.length || !project) return;
     set({ project: future[0], past: [...past, project], future: future.slice(1), dirty: true });
   },
-  select: (id) => set({ selectedId: id }),
+  select: (id) => {
+    // clicking a clip that is already part of a multi-selection keeps the group
+    if (id && get().multi.length > 1 && get().multi.includes(id)) return set({ selectedId: id });
+    set({ selectedId: id, multi: id ? [id] : [] });
+  },
+  toggleMulti: (id) => {
+    const cur = get().multi.length ? get().multi : get().selectedId ? [get().selectedId!] : [];
+    const multi = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+    set({ multi, selectedId: multi.includes(id) ? id : multi[multi.length - 1] ?? null });
+  },
+  setMulti: (ids) => set({ multi: ids, selectedId: ids[ids.length - 1] ?? null }),
   setTime: (t) => set({ time: Math.max(0, t) }),
   setPlaying: (b) => set(b ? { playing: true } : { playing: false, playRate: 1, playUntil: null }),
   setZoom: (z) => set({ zoom: Math.min(600, Math.max(4, z)) }),
