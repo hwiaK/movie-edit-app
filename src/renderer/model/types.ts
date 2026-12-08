@@ -71,6 +71,12 @@ export interface StickerData {
 export interface AnimSpec {
   type: string;
   duration: number;
+  /** transitions: what the outgoing side shows (default: previous clip) */
+  fill?: 'prev' | 'black' | 'white' | 'blur';
+  /** transitions: direction for push / cover / wipe */
+  dir?: 'left' | 'right' | 'up' | 'down';
+  /** transitions: soft edge for wipe / circle, 0..1 */
+  soft?: number;
 }
 
 export interface EffectSpec {

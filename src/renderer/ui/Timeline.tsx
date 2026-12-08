@@ -5,7 +5,7 @@ import { projectDuration, EFFECTS } from '../model/defaults';
 import { STICKERS } from '../model/stickers';
 
 const STICKER_NAME = (id: string) => STICKERS.find((s) => s.id === id)?.name ?? '스티커';
-import { closeGaps, findClip, maxDuration, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, snap, snapPoints, sortTrack } from '../model/ops';
+import { addTrack, cleanupTracks, closeGaps, findClip, freeTrack, maxDuration, moveTrackLayer, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, snap, snapPoints, sortTrack } from '../model/ops';
 import { fmtTime } from '../lib/util';
 import { getPeaks, onWaveformReady, PEAKS_PER_SEC } from '../lib/waveform';
 import {
@@ -14,7 +14,7 @@ import {
 import { Icon } from './icons';
 import { previewCanvasRef } from './Preview';
 
-const HEAD_W = 132;
+const HEAD_W = 150;
 const RULER_H = 26;
 const ROW_H: Record<Track['kind'], number> = { video: 72, audio: 44, text: 30, sticker: 30, effect: 28 };
 
@@ -235,6 +235,7 @@ export function Timeline() {
     select(clip.id);
     if (track.locked) return;
     const x0 = e.clientX;
+    const origTrack = track.id;
     const orig = { start: clip.start, dur: clip.duration, in: clip.in };
     const s = useStore.getState();
     const pts = snapOn ? snapPoints(s.project!, clip.id, s.time) : [];
@@ -242,6 +243,8 @@ export function Timeline() {
     const maxD = maxDuration(s.project!, clip);
     let moved = false;
     let trackId = track.id;
+    /** set while the pointer is over the empty area above the tracks / the "new track" row */
+    let toNewTrack = false;
     const move = (ev: PointerEvent) => {
       const dt = (ev.clientX - x0) / zoom;
       if (!moved && Math.abs(ev.clientX - x0) < 3 && mode === 'move' && Math.abs(ev.movementY) < 3) return;
@@ -249,7 +252,9 @@ export function Timeline() {
       // which row is under the pointer (for moving between tracks)
       let targetId = trackId;
       if (mode === 'move') {
-        const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-track]') as HTMLElement | null;
+        const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-track],[data-newtrack]') as HTMLElement | null;
+        const wantNew = !!el?.dataset.newtrack && (track.kind === 'audio') === (el.dataset.newtrack === 'audio');
+        if (wantNew !== toNewTrack) { toNewTrack = wantNew; setDropRow(wantNew ? (track.kind === 'audio' ? 'new' : 'above') : null); }
         if (el?.dataset.track) targetId = el.dataset.track;
       }
       update((p) => {
@@ -290,14 +295,37 @@ export function Timeline() {
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      setDropRow(null);
       if (moved)
         update((p) => {
           const f = findClip(p, clip.id);
           if (!f) return;
-          if (f.track === p.tracks.find((t) => t.kind === 'video')) {
+          const main = p.tracks.find((t) => t.kind === 'video');
+          if (toNewTrack && f.track.kind !== 'audio') {
+            // dropped on the empty area: put the clip on its own new top layer
+            f.track.clips.splice(f.index, 1);
+            if (f.track === main) closeGaps(main);
+            const nt = addTrack(p, f.track.kind);
+            nt.clips.push(f.clip);
+            cleanupTracks(p);
+            return;
+          }
+          if (f.track === main) {
             // magnetic main track: reorder by position and close gaps
             sortTrack(f.track);
             closeGaps(f.track);
+            return;
+          }
+          if (main && origTrack === main.id) closeGaps(main); // clip left the main track
+          const c = f.clip;
+          const clash = f.track.clips.some((o) => o !== c && o.start < c.start + c.duration - 1e-4 && o.start + o.duration > c.start + 1e-4);
+          if (clash && mode === 'move') {
+            // overlapping another clip: stack it on a free layer of the same kind instead of pushing clips away
+            f.track.clips.splice(f.index, 1);
+            const nt = freeTrack(p, f.track.kind, c.start, c.duration);
+            nt.clips.push(c);
+            sortTrack(nt);
+            cleanupTracks(p);
           } else resolveOverlaps(f.track, clip.id);
         }, false);
     };
@@ -389,13 +417,14 @@ export function Timeline() {
           <div
             className={`tl-row spacer-row ${dropRow === 'above' ? 'drop' : ''}`}
             style={{ height: spacerH }}
+            data-newtrack="visual"
             onPointerDown={(e) => { if (!(e.target as HTMLElement).closest('.track-head')) { select(null); onScrub(e); } }}
             onDragOver={(e) => { e.preventDefault(); setDropRow('above'); }}
             onDragLeave={() => setDropRow(null)}
             onDrop={(e) => onRowDrop(e, null, true)}
           >
             <div className="track-head" style={{ width: HEAD_W }} />
-            {dropRow === 'above' && <div className="row-hint" style={{ left: HEAD_W + 12, top: 'auto', bottom: 4, transform: 'none' }}>여기에 놓으면 메인 영상 위에 겹쳐요 (오버레이)</div>}
+            {dropRow === 'above' && <div className="row-hint" style={{ left: HEAD_W + 12, top: 'auto', bottom: 4, transform: 'none' }}>여기에 놓으면 맨 위에 새 트랙이 생겨요 (메인 영상 위에 겹쳐요)</div>}
           </div>
           {rows.map((track) => (
             <div
@@ -415,6 +444,12 @@ export function Timeline() {
               <div className="track-head" style={{ width: HEAD_W }}>
                 <span className="track-name">{track.name}</span>
                 <span className="track-tools">
+                  {track.kind !== 'audio' && track !== mainTrack && (
+                    <span className="layer-btns">
+                      <button className="mini" title="한 층 위로" onClick={() => update((p) => { moveTrackLayer(p, track.id, 1); })}>▲</button>
+                      <button className="mini" title="한 층 아래로" onClick={() => update((p) => { moveTrackLayer(p, track.id, -1); })}>▼</button>
+                    </span>
+                  )}
                   {(track.kind === 'video' || track.kind === 'audio') && (
                     <button className="mini" title={track.muted ? '소리 켜기' : '음소거'} onClick={() => toggleTrack(track.id, 'muted')}><Icon name={track.muted ? 'mute' : 'volume'} size={13} /></button>
                   )}
@@ -450,6 +485,7 @@ export function Timeline() {
           <div
             className={`tl-row new-row ${dropRow === 'new' ? 'drop' : ''}`}
             style={{ height: 40 }}
+            data-newtrack="audio"
             onDragOver={(e) => { e.preventDefault(); setDropRow('new'); }}
             onDragLeave={() => setDropRow(null)}
             onDrop={(e) => onRowDrop(e, null)}

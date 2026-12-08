@@ -348,13 +348,50 @@ function drawClip(
 }
 
 // ---------- transitions ----------
+type Dir = 'left' | 'right' | 'up' | 'down';
+const DIR_VEC: Record<Dir, [number, number]> = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
+/** default direction of the older transition ids */
+export function transitionDefaultDir(type: string): Dir {
+  if (type === 'slide-up') return 'up';
+  if (type === 'wipe-right') return 'right';
+  return 'left';
+}
+
 function drawTransition(
   ctx: Ctx, a: Clip, b: Clip, t: number, W: number, H: number, provider: SourceProvider, boxes?: Map<string, Box>,
 ) {
   const spec = b.transition!;
   const p = easeInOut(clamp((t - b.start) / spec.duration, 0, 1));
-  const A = (mods: Partial<Mods>) => drawClip(ctx, a, t, W, H, provider, mods);
+  const fill = spec.fill ?? 'prev';
+  const dir = (spec.dir ?? transitionDefaultDir(spec.type)) as Dir;
+  const [vx, vy] = DIR_VEC[dir] ?? DIR_VEC.left;
+  const soft = clamp(spec.soft ?? 0, 0, 1);
   const B = (mods: Partial<Mods>) => drawClip(ctx, b, t, W, H, provider, mods, boxes);
+  /** the outgoing side: the previous clip, or a plain colour / blurred copy chosen in the inspector */
+  const A = (mods: Partial<Mods>) => {
+    if (fill === 'black' || fill === 'white') {
+      ctx.save();
+      ctx.fillStyle = fill === 'black' ? '#000' : '#fff';
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    } else if (fill === 'blur') {
+      drawClip(ctx, a, t, W, H, provider, { ...mods, blur: (mods.blur ?? 0) + 45 });
+    } else {
+      drawClip(ctx, a, t, W, H, provider, mods);
+    }
+  };
+  /** draws B through a soft-edged mask (mask paints opaque where B shows) */
+  const maskedB = (mask: (c: OffscreenCanvasRenderingContext2D) => void) => {
+    const sc = getScratch('tr-b', W, H);
+    drawClip(sc.ctx, b, t, W, H, provider, {}, boxes);
+    sc.ctx.globalCompositeOperation = 'destination-in';
+    mask(sc.ctx);
+    sc.ctx.globalCompositeOperation = 'source-over';
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(sc.c, 0, 0);
+    ctx.restore();
+  };
   switch (spec.type) {
     case 'dip-black':
     case 'dip-white': {
@@ -366,19 +403,62 @@ function drawTransition(
       ctx.restore();
       break;
     }
-    case 'slide-left': A({ dx: -p }); B({ dx: 1 - p }); break;
-    case 'slide-up': A({ dy: -p }); B({ dy: 1 - p }); break;
-    case 'cover-left': A({}); B({ dx: 1 - p }); break;
+    case 'slide-left':
+    case 'slide-up':
+      A({ dx: vx * p, dy: vy * p });
+      B({ dx: -vx * (1 - p), dy: -vy * (1 - p) });
+      break;
+    case 'cover-left':
+      A({});
+      B({ dx: -vx * (1 - p), dy: -vy * (1 - p) });
+      break;
     case 'zoom-in': A({ scale: 1 + p * 0.6 }); B({ scale: lerp(0.8, 1, p), alpha: p }); break;
     case 'zoom-out': A({ scale: 1 + p * 0.1 }); B({ scale: lerp(1.4, 1, p), alpha: p }); break;
-    case 'wipe-right':
+    case 'wipe-right': {
       A({});
-      B({ clipPath: (c) => { c.beginPath(); c.rect(0, 0, W * p, H); } });
+      // edge travels in direction (vx,vy); soft edge = gradient band
+      const horiz = vx !== 0;
+      const len = horiz ? W : H;
+      const band = soft * len * 0.35;
+      const pos = p * (len + band); // leading edge position along the axis
+      const forward = horiz ? vx > 0 : vy > 0;
+      if (band < 1) {
+        B({ clipPath: (c) => {
+          c.beginPath();
+          const e = p * len;
+          if (horiz) c.rect(forward ? 0 : W - e, 0, e, H); else c.rect(0, forward ? 0 : H - e, W, e);
+        } });
+      } else {
+        maskedB((c) => {
+          const s0 = forward ? pos - band : len - pos + band;
+          const s1 = forward ? pos : len - pos;
+          const g = horiz ? c.createLinearGradient(s0, 0, s1, 0) : c.createLinearGradient(0, s0, 0, s1);
+          g.addColorStop(0, '#000');
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          c.fillStyle = g;
+          c.fillRect(0, 0, W, H);
+        });
+      }
       break;
-    case 'circle':
+    }
+    case 'circle': {
       A({});
-      B({ clipPath: (c) => { c.beginPath(); c.arc(W / 2, H / 2, Math.hypot(W, H) * 0.5 * p + 0.5, 0, Math.PI * 2); } });
+      const R = Math.hypot(W, H) * 0.5;
+      const band = soft * R * 0.5;
+      const r = p * (R + band);
+      if (band < 1) {
+        B({ clipPath: (c) => { c.beginPath(); c.arc(W / 2, H / 2, r + 0.5, 0, Math.PI * 2); } });
+      } else {
+        maskedB((c) => {
+          const g = c.createRadialGradient(W / 2, H / 2, Math.max(0, r - band), W / 2, H / 2, Math.max(0.5, r));
+          g.addColorStop(0, '#000');
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          c.fillStyle = g;
+          c.fillRect(0, 0, W, H);
+        });
+      }
       break;
+    }
     case 'blur': A({ blur: p * 40, scale: 1 + p * 0.06 }); B({ blur: (1 - p) * 40, scale: 1 + (1 - p) * 0.06, alpha: p }); break;
     case 'spin': A({ rotation: p * 120, scale: 1 - p * 0.5, alpha: 1 - p }); B({ rotation: (p - 1) * 120, scale: lerp(0.5, 1, p), alpha: p }); break;
     case 'fade':
@@ -425,13 +505,50 @@ function applyEffect(ctx: Ctx, clip: Clip, t: number, W: number, H: number) {
       redraw(() => ctx.translate(Math.sin(lt * 53) * a, Math.cos(lt * 41) * a));
       break;
     }
-    case 'zoom-pulse':
-    case 'heartbeat': {
-      const beat = fx.type === 'heartbeat'
-        ? Math.max(Math.exp(-((lt % 1) * 14)), 0.7 * Math.exp(-(((lt % 1) - 0.22 + 1) % 1) * 14))
-        : Math.exp(-((lt % 0.5) * 10));
-      const k = 1 + 0.12 * s * beat;
+    case 'zoom-pulse': {
+      const k = 1 + 0.12 * s * Math.exp(-((lt % 0.5) * 10));
       redraw(() => { ctx.translate(W / 2, H / 2); ctx.scale(k, k); ctx.translate(-W / 2, -H / 2); });
+      break;
+    }
+    case 'heartbeat': {
+      // "두근-두근": two beats per cycle, each leaving an expanding, fading afterimage
+      const period = 0.95;
+      const ph = lt % period;
+      const pulse = (x: number) => (x < 0 ? 0 : x < 0.06 ? x / 0.06 : Math.exp(-(x - 0.06) * 9));
+      const b1 = pulse(ph), b2 = 0.8 * pulse(ph - 0.26);
+      const beat = Math.max(b1, b2);
+      const copy = snap();
+      const k = 1 + 0.09 * s * beat;
+      ctx.save();
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, W, H);
+      ctx.translate(W / 2, H / 2); ctx.scale(k, k); ctx.translate(-W / 2, -H / 2);
+      ctx.drawImage(copy, 0, 0);
+      ctx.restore();
+      // afterimages: each beat spawns an echo that grows outward and fades
+      for (const [start, amp] of [[0, 1], [0.26, 0.8]] as const) {
+        const age = ph - start;
+        if (age < 0 || age > 0.55) continue;
+        for (let i = 0; i < 3; i++) {
+          const a2 = age - i * 0.05;
+          if (a2 < 0) continue;
+          const ek = 1 + (0.08 + a2 * 0.6) * s;
+          ctx.save();
+          ctx.globalAlpha = amp * s * 0.5 * (1 - a2 / 0.55) * (1 - i * 0.28);
+          ctx.globalCompositeOperation = 'screen';
+          ctx.translate(W / 2, H / 2); ctx.scale(ek, ek); ctx.translate(-W / 2, -H / 2);
+          ctx.drawImage(copy, 0, 0);
+          ctx.restore();
+        }
+      }
+      // red glow at the edges on each beat
+      ctx.save();
+      const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.hypot(W, H) * 0.55);
+      g.addColorStop(0, 'rgba(255,0,60,0)');
+      g.addColorStop(1, `rgba(255,20,70,${(0.45 * s * beat).toFixed(3)})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
       break;
     }
     case 'flash': {
@@ -478,21 +595,66 @@ function applyEffect(ctx: Ctx, clip: Clip, t: number, W: number, H: number) {
       break;
     }
     case 'grain': {
+      // old film look: warm faded colour, flickering exposure, heavy grain, dust and scratches
+      const frame = Math.floor(lt * 24);
+      const rnd = (n: number) => { const x = Math.sin((frame + 1) * 12.9898 + n * 78.233) * 43758.5453; return x - Math.floor(x); };
+      const copy = snap();
+      ctx.save();
+      ctx.filter = `sepia(${(0.45 * s).toFixed(2)}) contrast(${(1 + 0.1 * s).toFixed(2)}) brightness(${(1 + (rnd(1) - 0.5) * 0.14 * s).toFixed(3)})`;
+      ctx.drawImage(copy, 0, 0);
+      ctx.restore();
       const n = noise();
       ctx.save();
-      ctx.globalAlpha = 0.22 * s;
+      ctx.globalAlpha = Math.min(1, 0.55 * s);
       ctx.globalCompositeOperation = 'overlay';
       const pat = ctx.createPattern(n, 'repeat')!;
-      const ox = Math.floor((Math.sin(lt * 97) * 0.5 + 0.5) * 256);
-      const oy = Math.floor((Math.cos(lt * 71) * 0.5 + 0.5) * 256);
-      ctx.translate(-ox, -oy);
+      const scale = Math.max(1, Math.round(Math.min(W, H) / 540));
+      ctx.scale(scale, scale);
+      ctx.translate(-Math.floor(rnd(2) * 256), -Math.floor(rnd(3) * 256));
       ctx.fillStyle = pat;
-      ctx.fillRect(0, 0, W + 256, H + 256);
+      ctx.fillRect(0, 0, W / scale + 256, H / scale + 256);
+      ctx.restore();
+      const u = Math.min(W, H) / 1080;
+      ctx.save();
+      ctx.globalAlpha = 0.8 * s;
+      // dust specks
+      const dust = Math.round(6 * s);
+      for (let i = 0; i < dust; i++) {
+        ctx.fillStyle = rnd(10 + i) > 0.5 ? '#111' : '#eee';
+        ctx.beginPath();
+        ctx.ellipse(rnd(20 + i) * W, rnd(40 + i) * H, (1 + rnd(60 + i) * 4) * u, (1 + rnd(80 + i) * 2.5) * u, rnd(90 + i) * 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // vertical scratches that drift
+      const lines = 1 + Math.floor(rnd(5) * 2.5 * s);
+      ctx.globalAlpha = 0.35 * s;
+      ctx.strokeStyle = '#f4f0e6';
+      ctx.lineWidth = Math.max(1, 1.5 * u);
+      for (let i = 0; i < lines; i++) {
+        const x = ((Math.sin(lt * 0.7 + i * 2.1) * 0.5 + 0.5) * 0.9 + 0.05) * W + (rnd(100 + i) - 0.5) * 6 * u;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x + (rnd(110 + i) - 0.5) * 10 * u, H);
+        ctx.stroke();
+      }
+      ctx.restore();
+      // soft dark edges
+      ctx.save();
+      const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.hypot(W, H) * 0.6);
+      vg.addColorStop(0, 'rgba(0,0,0,0)');
+      vg.addColorStop(1, `rgba(20,10,0,${(0.55 * s).toFixed(3)})`);
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, W, H);
       ctx.restore();
       break;
     }
     case 'letterbox': {
-      const bar = H * 0.12 * s;
+      // cinema bars that slide in and out; bars leave a 2.35:1 window on wide frames,
+      // and cut deep enough on tall frames to cover more than the black fit bars
+      const target = H - W / 2.35;
+      const full = Math.min(H * 0.45, Math.max(H * 0.14, Math.min(H * 0.36, target / 2)) * clamp(s / 0.7, 0.2, 1.4));
+      const tIn = clamp(lt / 0.45, 0, 1), tOut = clamp((clip.duration - lt) / 0.45, 0, 1);
+      const bar = full * easeOut(Math.min(tIn, tOut));
       ctx.save();
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, W, bar);

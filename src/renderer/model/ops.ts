@@ -125,6 +125,26 @@ export function removeClip(p: Project, id: string, ripple = false) {
   cleanupTracks(p);
 }
 
+/**
+ * moves a visual track one layer up (+1) or down (-1) among the visual tracks.
+ * The main track stays the lowest video track, so other video tracks can't go below it.
+ */
+export function moveTrackLayer(p: Project, id: string, dir: 1 | -1): boolean {
+  const main = p.tracks.find((t) => t.kind === 'video');
+  const t = p.tracks.find((x) => x.id === id);
+  if (!t || t.kind === 'audio' || t === main) return false;
+  const visual = p.tracks.filter((x) => x.kind !== 'audio');
+  const i = visual.indexOf(t);
+  const j = i + dir;
+  if (j < 0 || j >= visual.length) return false;
+  const other = visual[j];
+  if (other === main && t.kind === 'video') return false;
+  const ai = p.tracks.indexOf(t), bi = p.tracks.indexOf(other);
+  p.tracks[ai] = other;
+  p.tracks[bi] = t;
+  return true;
+}
+
 /** remove empty tracks except the main video track */
 export function cleanupTracks(p: Project) {
   const main = p.tracks.find((t) => t.kind === 'video');

@@ -9,3 +9,11 @@ Movie Edit App bundles the following software:
 
 All stickers, icons, filters, transitions, effects and starter templates in Movie Edit App are original work
 made for this project.
+
+## Bundled fonts
+
+The fonts in `src/renderer/public/fonts` (Noto Sans/Serif KR, Nanum, Gowun, Jua, Do Hyeon, Black Han Sans,
+Bebas Neue, Montserrat, Poppins, Playfair Display, and the others listed in `src/renderer/model/fontList.ts`)
+are distributed under the SIL Open Font License 1.1 (https://openfontlicense.org), except Permanent Marker,
+which is under the Apache License 2.0. They are downloaded from Google Fonts by
+`scripts/fetch-fonts.py` and converted to WOFF2 without other changes.

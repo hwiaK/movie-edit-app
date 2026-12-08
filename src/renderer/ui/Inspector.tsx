@@ -2,12 +2,13 @@ import React, { useState } from 'react';
 import { useStore } from '../model/store';
 import { AnimProp, Clip, Project } from '../model/types';
 import {
-  ANIMATIONS_IN, ANIMATIONS_OUT, ASPECTS, EFFECTS, FILTER_PRESETS, FONTS, TEXT_PRESETS, TRANSITIONS, defaultFilter,
+  ANIMATIONS_IN, ANIMATIONS_OUT, ASPECTS, EFFECTS, FILTER_PRESETS, TEXT_PRESETS, TRANSITIONS, defaultFilter,
 } from '../model/defaults';
 import { findClip, mediaOf, prevAdjacent, setSpeed } from '../model/ops';
-import { propValue } from '../render/compositor';
+import { propValue, transitionDefaultDir } from '../render/compositor';
 import { applyStyleToAllCaptions, detachAudio, hasKeyframeAt, setAnimProp, toggleKeyframe } from '../lib/actions';
 import { Icon } from './icons';
+import { FontPicker } from './FontPicker';
 
 const S = () => useStore.getState();
 
@@ -110,13 +111,10 @@ function TextSection({ clip }: { clip: Clip }) {
           <button key={p.id} onClick={() => set((c) => { c.text = { ...c.text!, ...p.style, content: c.text!.content, isCaption: c.text!.isCaption }; })}>{p.name}</button>
         ))}
       </div>
-      <label className="field">
+      <div className="field font-field">
         <span>글꼴</span>
-        <select value={t.font} onChange={(e) => set((c) => { c.text!.font = e.target.value; })}>
-          {FONTS.map((f) => <option key={f.name} value={f.value}>{f.name}</option>)}
-          {!FONTS.some((f) => f.value === t.font) && <option value={t.font}>사용자 글꼴</option>}
-        </select>
-      </label>
+        <FontPicker value={t.font} onChange={(v) => set((c) => { c.text!.font = v; })} />
+      </div>
       <Slider label="글자 크기" value={t.size} min={16} max={300} step={1} onChange={(v) => set((c) => { c.text!.size = v; }, true)} fmt={(v) => String(Math.round(v))} />
       <div className="btn-row">
         <button className={t.bold ? 'on' : ''} onClick={() => set((c) => { c.text!.bold = !c.text!.bold; })}><b>굵게</b></button>
@@ -245,6 +243,41 @@ function TransitionSection({ clip, project }: { clip: Clip; project: Project }) 
         ))}
       </div>
       {tr && <Slider label="길이" value={tr.duration} min={0.1} max={Math.min(2, clip.duration)} step={0.05} onChange={(v) => edit(clip.id, (c) => { c.transition!.duration = v; })} fmt={(v) => v.toFixed(1) + '초'} />}
+      {tr && !tr.type.startsWith('dip-') && (
+        <>
+          <h4>바탕</h4>
+          <div className="seg">
+            {([['prev', '앞 영상'], ['black', '검정'], ['white', '흰색'], ['blur', '흐림']] as const).map(([id, name]) => (
+              <button key={id} className={(tr.fill ?? 'prev') === id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.transition!.fill = id; }, false)}>{name}</button>
+            ))}
+          </div>
+        </>
+      )}
+      {tr && ['slide-left', 'slide-up', 'cover-left', 'wipe-right'].includes(tr.type) && (
+        <>
+          <h4>방향</h4>
+          <div className="seg">
+            {([['left', '←'], ['right', '→'], ['up', '↑'], ['down', '↓']] as const).map(([id, name]) => (
+              <button key={id} className={(tr.dir ?? transitionDefaultDir(tr.type)) === id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.transition!.dir = id; }, false)}>{name}</button>
+            ))}
+          </div>
+        </>
+      )}
+      {tr && ['wipe-right', 'circle'].includes(tr.type) && (
+        <Slider label="경계 부드럽게" value={tr.soft ?? 0} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.transition!.soft = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
+      )}
+      {tr && (
+        <div className="btn-row"><button onClick={() => {
+          const spec = { ...tr };
+          S().update((p) => {
+            for (const t of p.tracks) {
+              if (t.kind !== 'video') continue;
+              for (const c of t.clips) if (prevAdjacent(t, c, p.fps)) c.transition = { ...spec, duration: Math.min(spec.duration, c.duration) };
+            }
+          });
+          S().showToast('모든 클립 사이에 같은 전환을 넣었어요');
+        }}>모든 클립 사이에 적용</button></div>
+      )}
     </section>
   );
 }

@@ -1,0 +1,98 @@
+"""Downloads the bundled free (SIL Open Font License) fonts from Google Fonts,
+converts them to woff2 and writes src/renderer/public/fonts + fonts.css + model/fontList.ts.
+Run: python3 scripts/fetch-fonts.py  (needs: pip install fonttools brotli)"""
+import json, os, re, urllib.request, urllib.parse, io
+from fontTools.ttLib import TTFont
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, 'src/renderer/public/fonts')
+os.makedirs(OUT, exist_ok=True)
+
+# (family, weights, label, group, fallback)
+FONTS = [
+  # Korean
+  ('Noto Sans KR', [400, 700, 900], '노토 산스 (고딕)', 'ko', 'sans-serif'),
+  ('Noto Serif KR', [400, 700], '노토 세리프 (명조)', 'ko', 'serif'),
+  ('Nanum Gothic', [400, 800], '나눔고딕', 'ko', 'sans-serif'),
+  ('Nanum Myeongjo', [400, 800], '나눔명조', 'ko', 'serif'),
+  ('Gothic A1', [400, 700, 900], '고딕 A1', 'ko', 'sans-serif'),
+  ('IBM Plex Sans KR', [400, 700], 'IBM 플렉스 산스', 'ko', 'sans-serif'),
+  ('Gowun Dodum', [400], '고운돋움', 'ko', 'sans-serif'),
+  ('Gowun Batang', [400, 700], '고운바탕', 'ko', 'serif'),
+  ('Song Myung', [400], '송명', 'ko', 'serif'),
+  ('Black Han Sans', [400], '검은고딕', 'ko', 'sans-serif'),
+  ('Do Hyeon', [400], '도현', 'ko', 'sans-serif'),
+  ('Jua', [400], '주아', 'ko', 'sans-serif'),
+  ('Sunflower', [300, 700], '해바라기', 'ko', 'sans-serif'),
+  ('Dongle', [400, 700], '동글', 'ko', 'sans-serif'),
+  ('Orbit', [400], '오르빗', 'ko', 'sans-serif'),
+  ('Gugi', [400], '구기', 'ko', 'sans-serif'),
+  ('Stylish', [400], '스타일리시', 'ko', 'sans-serif'),
+  ('Yeon Sung', [400], '연성', 'ko', 'cursive'),
+  ('Nanum Pen Script', [400], '나눔손글씨 펜', 'ko', 'cursive'),
+  ('Nanum Brush Script', [400], '나눔손글씨 붓', 'ko', 'cursive'),
+  ('Gaegu', [400, 700], '개구', 'ko', 'cursive'),
+  ('Gamja Flower', [400], '감자꽃', 'ko', 'cursive'),
+  ('Poor Story', [400], '푸어 스토리', 'ko', 'cursive'),
+  ('Hi Melody', [400], '하이멜로디', 'ko', 'cursive'),
+  ('Single Day', [400], '싱글데이', 'ko', 'cursive'),
+  ('Cute Font', [400], '귀여운 글꼴', 'ko', 'cursive'),
+  ('East Sea Dokdo', [400], '동해독도', 'ko', 'cursive'),
+  ('Dokdo', [400], '독도', 'ko', 'cursive'),
+  ('Kirang Haerang', [400], '기랑해랑', 'ko', 'cursive'),
+  ('Black And White Picture', [400], '흑백사진', 'ko', 'sans-serif'),
+  ('Bagel Fat One', [400], '베이글', 'ko', 'sans-serif'),
+  ('Nanum Gothic Coding', [400, 700], '나눔고딕코딩', 'ko', 'monospace'),
+  # Latin
+  ('Bebas Neue', [400], 'Bebas Neue', 'en', 'sans-serif'),
+  ('Anton', [400], 'Anton', 'en', 'sans-serif'),
+  ('Oswald', [400, 700], 'Oswald', 'en', 'sans-serif'),
+  ('Montserrat', [400, 800], 'Montserrat', 'en', 'sans-serif'),
+  ('Poppins', [400, 700], 'Poppins', 'en', 'sans-serif'),
+  ('Archivo Black', [400], 'Archivo Black', 'en', 'sans-serif'),
+  ('Lilita One', [400], 'Lilita One', 'en', 'sans-serif'),
+  ('Fredoka', [400, 700], 'Fredoka', 'en', 'sans-serif'),
+  ('Righteous', [400], 'Righteous', 'en', 'sans-serif'),
+  ('Bungee', [400], 'Bungee', 'en', 'sans-serif'),
+  ('Bangers', [400], 'Bangers', 'en', 'cursive'),
+  ('Rubik Mono One', [400], 'Rubik Mono One', 'en', 'sans-serif'),
+  ('Monoton', [400], 'Monoton', 'en', 'cursive'),
+  ('Press Start 2P', [400], 'Press Start 2P', 'en', 'monospace'),
+  ('Playfair Display', [400, 700], 'Playfair Display', 'en', 'serif'),
+  ('Abril Fatface', [400], 'Abril Fatface', 'en', 'serif'),
+  ('Cinzel', [400, 700], 'Cinzel', 'en', 'serif'),
+  ('Lobster', [400], 'Lobster', 'en', 'cursive'),
+  ('Pacifico', [400], 'Pacifico', 'en', 'cursive'),
+  ('Dancing Script', [400, 700], 'Dancing Script', 'en', 'cursive'),
+  ('Great Vibes', [400], 'Great Vibes', 'en', 'cursive'),
+  ('Caveat', [400, 700], 'Caveat', 'en', 'cursive'),
+  ('Permanent Marker', [400], 'Permanent Marker', 'en', 'cursive'),
+  ('Shadows Into Light', [400], 'Shadows Into Light', 'en', 'cursive'),
+]
+
+css = []
+entries = []
+for fam, weights, label, group, fb in FONTS:
+    q = urllib.parse.quote_plus(fam) + ':wght@' + ';'.join(str(w) for w in weights)
+    url = 'https://fonts.googleapis.com/css2?family=' + q
+    txt = urllib.request.urlopen(url).read().decode()
+    faces = re.findall(r"font-weight: (\d+);\s*src: url\((\S+?)\) format\('truetype'\)", txt)
+    if not faces:
+        print('!! no faces for', fam); continue
+    for w, furl in faces:
+        slug = re.sub(r'[^a-z0-9]+', '-', fam.lower()).strip('-') + f'-{w}'
+        dst = os.path.join(OUT, slug + '.woff2')
+        if not os.path.exists(dst):
+            data = urllib.request.urlopen(furl).read()
+            f = TTFont(io.BytesIO(data))
+            f.flavor = 'woff2'
+            f.save(dst)
+        css.append(f"@font-face {{ font-family: '{fam}'; font-weight: {w}; font-style: normal; font-display: block; src: url('./fonts/{slug}.woff2') format('woff2'); }}")
+    entries.append({'name': label, 'family': fam, 'value': f'"{fam}", {fb}', 'group': group})
+    print('ok', fam, [w for w, _ in faces])
+
+with open(os.path.join(ROOT, 'src/renderer/public/fonts.css'), 'w') as fh:
+    fh.write('/* generated by scripts/fetch-fonts.py — fonts under the SIL Open Font License */\n' + '\n'.join(css) + '\n')
+with open(os.path.join(ROOT, 'src/renderer/model/fontList.ts'), 'w') as fh:
+    fh.write('// generated by scripts/fetch-fonts.py\nexport const BUNDLED_FONTS: { name: string; family: string; value: string; group: "ko" | "en" }[] = '
+             + json.dumps(entries, ensure_ascii=False, indent=1) + ';\n')

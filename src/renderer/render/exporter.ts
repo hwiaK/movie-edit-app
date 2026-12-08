@@ -1,5 +1,6 @@
 import { Clip, Media, Project } from '../model/types';
 import { projectDuration } from '../model/defaults';
+import { ensureProjectFonts } from '../lib/fonts';
 import { Drawable, SourceProvider, clipsNeedingSource, renderFrame } from './compositor';
 import { ImageCache, stickerSrc } from './previewSources';
 import { mediaUrl } from '../lib/util';
@@ -124,7 +125,7 @@ export function runExport(project: Project, opts: ExportOptions, onProgress: (p:
         if (m?.kind === 'image') imgs.push(mediaUrl(m.playPath));
       }
     await src.images.preload(imgs);
-    if (document.fonts?.ready) await document.fonts.ready;
+    await ensureProjectFonts(project);
 
     await window.moa.exportStart({
       outPath: opts.outPath, width: W, height: H, fps: opts.fps, duration, quality: opts.quality, audio: collectAudio(project),

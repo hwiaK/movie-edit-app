@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from '../model/store';
 import { Box, renderFrame } from '../render/compositor';
+import { ensureProjectFonts } from '../lib/fonts';
 import { PreviewSources } from '../render/previewSources';
 import { ASPECTS, projectDuration } from '../model/defaults';
 import { findClip } from '../model/ops';
@@ -82,7 +83,13 @@ export function Preview() {
       if (s.project !== prev.project || s.time !== prev.time || s.selectedId !== prev.selectedId || s.playing !== prev.playing) request();
     });
     request();
+    // web fonts load lazily: redraw once a font used by a text clip has arrived
+    const onFonts = () => request();
+    document.fonts?.addEventListener?.('loadingdone', onFonts);
+    const s0 = useStore.getState();
+    if (s0.project) ensureProjectFonts(s0.project).then(request);
     return () => {
+      document.fonts?.removeEventListener?.('loadingdone', onFonts);
       unsub();
       src.dispose();
     };
