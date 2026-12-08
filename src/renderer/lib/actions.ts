@@ -482,3 +482,159 @@ export function cutSelected() {
   copySelected();
   deleteSelected();
 }
+
+// ---------- Final Cut style editing ----------
+
+/** V: turn the selected clip off/on */
+export function toggleDisabled() {
+  const { selectedId } = S();
+  if (!selectedId) return;
+  S().update((p) => { const f = findClip(p, selectedId); if (f) f.clip.disabled = !f.clip.disabled; });
+}
+
+/** Shift+Cmd+B: blade every track at the playhead */
+export function bladeAll() {
+  const { time } = S();
+  S().update((p) => {
+    for (const t of p.tracks) {
+      if (t.locked) continue;
+      const c = t.clips.find((x) => time > x.start + 0.01 && time < x.start + x.duration - 0.01);
+      if (c) splitClip(p, c.id, time);
+    }
+  });
+}
+
+/** Shift+Delete: remove the clip but leave its space empty (no ripple) */
+export function deleteLeaveGap() {
+  const { selectedId } = S();
+  if (!selectedId) return;
+  S().update((p) => removeClip(p, selectedId, false));
+  S().select(null);
+}
+
+/** E append, W insert, Q connect, D overwrite: put the media selected in the browser into the timeline */
+export function editSelectedMedia(mode: 'append' | 'insert' | 'connect' | 'overwrite') {
+  const { project, selectedMediaId, time } = S();
+  const m = project?.media.find((x) => x.id === selectedMediaId);
+  if (!project || !m) return S().showToast('왼쪽 미디어에서 넣을 클립을 먼저 선택하세요');
+  if (m.kind === 'audio' || mode === 'connect') {
+    // connected clips sit above (or below for audio) the main track at the playhead
+    let id = '';
+    S().update((p) => {
+      const kind = m.kind === 'audio' ? 'audio' : 'video';
+      const c = clipForMedia(m, time);
+      const main = trackFor(p, 'video');
+      const tr = kind === 'audio' ? freeTrack(p, 'audio', time, c.duration) : (p.tracks.find((t) => t.kind === 'video' && t !== main && !t.clips.some((o) => o.start < time + c.duration && o.start + o.duration > time)) ?? addTrack(p, 'video', '오버레이'));
+      tr.clips.push(c);
+      resolveOverlaps(tr, c.id);
+      id = c.id;
+    });
+    return S().select(id);
+  }
+  let id = '';
+  S().update((p) => {
+    const main = trackFor(p, 'video');
+    const c = clipForMedia(m, 0);
+    if (mode === 'append') c.start = trackEnd(main);
+    else if (mode === 'insert') {
+      const hit = main.clips.find((x) => time > x.start + 0.01 && time < x.start + x.duration - 0.01);
+      if (hit) splitClip(p, hit.id, time);
+      c.start = Math.min(time, trackEnd(main));
+    } else {
+      // overwrite: replace whatever is on the main track from the playhead for the clip's length
+      const start = Math.min(time, trackEnd(main));
+      const end = start + c.duration;
+      for (const x of [...main.clips]) {
+        const xe = x.start + x.duration;
+        if (xe <= start || x.start >= end) continue;
+        if (x.start < start && xe > end) {
+          const right = splitClip(p, x.id, end);
+          if (right) void right;
+          x.duration = start - x.start;
+        } else if (x.start < start) x.duration = start - x.start;
+        else if (xe > end) {
+          const cut = end - x.start;
+          if (x.mediaId) x.in += cut * x.speed;
+          x.start = end;
+          x.duration -= cut;
+          x.transition = undefined;
+        } else main.clips.splice(main.clips.indexOf(x), 1);
+      }
+      c.start = start;
+      main.clips.push(c);
+      sortTrackLocal(main);
+      id = c.id;
+      return;
+    }
+    main.clips.push(c);
+    resolveOverlaps(main, c.id);
+    closeGaps(main);
+    id = c.id;
+  });
+  S().select(id);
+  if (mode === 'append') S().setTime(findClip(S().project!, id)!.clip.start + findClip(S().project!, id)!.clip.duration);
+}
+
+function sortTrackLocal(t: { clips: Clip[] }) {
+  t.clips.sort((a, b) => a.start - b.start);
+}
+
+/** , and . (Shift = 10 frames): nudge the selected clip */
+export function nudgeSelected(frames: number) {
+  const { selectedId, project } = S();
+  if (!selectedId || !project) return;
+  S().update((p) => {
+    const f = findClip(p, selectedId);
+    if (!f) return;
+    f.clip.start = Math.max(0, f.clip.start + frames / p.fps);
+    resolveOverlaps(f.track, selectedId);
+  });
+}
+
+/** Ctrl+= / Ctrl+-: volume up/down by 1 dB */
+export function changeVolumeDb(db: number) {
+  const { selectedId } = S();
+  if (!selectedId) return;
+  S().update((p) => {
+    const f = findClip(p, selectedId);
+    if (!f) return;
+    const v = Math.max(0.001, f.clip.volume) * Math.pow(10, db / 20);
+    f.clip.volume = Math.min(2, v < 0.01 ? 0 : v);
+  });
+  const f = findClip(S().project!, selectedId);
+  if (f) S().showToast(`볼륨 ${f.clip.volume > 0 ? (20 * Math.log10(f.clip.volume)).toFixed(0) + ' dB' : '꺼짐'}`);
+}
+
+/** /: play just the selected clip */
+export function playSelection() {
+  const { project, selectedId } = S();
+  const f = project && findClip(project, selectedId);
+  if (!f) return S().setPlaying(!S().playing);
+  S().setPlaying(false);
+  S().setTime(f.clip.start);
+  S().setPlayUntil(f.clip.start + f.clip.duration);
+  S().setPlaying(true);
+}
+
+/** L / J pressed repeatedly: faster (J can't play backwards, so it steps back) */
+export function shuttle(dir: 1 | -1) {
+  const s = S();
+  if (dir > 0) {
+    if (!s.playing) { s.setPlaying(true); return; }
+    s.setPlayRate(Math.min(8, s.playRate * 2));
+    s.showToast(`${Math.min(8, s.playRate * 2)}배속`);
+  } else {
+    s.setPlaying(false);
+    s.setTime(Math.max(0, s.time - 1));
+  }
+}
+
+/** Ctrl+T basic title, Ctrl+Shift+T lower third */
+export function addTitle(lowerThird = false) {
+  if (!lowerThird) return addText('title', '제목');
+  addText('pinkbox', '이름');
+  S().update((p) => {
+    const f = findClip(p, S().selectedId);
+    if (f) { f.clip.transform.x = 0.28; f.clip.transform.y = 0.8; f.clip.animIn = { type: 'slide-right', duration: 0.4 }; }
+  });
+}

@@ -59,7 +59,7 @@ export function Preview() {
       const c = canvasRef.current;
       if (!s.project || !c) return;
       const ctx = c.getContext('2d')!;
-      src.sync(s.project, s.time, s.playing);
+      src.sync(s.project, s.time, s.playing, s.playRate);
       boxesRef.current.clear();
       renderFrame(ctx, s.project, s.time, src, { boxes: boxesRef.current });
       const b = s.selectedId ? boxesRef.current.get(s.selectedId) ?? null : null;
@@ -74,7 +74,7 @@ export function Preview() {
     src.onUpdate = request;
     src.onMediaError = (m) => useStore.getState().showToast(`재생할 수 없는 파일: ${m.name}`);
     const unsub = useStore.subscribe((s, prev) => {
-      if (s.time !== prev.time && s.playing && s.time !== clock.lastSet) {
+      if (s.playing && (s.playRate !== prev.playRate || (s.time !== prev.time && s.time !== clock.lastSet))) {
         // the user moved the playhead while playing
         clock.base = performance.now();
         clock.t0 = s.time;
@@ -96,14 +96,14 @@ export function Preview() {
     }
     const s0 = useStore.getState();
     const dur = projectDuration(s0.project!);
-    if (s0.time >= dur - 0.05) s0.setTime(0);
+    if (s0.time >= dur - 0.05 && s0.playUntil === null) s0.setTime(0);
     clock.base = performance.now();
     clock.t0 = useStore.getState().time;
     let raf = 0;
     const tick = () => {
       const s = useStore.getState();
-      const t = clock.t0 + (performance.now() - clock.base) / 1000;
-      const d = projectDuration(s.project!);
+      const t = clock.t0 + ((performance.now() - clock.base) / 1000) * s.playRate;
+      const d = Math.min(projectDuration(s.project!), s.playUntil ?? Infinity);
       if (t >= d) {
         clock.lastSet = d;
         s.setTime(d);
@@ -193,7 +193,7 @@ export function Preview() {
   const setTime = useStore((s) => s.setTime);
 
   return (
-    <div className="preview">
+    <div className={`preview ${useStore((s) => s.viewerFull) ? 'viewer-full' : ''}`}>
       <div className="preview-stage" ref={wrapRef}>
         <div className="preview-canvas-wrap" style={{ width: css.w, height: css.h }}>
           <canvas ref={canvasRef} style={{ width: css.w, height: css.h }} onPointerDown={onCanvasDown} onDoubleClick={() => document.getElementById('text-content-input')?.focus()} />

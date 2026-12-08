@@ -317,3 +317,13 @@ kbd { background: var(--panel-3); border-radius: 4px; padding: 1px 5px; font-siz
 .clip-wave { position: absolute; left: 0; right: 0; bottom: 0; height: 22px; background: rgba(10, 30, 26, 0.75); pointer-events: none; overflow: hidden; }
 .clip-wave .wave { bottom: 1px; }
 .clip-video.has-wave { background-size: auto calc(100% - 22px); background-position: 0 0; }
+.preview.viewer-full { position: fixed; inset: 0; z-index: 40; }
+.clip.disabled-clip { opacity: 0.35; filter: grayscale(1); }
+.tl-scroll.tool-blade .clip { cursor: crosshair; }
+.tl-scroll.tool-zoom .clip, .tl-scroll.tool-zoom .tl-row { cursor: zoom-in; }
+.tl-scroll.tool-hand, .tl-scroll.tool-hand .clip { cursor: grab; }
+.blade-line { position: absolute; top: 0; bottom: 0; width: 1px; background: #ffd43b; pointer-events: none; z-index: 5; }
+.tool-pick { display: inline-flex; background: var(--panel-2); border-radius: 8px; padding: 2px; }
+.tool-pick button { background: transparent; padding: 4px 8px; font-size: 12px; }
+.tool-pick button.on { background: var(--panel-3); border-color: transparent; color: var(--accent); }
+.media-item.sel .media-thumb { outline: 2px solid var(--accent); outline-offset: 1px; }

@@ -23,7 +23,9 @@ const TABS: { id: LeftTab; name: string; icon: string }[] = [
 ];
 
 function MediaTab({ audioOnly = false }: { audioOnly?: boolean }) {
-  const media = useStore((s) => s.project!.media).filter((m) => (audioOnly ? m.kind === 'audio' : m.kind !== 'audio' || true));
+  const media = useStore((s) => s.project!.media).filter((m) => (audioOnly ? m.kind === 'audio' : true));
+  const selectedMediaId = useStore((s) => s.selectedMediaId);
+  const selectMedia = useStore((s) => s.selectMedia);
   const [over, setOver] = useState(false);
   const onDrop = async (e: React.DragEvent) => {
     e.preventDefault();
@@ -47,7 +49,8 @@ function MediaTab({ audioOnly = false }: { audioOnly?: boolean }) {
         {media.map((m) => (
           <div
             key={m.id}
-            className={`media-item kind-${m.kind}`}
+            className={`media-item kind-${m.kind} ${selectedMediaId === m.id ? 'sel' : ''}`}
+            onClick={() => selectMedia(m.id)}
             draggable
             onDragStart={(e) => e.dataTransfer.setData('application/x-moa-media', m.id)}
             onDoubleClick={() => addMediaToTimeline(m)}

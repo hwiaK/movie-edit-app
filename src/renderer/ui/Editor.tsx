@@ -7,8 +7,10 @@ import { Timeline } from './Timeline';
 import { ExportDialog } from './ExportDialog';
 import { Icon, Logo } from './icons';
 import {
-  applyTransition, copySelected, cutSelected, deleteSelected, duplicateSelected, importMedia, jumpToEdit, paste, splitAtPlayhead, trimToPlayhead,
+  addTitle, applyTransition, bladeAll, changeVolumeDb, deleteLeaveGap, deleteSelected, duplicateSelected, editSelectedMedia, freezeFrame,
+  importMedia, jumpToEdit, nudgeSelected, playSelection, shuttle, splitAtPlayhead, toggleDisabled, trimToPlayhead,
 } from '../lib/actions';
+import { previewCanvasRef } from './Preview';
 import { projectDuration } from '../model/defaults';
 import { saveNow } from '../lib/persist';
 import { isTextEditing } from '../lib/keys';
@@ -28,43 +30,84 @@ export function Editor() {
   };
 
   useEffect(() => {
-    // Shortcuts follow CapCut (desktop) and Final Cut Pro; Cmd on Mac = Ctrl on Windows.
+    // Shortcuts follow Final Cut Pro. On Windows, Ctrl plays the role of Cmd.
+    // Cmd+Z / Shift+Cmd+Z / Cmd+C / X / V / A arrive through the app menu (App.tsx).
+    const isMac = window.moa.platform === 'darwin';
     const onKey = (e: KeyboardEvent) => {
       if (isTextEditing(e.target)) return;
       const s = useStore.getState();
-      const mod = e.ctrlKey || e.metaKey;
+      const cmd = isMac ? e.metaKey : e.ctrlKey;
+      const ctrl = isMac && e.ctrlKey; // Control key (Mac only)
+      const opt = e.altKey;
+      const shift = e.shiftKey;
+      const code = e.code;
       const k = e.key.toLowerCase();
       const fps = s.project!.fps;
-      const handled = () => e.preventDefault();
-      if (e.code === 'Space') { handled(); s.setPlaying(!s.playing); }
-      // Cmd/Ctrl+Z, C, X, V come through the app menu (see App.tsx) so they also work in text fields
-      else if (mod && k === 'y') { handled(); s.redo(); }
-      else if (mod && k === 'd') { handled(); duplicateSelected(); }
-      else if (mod && k === 's') { handled(); saveNow(); }
-      else if (mod && k === 'b') { handled(); splitAtPlayhead(); }
-      else if (mod && k === 'e') { handled(); s.setExportOpen(true); }
-      else if (mod && k === 'i') { handled(); importMedia(); }
-      else if (mod && k === 't') { handled(); applyTransition('fade', 0.5); }
-      else if (mod && (k === '=' || k === '+')) { handled(); s.setZoom(s.zoom * 1.4); }
-      else if (mod && k === '-') { handled(); s.setZoom(s.zoom / 1.4); }
-      else if (e.shiftKey && k === 'z') { handled(); s.requestFit(); }
-      else if (e.altKey && (e.code === 'BracketLeft')) { handled(); trimToPlayhead('left'); }
-      else if (e.altKey && (e.code === 'BracketRight')) { handled(); trimToPlayhead('right'); }
-      else if (mod || e.altKey) return;
-      else if (k === 'q') trimToPlayhead('left');
-      else if (k === 'w') trimToPlayhead('right');
-      else if (k === 'n') { s.setSnap(!s.snapOn); s.showToast(s.snapOn ? '자석 끔' : '자석 켬'); }
-      else if (k === 'k') s.setPlaying(false);
-      else if (k === 'l') s.setPlaying(true);
-      else if (k === 'j') { s.setPlaying(false); s.setTime(Math.max(0, s.time - 1)); }
-      else if (k === 'delete' || k === 'backspace') deleteSelected();
-      else if (k === 'arrowleft') { handled(); s.setTime(Math.max(0, s.time - (e.shiftKey ? 10 : 1) / fps)); }
-      else if (k === 'arrowright') { handled(); s.setTime(s.time + (e.shiftKey ? 10 : 1) / fps); }
-      else if (k === 'arrowup') { handled(); jumpToEdit(-1); }
-      else if (k === 'arrowdown') { handled(); jumpToEdit(1); }
+      const stop = () => e.preventDefault();
+      const plain = !cmd && !ctrl && !opt;
+
+      // --- with Command ---
+      if (cmd && !opt) {
+        if (code === 'KeyB' && shift) { stop(); bladeAll(); }
+        else if (code === 'KeyB') { stop(); splitAtPlayhead(); }
+        else if (code === 'KeyD') { stop(); duplicateSelected(); }
+        else if (code === 'KeyS') { stop(); saveNow(); }
+        else if (code === 'KeyE') { stop(); s.setExportOpen(true); }
+        else if (code === 'KeyI') { stop(); importMedia(); }
+        else if (code === 'KeyT') { stop(); applyTransition('fade', 0.5); }
+        else if (code === 'KeyF' && shift) { stop(); s.setViewerFull(!s.viewerFull); }
+        else if (code === 'KeyA' && shift) { stop(); s.select(null); }
+        else if (code === 'Equal') { stop(); s.setZoom(s.zoom * 1.4); }
+        else if (code === 'Minus') { stop(); s.setZoom(s.zoom / 1.4); }
+        return;
+      }
+      // --- with Control (Mac) ---
+      if (ctrl && !opt) {
+        if (code === 'KeyT') { stop(); addTitle(shift); }
+        else if (code === 'Equal') { stop(); changeVolumeDb(1); }
+        else if (code === 'Minus') { stop(); changeVolumeDb(-1); }
+        return;
+      }
+      // --- with Option ---
+      if (opt && !cmd && !ctrl) {
+        if (code === 'BracketLeft') { stop(); trimToPlayhead('left'); }
+        else if (code === 'BracketRight') { stop(); trimToPlayhead('right'); }
+        else if (code === 'KeyF') { stop(); freezeFrame(previewCanvasRef.current); }
+        else if (code === 'KeyT' && !isMac) { stop(); addTitle(shift); }
+        else if (code === 'Equal' && !isMac) { stop(); changeVolumeDb(1); }
+        else if (code === 'Minus' && !isMac) { stop(); changeVolumeDb(-1); }
+        return;
+      }
+      if (!plain) return;
+
+      // --- single keys ---
+      if (code === 'Space') { stop(); s.setPlaying(!s.playing); }
+      else if (code === 'KeyA') s.setTool('select');
+      else if (code === 'KeyT') s.setTool('trim');
+      else if (code === 'KeyB') s.setTool('blade');
+      else if (code === 'KeyZ' && shift) { stop(); s.requestFit(); }
+      else if (code === 'KeyZ') s.setTool('zoom');
+      else if (code === 'KeyH') s.setTool('hand');
+      else if (code === 'KeyV') toggleDisabled();
+      else if (code === 'KeyE') editSelectedMedia('append');
+      else if (code === 'KeyW') editSelectedMedia('insert');
+      else if (code === 'KeyQ') editSelectedMedia('connect');
+      else if (code === 'KeyD') editSelectedMedia('overwrite');
+      else if (code === 'KeyN') { s.setSnap(!s.snapOn); s.showToast(s.snapOn ? '스냅 끔' : '스냅 켬'); }
+      else if (code === 'KeyK') s.setPlaying(false);
+      else if (code === 'KeyL') shuttle(1);
+      else if (code === 'KeyJ') shuttle(-1);
+      else if (code === 'Slash') { stop(); playSelection(); }
+      else if (code === 'Comma') { stop(); nudgeSelected(shift ? -10 : -1); }
+      else if (code === 'Period') { stop(); nudgeSelected(shift ? 10 : 1); }
+      else if (k === 'delete' || k === 'backspace') { stop(); if (shift) deleteLeaveGap(); else deleteSelected(); }
+      else if (k === 'arrowleft') { stop(); s.setTime(Math.max(0, s.time - (shift ? 10 : 1) / fps)); }
+      else if (k === 'arrowright') { stop(); s.setTime(s.time + (shift ? 10 : 1) / fps); }
+      else if (k === 'arrowup') { stop(); jumpToEdit(-1); }
+      else if (k === 'arrowdown') { stop(); jumpToEdit(1); }
       else if (k === 'home') s.setTime(0);
       else if (k === 'end') s.setTime(projectDuration(s.project!));
-      else if (k === 'escape') s.select(null);
+      else if (k === 'escape') { if (s.viewerFull) s.setViewerFull(false); else s.select(null); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

@@ -5,7 +5,7 @@ import { projectDuration, EFFECTS } from '../model/defaults';
 import { STICKERS } from '../model/stickers';
 
 const STICKER_NAME = (id: string) => STICKERS.find((s) => s.id === id)?.name ?? '스티커';
-import { closeGaps, findClip, maxDuration, MIN_CLIP, prevAdjacent, resolveOverlaps, snap, snapPoints, sortTrack } from '../model/ops';
+import { closeGaps, findClip, maxDuration, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, snap, snapPoints, sortTrack } from '../model/ops';
 import { fmtTime } from '../lib/util';
 import { getPeaks, onWaveformReady, PEAKS_PER_SEC } from '../lib/waveform';
 import {
@@ -74,7 +74,7 @@ function ClipView({
         : m?.name ?? '';
   return (
     <div
-      className={`clip clip-${kind} ${kind === 'video' && m?.hasAudio ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
+      className={`clip clip-${kind} ${clip.disabled ? 'disabled-clip' : ''} ${kind === 'video' && m?.hasAudio ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
       style={{
         left: HEAD_W + clip.start * zoom,
         width: Math.max(4, clip.duration * zoom),
@@ -143,6 +143,9 @@ export function Timeline() {
   const snapOn = useStore((s) => s.snapOn);
   const setSnapOn = useStore((s) => s.setSnap);
   const fitTick = useStore((s) => s.fitTick);
+  const tool = useStore((s) => s.tool);
+  const setTool = useStore((s) => s.setTool);
+  const [bladeX, setBladeX] = useState<number | null>(null);
   const [dropRow, setDropRow] = useState<string | null>(null);
   const rows = displayOrder(project);
   const duration = projectDuration(project);
@@ -190,10 +193,45 @@ export function Timeline() {
     window.addEventListener('pointerup', up);
   };
 
+  /** zoom tool click (Option = zoom out), keeping the clicked time under the mouse */
+  const zoomAt = (clientX: number, out: boolean) => {
+    const el = scrollRef.current!;
+    const t = timeAt(clientX);
+    const nz = Math.min(600, Math.max(4, zoom * (out ? 1 / 1.6 : 1.6)));
+    setZoom(nz);
+    requestAnimationFrame(() => { el.scrollLeft = t * nz - (clientX - el.getBoundingClientRect().left - HEAD_W); });
+  };
+  /** hand tool: drag to scroll */
+  const panFrom = (e: React.PointerEvent) => {
+    const el = scrollRef.current!;
+    const x0 = e.clientX, y0 = e.clientY, sl = el.scrollLeft, st = el.scrollTop;
+    const move = (ev: PointerEvent) => { el.scrollLeft = sl - (ev.clientX - x0); el.scrollTop = st - (ev.clientY - y0); };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  /** the cut position for the blade tool: snapped to frames (and to the playhead/cuts when snapping is on) */
+  const bladeTime = (clientX: number) => {
+    const s = useStore.getState();
+    let t = timeAt(clientX);
+    if (snapOn) t = snap(t, snapPoints(s.project!, null, s.time), 6 / zoom);
+    return Math.round(t * s.project!.fps) / s.project!.fps;
+  };
+
   const onClipDown = (e: React.PointerEvent, clip: Clip, track: Track, mode: 'move' | 'left' | 'right') => {
     if (e.button !== 0) return;
     e.preventDefault();
     (document.activeElement as HTMLElement | null)?.blur?.();
+    if (tool === 'zoom') return zoomAt(e.clientX, e.altKey);
+    if (tool === 'hand') return panFrom(e);
+    if (tool === 'blade') {
+      if (track.locked) return;
+      const t = bladeTime(e.clientX);
+      let newId: string | null = null;
+      update((p) => { newId = splitClip(p, clip.id, t); });
+      if (newId) select(newId);
+      return;
+    }
     select(clip.id);
     if (track.locked) return;
     const x0 = e.clientX;
@@ -311,6 +349,13 @@ export function Timeline() {
         <button className="icon-btn" title="실행 취소 (Ctrl+Z)" disabled={!past} onClick={undo}><Icon name="undo" /></button>
         <button className="icon-btn" title="다시 실행 (Ctrl+Shift+Z)" disabled={!future} onClick={redo}><Icon name="redo" /></button>
         <span className="sep" />
+        <div className="tool-pick">
+          <button className={tool === 'select' || tool === 'trim' ? 'on' : ''} title="선택 도구 (A)" onClick={() => setTool('select')}>↖ 선택</button>
+          <button className={tool === 'blade' ? 'on' : ''} title="자르기 도구 (B): 클립을 누른 곳에서 잘라요" onClick={() => setTool('blade')}><Icon name="split" size={14} /> 자르기</button>
+          <button className={tool === 'zoom' ? 'on' : ''} title="확대 도구 (Z), ⌥ 누르고 클릭하면 축소" onClick={() => setTool('zoom')}><Icon name="zoomIn" size={14} /></button>
+          <button className={tool === 'hand' ? 'on' : ''} title="손 도구 (H)" onClick={() => setTool('hand')}>✋</button>
+        </div>
+        <span className="sep" />
         <button className="tool-btn" title="분할 (Ctrl/⌘ B)" onClick={splitAtPlayhead}><Icon name="split" /> 분할</button>
         <button className="tool-btn" title="삭제 (Delete)" disabled={!sel} onClick={() => deleteSelected()}><Icon name="trash" /> 삭제</button>
         <button className="tool-btn" title="복제 (Ctrl+D)" disabled={!sel} onClick={duplicateSelected}><Icon name="copy" /> 복제</button>
@@ -328,7 +373,17 @@ export function Timeline() {
         <button className="icon-btn" title="확대 (Ctrl/⌘ =)" onClick={() => setZoom(zoom * 1.4)}><Icon name="zoomIn" /></button>
         <button className="tool-btn" title="전체 보기 (Shift+Z)" onClick={() => setZoom(viewW / Math.max(5, duration + 2))}>맞춤</button>
       </div>
-      <div className="tl-scroll" ref={scrollRef} onWheel={onWheel}>
+      <div
+        className={`tl-scroll tool-${tool}`}
+        ref={scrollRef}
+        onWheel={onWheel}
+        onPointerMove={(e) => setBladeX(tool === 'blade' ? bladeTime(e.clientX) : null)}
+        onPointerLeave={() => setBladeX(null)}
+        onPointerDownCapture={(e) => {
+          if (tool === 'hand' && !(e.target as HTMLElement).closest('.track-head,.ruler')) { e.stopPropagation(); panFrom(e); }
+          else if (tool === 'zoom' && !(e.target as HTMLElement).closest('.track-head,.ruler')) { e.stopPropagation(); zoomAt(e.clientX, e.altKey); }
+        }}
+      >
         <div className="tl-content" style={{ width: contentW + HEAD_W, height: totalH }}>
           <Ruler zoom={zoom} width={contentW} onScrub={onScrub} />
           <div
@@ -403,6 +458,7 @@ export function Timeline() {
             <div className="row-hint" style={{ left: HEAD_W + 12 }}>여기에 놓으면 새 트랙이 생겨요</div>
           </div>
           <Playhead zoom={zoom} height={totalH} />
+          {bladeX !== null && <div className="blade-line" style={{ left: HEAD_W + bladeX * zoom, height: totalH }} />}
         </div>
       </div>
     </div>

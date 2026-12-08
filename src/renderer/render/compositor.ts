@@ -390,11 +390,11 @@ function drawTransition(
 
 /** the clip shown on a track at time t, plus the previous clip when a transition is running */
 export function activeOnTrack(track: Track, t: number, fps: number) {
-  const clip = track.clips.find((c) => t >= c.start && t < c.start + c.duration);
+  const clip = track.clips.find((c) => !c.disabled && t >= c.start && t < c.start + c.duration);
   if (!clip) return { clip: null as Clip | null, prev: null as Clip | null };
   let prev: Clip | null = null;
   if (clip.transition && clip.transition.duration > 0 && t < clip.start + clip.transition.duration) {
-    prev = track.clips.find((c) => c !== clip && Math.abs(c.start + c.duration - clip.start) < 1.5 / fps) ?? null;
+    prev = track.clips.find((c) => c !== clip && !c.disabled && Math.abs(c.start + c.duration - clip.start) < 1.5 / fps) ?? null;
   }
   return { clip, prev };
 }
@@ -554,7 +554,7 @@ export function renderFrame(
   for (const track of project.tracks) {
     if (track.kind === 'audio' || track.hidden) continue;
     if (track.kind === 'effect') {
-      for (const c of track.clips) if (c.effect && t >= c.start && t < c.start + c.duration) applyEffect(ctx, c, t, W, H);
+      for (const c of track.clips) if (c.effect && !c.disabled && t >= c.start && t < c.start + c.duration) applyEffect(ctx, c, t, W, H);
       continue;
     }
     const { clip, prev } = activeOnTrack(track, t, project.fps);

@@ -92,7 +92,7 @@ export function collectAudio(project: Project) {
     if (track.muted || (track.kind !== 'video' && track.kind !== 'audio')) continue;
     for (const c of track.clips) {
       const m = project.media.find((x) => x.id === c.mediaId);
-      if (!m || m.kind === 'image' || !(m.hasAudio || m.kind === 'audio') || c.volume <= 0) continue;
+      if (c.disabled || !m || m.kind === 'image' || !(m.hasAudio || m.kind === 'audio') || c.volume <= 0) continue;
       segs.push({
         path: m.playPath, in: c.in, out: c.in + c.duration * c.speed, start: c.start, speed: c.speed,
         volume: c.volume, fadeIn: c.fadeIn, fadeOut: c.fadeOut,

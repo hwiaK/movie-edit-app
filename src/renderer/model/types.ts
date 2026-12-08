@@ -107,6 +107,8 @@ export interface Clip {
   /** template placeholder number (1-based) */
   slot?: number;
   label?: string;
+  /** turned off with V (Final Cut): not shown or heard */
+  disabled?: boolean;
 }
 
 export interface Track {

@@ -108,7 +108,7 @@ export class PreviewSources implements SourceProvider {
     return Math.min(1, Math.max(0, v));
   }
 
-  sync(project: Project, t: number, playing: boolean) {
+  sync(project: Project, t: number, playing: boolean, rate = 1) {
     this.project = project;
     const alive = new Set<string>();
     for (const track of project.tracks) {
@@ -133,17 +133,17 @@ export class PreviewSources implements SourceProvider {
           map.set(c.id, el);
         }
         if (!el) continue;
-        const active = isVideo ? c === act || c === prev : t >= c.start && t < c.start + c.duration;
+        const active = !c.disabled && (isVideo ? c === act || c === prev : t >= c.start && t < c.start + c.duration);
         const st = sourceTime(c, active ? t : Math.max(t, c.start), m.duration);
         const hasSound = m.hasAudio || m.kind === 'audio';
         el.volume = active && hasSound ? this.volumeAt(c, track, Math.min(t, c.start + c.duration - 0.001)) : 0;
         el.muted = !active || !hasSound || c === prev || el.volume === 0;
-        el.playbackRate = Math.min(16, Math.max(0.0625, c.speed));
+        el.playbackRate = Math.min(16, Math.max(0.0625, c.speed * rate));
         if (playing && active) {
           if (el.paused) {
             el.currentTime = st;
             el.play().catch(() => {});
-          } else if (Math.abs(el.currentTime - st) > 0.25) {
+          } else if (Math.abs(el.currentTime - st) > 0.25 * rate) {
             el.currentTime = st;
           }
         } else {

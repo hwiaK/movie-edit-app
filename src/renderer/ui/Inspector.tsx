@@ -291,16 +291,18 @@ function ProjectSection({ project }: { project: Project }) {
       <p className="hint">클립을 선택하면 여기에서 크기, 색, 속도, 애니메이션 등을 바꿀 수 있어요.</p>
       <div className="shortcuts">
         <h4>단축키</h4>
-        <p className="hint">캡컷·파이널컷과 같은 키예요. 맥은 ⌘, 윈도우는 Ctrl.</p>
+        <p className="hint">파이널컷 프로와 같은 키예요. 윈도우에서는 ⌘ 대신 Ctrl, ⌃ 대신 Alt를 써요.</p>
         <ul>
-          <li><kbd>Space</kbd> 재생/정지 · <kbd>J</kbd><kbd>K</kbd><kbd>L</kbd> 뒤로/정지/재생</li>
-          <li><kbd>⌘B</kbd> 분할</li>
-          <li><kbd>Q</kbd>/<kbd>W</kbd> 또는 <kbd>⌥[</kbd>/<kbd>⌥]</kbd> 재생 위치 앞/뒤 잘라내기</li>
-          <li><kbd>Delete</kbd> 삭제 · <kbd>⌘X</kbd><kbd>⌘C</kbd><kbd>⌘V</kbd> · <kbd>⌘D</kbd> 복제</li>
-          <li><kbd>⌘Z</kbd> 실행 취소 · <kbd>⇧⌘Z</kbd> 다시 실행</li>
-          <li><kbd>←</kbd>/<kbd>→</kbd> 1프레임 (<kbd>⇧</kbd> 10프레임) · <kbd>↑</kbd>/<kbd>↓</kbd> 이전/다음 컷</li>
-          <li><kbd>⌘=</kbd>/<kbd>⌘-</kbd> 타임라인 확대/축소 · <kbd>⇧Z</kbd> 전체 보기 · <kbd>N</kbd> 자석</li>
-          <li><kbd>⌘T</kbd> 디졸브 전환 · <kbd>⌘I</kbd> 가져오기 · <kbd>⌘E</kbd> 내보내기</li>
+          <li><b>도구</b> <kbd>A</kbd> 선택 · <kbd>T</kbd> 트리밍 · <kbd>B</kbd> 자르기 · <kbd>Z</kbd> 확대 · <kbd>H</kbd> 손</li>
+          <li><b>재생</b> <kbd>Space</kbd> · <kbd>J</kbd><kbd>K</kbd><kbd>L</kbd> (L 여러 번 = 빠르게) · <kbd>/</kbd> 선택 클립 재생</li>
+          <li><b>이동</b> <kbd>←</kbd><kbd>→</kbd> 1프레임 (<kbd>⇧</kbd> 10) · <kbd>↑</kbd><kbd>↓</kbd> 이전/다음 편집점 · <kbd>Home</kbd><kbd>End</kbd></li>
+          <li><b>자르기</b> <kbd>⌘B</kbd> 재생 위치 · <kbd>⇧⌘B</kbd> 모든 트랙 · <kbd>⌥[</kbd><kbd>⌥]</kbd> 앞/뒤 잘라내기</li>
+          <li><b>넣기</b> (왼쪽 미디어 선택 후) <kbd>E</kbd> 뒤에 붙이기 · <kbd>W</kbd> 끼워넣기 · <kbd>Q</kbd> 위에 겹치기 · <kbd>D</kbd> 덮어쓰기</li>
+          <li><b>클립</b> <kbd>V</kbd> 끄기/켜기 · <kbd>Delete</kbd> 삭제 · <kbd>⇧Delete</kbd> 빈자리 남기고 삭제 · <kbd>,</kbd><kbd>.</kbd> 1프레임 밀기</li>
+          <li><b>편집</b> <kbd>⌘Z</kbd> · <kbd>⇧⌘Z</kbd> · <kbd>⌘X</kbd><kbd>⌘C</kbd><kbd>⌘V</kbd> · <kbd>⌘D</kbd> 복제</li>
+          <li><b>기타</b> <kbd>⌘T</kbd> 디졸브 · <kbd>⌃T</kbd> 제목 · <kbd>⌃⇧T</kbd> 하단 자막 · <kbd>⌥F</kbd> 정지 화면 · <kbd>⌃=</kbd><kbd>⌃-</kbd> 볼륨</li>
+          <li><b>보기</b> <kbd>⌘=</kbd><kbd>⌘-</kbd> 확대/축소 · <kbd>⇧Z</kbd> 전체 · <kbd>N</kbd> 스냅 · <kbd>⇧⌘F</kbd> 전체 화면</li>
+          <li><b>파일</b> <kbd>⌘I</kbd> 가져오기 · <kbd>⌘E</kbd> 내보내기 · <kbd>⌘S</kbd> 저장</li>
         </ul>
       </div>
     </section>

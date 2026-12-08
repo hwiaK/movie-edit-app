@@ -5,6 +5,8 @@ import { findClip } from './ops';
 const HISTORY_LIMIT = 100;
 
 export type Screen = 'home' | 'editor';
+/** Final Cut tools: A select, T trim, B blade, Z zoom, H hand */
+export type Tool = 'select' | 'trim' | 'blade' | 'zoom' | 'hand';
 export type LeftTab = 'media' | 'audio' | 'text' | 'sticker' | 'effect' | 'transition' | 'filter' | 'template';
 
 interface State {
@@ -22,6 +24,16 @@ interface State {
   toast: string | null;
   busy: { label: string; progress: number } | null;
   snapOn: boolean;
+  tool: Tool;
+  selectedMediaId: string | null;
+  playRate: number;
+  playUntil: number | null;
+  viewerFull: boolean;
+  setTool: (t: Tool) => void;
+  selectMedia: (id: string | null) => void;
+  setPlayRate: (r: number) => void;
+  setPlayUntil: (t: number | null) => void;
+  setViewerFull: (b: boolean) => void;
   fitTick: number;
   exportOpen: boolean;
   setSnap: (b: boolean) => void;
@@ -63,6 +75,16 @@ export const useStore = create<State>((set, get) => ({
   toast: null,
   busy: null,
   snapOn: true,
+  tool: 'select',
+  selectedMediaId: null,
+  playRate: 1,
+  playUntil: null,
+  viewerFull: false,
+  setTool: (t) => set({ tool: t }),
+  selectMedia: (id) => set({ selectedMediaId: id }),
+  setPlayRate: (r) => set({ playRate: r }),
+  setPlayUntil: (t) => set({ playUntil: t }),
+  setViewerFull: (b) => set({ viewerFull: b }),
   fitTick: 0,
   exportOpen: false,
   setSnap: (b) => set({ snapOn: b }),
@@ -103,7 +125,7 @@ export const useStore = create<State>((set, get) => ({
   },
   select: (id) => set({ selectedId: id }),
   setTime: (t) => set({ time: Math.max(0, t) }),
-  setPlaying: (b) => set({ playing: b }),
+  setPlaying: (b) => set(b ? { playing: true } : { playing: false, playRate: 1, playUntil: null }),
   setZoom: (z) => set({ zoom: Math.min(600, Math.max(4, z)) }),
   setLeftTab: (t) => set({ leftTab: t }),
   setClipboard: (c) => set({ clipboard: c }),
