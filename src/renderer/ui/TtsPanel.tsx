@@ -17,6 +17,19 @@ const SAMPLE: Record<string, string> = {
   zh: '你好，我会用这个声音为你朗读。',
 };
 
+/** same voice listed twice is shown once; quality names in Korean */
+function tidy(list: Voice[]): Voice[] {
+  const seen = new Set<string>();
+  const out: Voice[] = [];
+  for (const v of list) {
+    const k = v.id + '|' + v.lang;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ ...v, name: v.name.replace(/\((Enhanced|향상됨|향상된 품질)\)/i, '(고품질)').replace(/\((Premium|프리미엄)\)/i, '(최고 품질)') });
+  }
+  return out;
+}
+
 const langOf = (v: Voice) => v.lang.split(/[_-]/)[0].toLowerCase();
 let names: Intl.DisplayNames | null = null;
 try { names = new Intl.DisplayNames(['ko'], { type: 'language' }); } catch { /* old runtime */ }
@@ -40,7 +53,7 @@ export function TtsTab() {
   const audio = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
-    if (!voiceCache) window.moa.ttsVoices().then((v) => { voiceCache = v; setVoices(v); setLoading(false); }).catch(() => setLoading(false));
+    if (!voiceCache) window.moa.ttsVoices().then((v) => { voiceCache = tidy(v); setVoices(voiceCache); setLoading(false); }).catch(() => setLoading(false));
     return () => { audio.current?.pause(); };
   }, []);
 
@@ -56,23 +69,22 @@ export function TtsTab() {
   const remember = () => { localStorage.setItem('moa.ttsVoice', chosen); localStorage.setItem('moa.ttsRate', String(rate)); };
 
   /** plays a short sample (or the typed words) in that voice */
-  const preview = async (v: Voice) => {
-    if (playing === v.id) { audio.current?.pause(); setPlaying(null); return; }
+  const preview = async (v: Voice, say?: string, tag = v.id) => {
+    if (playing === tag) { audio.current?.pause(); setPlaying(null); return; }
     audio.current?.pause();
-    const own = mode === 'write' && text.trim() ? text.trim().slice(0, 120) : '';
-    const sample = own || SAMPLE[langOf(v)] || SAMPLE.en;
+    const sample = say?.trim() || SAMPLE[langOf(v)] || SAMPLE.en;
     const key = `${v.id}|${rate}|${sample}`;
     try {
       let file = previewCache.get(key);
       if (!file) {
-        setMakingPreview(v.id);
+        setMakingPreview(tag);
         file = await window.moa.ttsSpeak(sample, v.id, rate);
         previewCache.set(key, file);
       }
       const a = new Audio(mediaUrl(file));
       audio.current = a;
-      a.onended = () => setPlaying((p) => (p === v.id ? null : p));
-      setPlaying(v.id);
+      a.onended = () => setPlaying((p) => (p === tag ? null : p));
+      setPlaying(tag);
       await a.play();
     } catch (e) {
       console.error(e);
@@ -101,6 +113,15 @@ export function TtsTab() {
   const live = checked.filter((id) => textClips.some((c) => c.id === id));
   const toggle = (id: string) => setChecked((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]));
 
+  const chosenVoice = voices.find((v) => v.id === chosen);
+  const firstChecked = textClips.find((c) => live.includes(c.id))?.text?.content ?? '';
+  const ownText = mode === 'write' ? text : firstChecked;
+  const listenBtn = (say: string, tag: string, label: string) => (
+    <button className="wide-btn" disabled={!say.trim() || !chosenVoice} onClick={() => chosenVoice && preview(chosenVoice, say, tag)}>
+      {makingPreview === tag ? '만드는 중…' : playing === tag ? <><Icon name="pause" size={14} /> 멈추기</> : <><Icon name="play" size={14} /> {label}</>}
+    </button>
+  );
+
   if (loading) return <p className="muted">목소리 목록을 불러오는 중…</p>;
   if (!voices.length) return <p className="muted">이 컴퓨터에서 쓸 수 있는 목소리를 찾지 못했어요.</p>;
 
@@ -119,7 +140,7 @@ export function TtsTab() {
             <button
               className="voice-play"
               title="미리 듣기"
-              onClick={(e) => { e.stopPropagation(); pick(v.id); preview(v); }}
+              onClick={(e) => { e.stopPropagation(); pick(v.id); preview(v, ownText); }}
             >
               {makingPreview === v.id ? '…' : <Icon name={playing === v.id ? 'pause' : 'play'} size={14} />}
             </button>
@@ -145,10 +166,13 @@ export function TtsTab() {
         <div className="tts-write">
           <textarea className="text-input" rows={5} placeholder="읽어 줄 글을 써 주세요" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
           <label className="check"><input type="checkbox" checked={withCaption} onChange={(e) => setWithCaption(e.target.checked)} /> 화면에 자막으로도 넣기</label>
-          <button className="wide-btn primary" disabled={!text.trim()} onClick={() => { remember(); speakNewText(text, chosen, rate, withCaption); }}>
-            <Icon name="plus" /> 음성 만들기 (재생 위치에 넣기)
-          </button>
-          <p className="hint">▶ 버튼을 누르면 여기에 쓴 글을 그 목소리로 미리 들을 수 있어요.</p>
+          <div className="row2">
+            {listenBtn(text, 'own', '미리 듣기')}
+            <button className="wide-btn primary" disabled={!text.trim()} onClick={() => { audio.current?.pause(); setPlaying(null); remember(); speakNewText(text, chosen, rate, withCaption); }}>
+              <Icon name="plus" /> 변환하기
+            </button>
+          </div>
+          <p className="hint">미리 들어 보고 마음에 들면 '변환하기'를 누르세요. 재생 위치에 목소리가 들어가요. 목소리 목록의 ▶도 지금 쓴 글로 읽어 줘요.</p>
         </div>
       ) : (
         <div className="tts-existing">
@@ -169,10 +193,13 @@ export function TtsTab() {
                   </label>
                 ))}
               </div>
-              <button className="wide-btn primary" disabled={!live.length} onClick={() => { remember(); speakTextClips(live, chosen, rate); }}>
-                <Icon name="plus" /> 고른 글자 {live.length}개 음성으로 만들기
-              </button>
-              <p className="hint">각 글자가 시작하는 자리에 목소리가 들어가요.</p>
+              <div className="row2">
+                {listenBtn(firstChecked, 'checked', '미리 듣기')}
+                <button className="wide-btn primary" disabled={!live.length} onClick={() => { audio.current?.pause(); setPlaying(null); remember(); speakTextClips(live, chosen, rate); }}>
+                  <Icon name="plus" /> {live.length}개 변환하기
+                </button>
+              </div>
+              <p className="hint">미리 듣기는 체크한 것 중 첫 번째 글을 읽어 줘요. 변환하면 각 글자가 시작하는 자리에 목소리가 들어가요.</p>
             </>
           )}
         </div>

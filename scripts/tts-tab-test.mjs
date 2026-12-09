@@ -71,6 +71,10 @@ ok('preview plays (pause icon)', playingIcon);
 const before = await st(() => window.__moa.store.getState().project.tracks.flatMap((t) => t.clips).length);
 await st(() => window.__moa.store.getState().setTime(6));
 await win.fill('.tts-write textarea', '새로 쓴 문장을 읽어 주세요');
+await win.click('.tts-write .wide-btn:has-text("미리 듣기")');
+await win.waitForSelector('.tts-write .wide-btn:has-text("멈추기")', { timeout: 15000 });
+ok('own-text preview plays', true);
+await win.screenshot({ path: outDir + '/tts-own.png' });
 await win.click('.tts-write .wide-btn.primary');
 await win.waitForFunction((n) => window.__moa.store.getState().project.tracks.flatMap((t) => t.clips).length >= n + 2, before, { timeout: 20000 });
 const r1 = await st(() => {
