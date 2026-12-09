@@ -152,6 +152,16 @@ export function Timeline() {
   const tool = useStore((s) => s.tool);
   const setTool = useStore((s) => s.setTool);
   const [bladeX, setBladeX] = useState<number | null>(null);
+  // Option/Alt held: the zoom tool zooms out (cursor shows a minus)
+  const [altDown, setAltDown] = useState(false);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => setAltDown(e.altKey);
+    const off = () => setAltDown(false);
+    window.addEventListener('keydown', k);
+    window.addEventListener('keyup', k);
+    window.addEventListener('blur', off);
+    return () => { window.removeEventListener('keydown', k); window.removeEventListener('keyup', k); window.removeEventListener('blur', off); };
+  }, []);
   const [dropRow, setDropRow] = useState<string | null>(null);
   const rows = displayOrder(project);
   const duration = projectDuration(project);
@@ -490,7 +500,8 @@ export function Timeline() {
         <button className="icon-btn" title="다시 실행 (Ctrl+Shift+Z)" disabled={!future} onClick={redo}><Icon name="redo" /></button>
         <span className="sep" />
         <div className="tool-pick">
-          <button className={tool === 'select' || tool === 'trim' ? 'on' : ''} title="선택 도구 (A)" onClick={() => setTool('select')}>↖ 선택</button>
+          <button className={tool === 'select' ? 'on' : ''} title="선택 도구 (A)" onClick={() => setTool('select')}>↖ 선택</button>
+          <button className={tool === 'trim' ? 'on' : ''} title="트리밍 도구 (T): 클립 끝을 끌어 길이 조절" onClick={() => setTool('trim')}>][ 트리밍</button>
           <button className={tool === 'blade' ? 'on' : ''} title="자르기 도구 (B): 클립을 누른 곳에서 잘라요" onClick={() => setTool('blade')}><Icon name="split" size={14} /> 자르기</button>
           <button className={tool === 'zoom' ? 'on' : ''} title="확대 도구 (Z), ⌥ 누르고 클릭하면 축소" onClick={() => setTool('zoom')}><Icon name="zoomIn" size={14} /></button>
           <button className={tool === 'hand' ? 'on' : ''} title="손 도구 (H)" onClick={() => setTool('hand')}>✋</button>
@@ -514,7 +525,7 @@ export function Timeline() {
         <button className="tool-btn" title="전체 보기 (Shift+Z)" onClick={() => setZoom(viewW / Math.max(5, duration + 2))}>맞춤</button>
       </div>
       <div
-        className={`tl-scroll tool-${tool}`}
+        className={`tl-scroll tool-${tool} ${altDown ? 'alt-down' : ''}`}
         ref={scrollRef}
         onWheel={onWheel}
         onContextMenu={(e) => {

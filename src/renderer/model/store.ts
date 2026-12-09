@@ -85,7 +85,12 @@ export const useStore = create<State>((set, get) => ({
   playRate: 1,
   playUntil: null,
   viewerFull: false,
-  setTool: (t) => set({ tool: t }),
+  setTool: (t) => {
+    if (get().tool === t) return;
+    set({ tool: t });
+    const names = { select: '선택 도구 (A)', trim: '트리밍 도구 (T)', blade: '자르기 도구 (B)', zoom: '확대 도구 (Z) · ⌥ 누르면 축소', hand: '손 도구 (H)' } as const;
+    get().showToast(names[t]);
+  },
   selectMedia: (id) => set({ selectedMediaId: id }),
   setPlayRate: (r) => set({ playRate: r }),
   setPlayUntil: (t) => set({ playUntil: t }),
