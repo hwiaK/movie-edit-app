@@ -51,6 +51,8 @@ const RELEASE = 8; // seconds: release clips this far away
 /** Keeps <video>/<audio> elements in sync with the playhead for real-time preview. */
 export class PreviewSources implements SourceProvider {
   private videos = new Map<string, HTMLVideoElement>();
+  /** for tests: every media element currently playing or ready */
+  elements(): HTMLMediaElement[] { return [...this.videos.values(), ...this.audios.values()]; }
   private hasFrame = new WeakSet<HTMLMediaElement>();
   private audios = new Map<string, HTMLAudioElement>();
   readonly images = new ImageCache();

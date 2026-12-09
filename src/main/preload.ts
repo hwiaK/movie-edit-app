@@ -13,6 +13,7 @@ const api = {
   applyLut: (file: string, inT: number, outT: number, lutId: string, strength: number): Promise<string> => ipcRenderer.invoke('media:applyLut', file, inT, outT, lutId, strength),
   ttsVoices: (): Promise<{ id: string; name: string; lang: string }[]> => ipcRenderer.invoke('tts:voices'),
   ttsSpeak: (text: string, voice: string, rate: number): Promise<string> => ipcRenderer.invoke('tts:speak', text, voice, rate),
+  filmstrip: (file: string): Promise<{ path: string; count: number; interval: number; cols: number; rows: number; tileH: number }> => ipcRenderer.invoke('media:filmstrip', file),
   makeAudioFx: (file: string, preset: string, denoise: boolean): Promise<string> => ipcRenderer.invoke('media:audioFx', file, preset, denoise),
   writeBinary: (name: string, data: ArrayBuffer): Promise<string> => ipcRenderer.invoke('media:writeBinary', name, data),
   onProxyProgress: (cb: (p: { file: string; progress: number }) => void) => {

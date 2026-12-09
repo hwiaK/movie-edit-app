@@ -1,3 +1,4 @@
+import { getFilmstrip, onFilmstripReady } from '../lib/filmstrip';
 import { addMarkerAtPlayhead, clearMarkers, cutAtBeats, findBeats, fitClipsToBeats } from '../lib/beats';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../model/store';
@@ -73,6 +74,32 @@ function Waveform({ media, clip, zoom, height = 40 }: { media: Media; clip: Clip
   return <canvas ref={ref} className="wave" style={{ width, height }} />;
 }
 
+// ---------- filmstrip (frames along a video clip) ----------
+function Filmstrip({ media, clip, zoom, height }: { media: Media; clip: Clip; zoom: number; height: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [, force] = useState(0);
+  useEffect(() => { const off = onFilmstripReady(() => force((x) => x + 1)); return off; }, []);
+  const width = Math.max(1, Math.min(16000, Math.round(clip.duration * zoom)));
+  const strip = getFilmstrip(media);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c || !strip) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    c.width = Math.round(width * dpr);
+    c.height = Math.round(height * dpr);
+    const ctx = c.getContext('2d')!;
+    ctx.scale(dpr, dpr);
+    const tw = height * (strip.tileW / strip.tileH);
+    for (let x = 0; x < width; x += tw) {
+      const st = clip.in + ((x + tw / 2) / zoom) * clip.speed;
+      const i = Math.max(0, Math.min(strip.count - 1, Math.floor(st / strip.interval)));
+      ctx.drawImage(strip.img, (i % strip.cols) * strip.tileW, Math.floor(i / strip.cols) * strip.tileH, strip.tileW, strip.tileH, x, 0, tw, height);
+    }
+  });
+  if (!strip) return null;
+  return <canvas ref={ref} className="filmstrip" style={{ width, height }} />;
+}
+
 // ---------- clip ----------
 /** drag the small dot on a clip's sound to fade it in/out (like Final Cut) */
 function dragFade(e: React.PointerEvent, clip: Clip, which: 'in' | 'out', zoom: number) {
@@ -127,11 +154,12 @@ function ClipView({
       style={{
         left: HEAD_W + clip.start * zoom,
         width: Math.max(4, clip.duration * zoom),
-        backgroundImage: kind === 'video' && m?.thumb ? `url(${m.thumb})` : undefined,
+        backgroundImage: kind === 'video' && m?.thumb && !(m.kind === 'video' && getFilmstrip(m)) ? `url(${m.thumb})` : undefined,
       }}
       onPointerDown={(e) => onPointerDown(e, 'move')}
       data-clip={clip.id}
     >
+      {kind === 'video' && m?.kind === 'video' && <Filmstrip media={m} clip={clip} zoom={zoom} height={Math.max(10, rowH(track) - (m.hasAudio ? 22 : 0))} />}
       {kind === 'audio' && m && <Waveform media={m} clip={clip} zoom={zoom} />}
       {kind === 'video' && m?.hasAudio && <div className="clip-wave"><Waveform media={m} clip={clip} zoom={zoom} height={20} /></div>}
       <div className="clip-label">

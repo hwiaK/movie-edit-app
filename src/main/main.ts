@@ -487,6 +487,25 @@ function registerIpc() {
     return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
   });
 
+  // Filmstrip: small frames along a video (one image of tiles) for the timeline clips
+  ipcMain.handle('media:filmstrip', async (_e, file: string) => {
+    const st = await fsp.stat(file);
+    const info = await probe(file);
+    const dur = info.duration || 1;
+    const count = Math.max(2, Math.min(120, Math.ceil(dur / 0.5)));
+    const interval = dur / count;
+    const COLS = 12, rows = Math.ceil(count / COLS);
+    const out = path.join(dirs.cache(), `strip-${hashKey(file, st.size, st.mtimeMs, count)}.jpg`);
+    const meta = { path: out, count, interval, cols: COLS, rows, tileH: 72 };
+    if (fs.existsSync(out)) return meta;
+    // long files: only decode key frames (much faster; times are close enough for little pictures)
+    const fast = dur > 90 ? ['-skip_frame', 'nokey'] : [];
+    const r = await run(['-y', ...fast, '-i', file, '-an', '-vf', `fps=${(1 / interval).toFixed(6)},scale=-2:72,tile=${COLS}x${rows}`, '-frames:v', '1', '-q:v', '4', out + '.part.jpg']);
+    if (r.code !== 0) throw new Error('filmstrip failed: ' + r.stderr.slice(-300));
+    await fsp.rename(out + '.part.jpg', out);
+    return meta;
+  });
+
   // Beat detection: spectral-flux onsets -> tempo by autocorrelation -> beat times by dynamic programming.
   ipcMain.handle('media:beats', async (_e, file: string) => {
     const st = await fsp.stat(file);

@@ -452,3 +452,4 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .cw-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; }
 .cw-sw { aspect-ratio: 1; border-radius: 4px; padding: 0; border: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); cursor: pointer; }
 .cw-empty { grid-column: 1 / -1; color: var(--muted); font-size: 11px; line-height: 1.4; }
+.clip .filmstrip { position: absolute; left: 0; top: 0; pointer-events: none; opacity: .95; }

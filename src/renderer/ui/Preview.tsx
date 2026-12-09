@@ -14,6 +14,12 @@ import { propValue } from '../render/compositor';
 export const previewCanvasRef: { current: HTMLCanvasElement | null } = { current: null };
 const previewSourcesRef: { current: PreviewSources | null } = { current: null };
 
+/** drops and reloads every video/sound player of the preview (after heavy work that may have upset them) */
+export function reloadPreviewMedia() {
+  previewSourcesRef.current?.dispose();
+  useStore.getState().setTime(useStore.getState().time);
+}
+
 /** the current frame at full project resolution, as PNG bytes */
 export async function captureFrame(): Promise<ArrayBuffer | null> {
   const s = useStore.getState();
@@ -68,6 +74,7 @@ export function Preview() {
     const src = new PreviewSources();
     srcRef.current = src;
     previewSourcesRef.current = src;
+    (window as unknown as { __moaMediaEls: () => HTMLMediaElement[] }).__moaMediaEls = () => src.elements();
     previewCanvasRef.current = canvasRef.current;
     let pending = false;
     const draw = () => {

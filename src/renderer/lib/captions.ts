@@ -1,5 +1,6 @@
 // Automatic captions: speech recognition with OpenAI Whisper (MIT) running on this computer
 // through transformers.js / ONNX Runtime. The model is downloaded once from Hugging Face and kept in the app cache.
+import { reloadPreviewMedia } from '../ui/Preview';
 import { useStore } from '../model/store';
 import { addTrack } from '../model/ops';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
@@ -21,8 +22,11 @@ export const ASR_LANGS = [
 ];
 
 type Chunk = { timestamp: [number, number | null]; text: string };
-type Asr = (audio: Float32Array, opts: Record<string, unknown>) => Promise<{ text: string; chunks?: Chunk[] }>;
+type Asr = ((audio: Float32Array, opts: Record<string, unknown>) => Promise<{ text: string; chunks?: Chunk[] }>) & { dispose?: () => Promise<void> };
 let loaded: { id: string; asr: Asr; device: string } | null = null;
+
+/** tests only: use a stand-in recogniser instead of downloading a model */
+export function useTestRecognizer(fn: Asr) { loaded = { id: 'test', asr: fn, device: 'test' }; }
 
 async function webGPUInfo(): Promise<{ ok: boolean; f16: boolean }> {
   try {
@@ -35,7 +39,7 @@ async function webGPUInfo(): Promise<{ ok: boolean; f16: boolean }> {
 }
 
 async function loadModel(id: string, onProgress: (p: number, label: string) => void): Promise<{ asr: Asr; device: string }> {
-  if (loaded?.id === id) return loaded;
+  if (loaded?.id === id || loaded?.id === 'test') return loaded!;
   const tf = await import('@huggingface/transformers');
   tf.env.allowLocalModels = false;
   tf.env.useBrowserCache = true;
@@ -106,7 +110,7 @@ export function speechRegions(pcm: Float32Array, rate = 16000) {
   const sorted = Float32Array.from(rms).sort();
   const floor = sorted[Math.floor(n * 0.1)] || 0;
   const loud = sorted[Math.floor(n * 0.95)] || 0;
-  const thr = Math.max(0.006, floor * 3.2, loud * 0.12);
+  const thr = Math.max(0.004, floor * 2, loud * 0.08);
   const on = Array.from(rms, (v) => v > thr);
   // close short pauses inside speech, then drop blips
   const fill = Math.round(0.35 / 0.02), minLen = Math.round(0.25 / 0.02);
@@ -124,6 +128,8 @@ export function speechRegions(pcm: Float32Array, rate = 16000) {
     if (j - i >= minLen) regions.push([Math.max(0, i * 0.02 - 0.2), Math.min(pcm.length / rate, j * 0.02 + 0.25)]);
     i = j;
   }
+  // steady sound everywhere (e.g. talking over constant music): nothing stands out, so treat all of it as possible speech
+  if (!regions.length && loud > 0.01) regions.push([0, pcm.length / rate]);
   return regions;
 }
 
@@ -215,6 +221,10 @@ export async function autoCaptions(opts: CaptionOptions) {
     console.error(e);
     S().showToast('자동 자막을 만들지 못했어요: ' + (e instanceof Error ? e.message : String(e)).slice(0, 80));
   } finally {
+    // free the recogniser's memory (graphics memory too): the model stays saved on disk, so the next run loads quickly
+    if (loaded && loaded.id !== 'test') { const l = loaded; loaded = null; await l.asr.dispose?.().catch(() => {}); }
+    // the preview's video/sound players can stall after such heavy work: start them fresh
+    reloadPreviewMedia();
     S().setBusy(null);
   }
 }
