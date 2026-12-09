@@ -148,6 +148,37 @@ export function moveTrackLayer(p: Project, id: string, dir: 1 | -1): boolean {
   return true;
 }
 
+/** moves a track to where another track is (dragging a track by its name). The main track stays at the bottom of the picture. */
+export function moveTrackTo(p: Project, id: string, targetId: string): boolean {
+  const main = p.tracks.find((t) => t.kind === 'video');
+  const t = p.tracks.find((x) => x.id === id);
+  const o = p.tracks.find((x) => x.id === targetId);
+  if (!t || !o || t === o || t === main) return false;
+  if ((t.kind === 'audio') !== (o.kind === 'audio')) return false;
+  const from = p.tracks.indexOf(t), to = p.tracks.indexOf(o);
+  p.tracks.splice(from, 1);
+  const oi = p.tracks.indexOf(o);
+  // dropping on the main track = lowest layer just above it
+  p.tracks.splice(o === main ? oi + 1 : from > to ? oi : oi + 1, 0, t);
+  // nothing visual may sit under the main track
+  const mi = p.tracks.indexOf(main!);
+  const under = p.tracks.slice(0, mi).filter((x) => x.kind !== 'audio');
+  if (under.length) {
+    p.tracks = p.tracks.filter((x) => !under.includes(x));
+    p.tracks.splice(p.tracks.indexOf(main!) + 1, 0, ...under);
+  }
+  return true;
+}
+
+/** can this clip go on that track? Visual clips can share any layer; the main track takes only videos and photos. */
+export function trackAccepts(p: Project, track: Track, clip: Clip, fromKind: TrackKind): boolean {
+  if (track.locked) return false;
+  if ((track.kind === 'audio') !== (fromKind === 'audio')) return false;
+  const main = p.tracks.find((t) => t.kind === 'video');
+  if (track === main) return !!clip.mediaId && mediaOf(p, clip)?.kind !== 'audio';
+  return true;
+}
+
 /** remove empty tracks except the main video track */
 export function cleanupTracks(p: Project) {
   const main = p.tracks.find((t) => t.kind === 'video');

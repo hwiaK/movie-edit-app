@@ -122,7 +122,7 @@ export function pasteAttributes(ids: string[], cats: AttrCat[]) {
         c.animIn = src.animIn && { ...src.animIn, duration: Math.min(src.animIn.duration, c.duration / 2) };
         c.animOut = src.animOut && { ...src.animOut, duration: Math.min(src.animOut.duration, c.duration / 2) };
       }
-      if (cats.includes('transition') && f.track.kind === 'video' && prevAdjacent(f.track, c, p.fps)) {
+      if (cats.includes('transition') && f.track.kind !== 'audio' && !!c.mediaId && prevAdjacent(f.track, c, p.fps)) {
         c.transition = src.transition && { ...clone(src.transition), duration: Math.min(src.transition.duration, c.duration) };
       }
       if (cats.includes('speed') && c.mediaId && m?.kind !== 'image' && c.speed !== src.speed) {

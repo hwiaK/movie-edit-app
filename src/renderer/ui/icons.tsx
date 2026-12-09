@@ -4,6 +4,7 @@ import React from 'react';
 const P: Record<string, React.ReactNode> = {
   play: <path d="M7 5v14l12-7z" fill="currentColor" stroke="none" />,
   pause: <><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none" /><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none" /></>,
+  blade: <g transform="rotate(-38 12 12)"><rect x="2.5" y="7" width="19" height="10" rx="1.6" /><path d="M7.5 12h9" /><circle cx="6.3" cy="12" r="1.3" /><circle cx="17.7" cy="12" r="1.3" /></g>,
   split: <><path d="M12 3v18" /><path d="M5 8l4 4-4 4" /><path d="M19 8l-4 4 4 4" /></>,
   trash: <><path d="M4 7h16" /><path d="M9 7V4h6v3" /><path d="M6 7l1 13h10l1-13" /></>,
   undo: <><path d="M9 14L4 9l5-5" /><path d="M4 9h11a5 5 0 010 10h-3" /></>,

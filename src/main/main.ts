@@ -334,7 +334,7 @@ function registerIpc() {
   // Voice effects / noise removal: writes a processed copy of the whole sound track with the same timing.
   ipcMain.handle('media:audioFx', async (_e, file: string, preset: string, denoise: boolean) => {
     const st = await fsp.stat(file);
-    const out = path.join(dirs.cache(), `afx-${hashKey(file, st.size, st.mtimeMs, preset, String(denoise))}.flac`);
+    const out = path.join(dirs.cache(), `afx2-${hashKey(file, st.size, st.mtimeMs, preset, String(denoise))}.flac`);
     if (fs.existsSync(out)) return out;
     const pitch = (k: number) => [`asetrate=${Math.round(48000 * k)}`, 'aresample=48000', ...atempoChain(1 / k)];
     const PRESETS: Record<string, string[]> = {
@@ -346,11 +346,24 @@ function registerIpc() {
       robot: ["afftfilt=real='hypot(re,im)*sin(0)':imag='hypot(re,im)*cos(0)':win_size=512:overlap=0.75"],
       echo: ['aecho=0.8:0.85:120|240:0.45|0.25'],
       cave: ['aecho=0.8:0.9:400|800|1200:0.4|0.25|0.15'],
-      phone: ['highpass=f=300', 'lowpass=f=3400', 'acompressor=threshold=0.1:ratio=6', 'volume=1.6'],
-      radio: ['highpass=f=500', 'lowpass=f=2800', 'acrusher=bits=10:mix=0.25', 'volume=1.5'],
+      // phone: very narrow band, low sample rate, crunchy and squashed
+      phone: [
+        'highpass=f=500', 'highpass=f=500', 'lowpass=f=2600', 'lowpass=f=2600', 'equalizer=f=1400:t=q:w=1.2:g=9',
+        'aresample=8000', 'acrusher=bits=8:mode=log:mix=0.5', 'aresample=48000',
+        'acompressor=threshold=0.03:ratio=12:attack=3:release=60:makeup=4', 'alimiter=limit=0.9',
+      ],
+      // old radio: boxy mid boost, saturation, a gentle wobble and hiss (hiss is mixed in below)
+      radio: [
+        'highpass=f=280', 'highpass=f=280', 'lowpass=f=3800', 'lowpass=f=3800', 'equalizer=f=900:t=q:w=0.8:g=10',
+        'volume=4', 'asoftclip=type=tanh', 'tremolo=f=5:d=0.12', 'volume=0.6',
+      ],
     };
     const chain = ['aresample=48000', ...(denoise ? ['highpass=f=70', 'afftdn=nf=-28:tn=1'] : []), ...(PRESETS[preset] ?? [])];
-    const args = ['-y', '-i', file, '-vn', '-af', chain.join(','), '-ac', '2', '-ar', '48000', '-c:a', 'flac', out + '.part.flac'];
+    const args = ['-y', '-i', file, '-vn'];
+    if (preset === 'radio') {
+      args.push('-filter_complex', `[0:a]${chain.join(',')}[v];anoisesrc=c=pink:r=48000:a=0.05,highpass=f=1500,lowpass=f=5000[n];[v][n]amix=inputs=2:duration=first:normalize=0[a]`, '-map', '[a]');
+    } else args.push('-af', chain.join(','));
+    args.push('-ac', '2', '-ar', '48000', '-c:a', 'flac', out + '.part.flac');
     const r = await run(args);
     if (r.code !== 0) throw new Error('소리 효과 실패: ' + r.stderr.slice(-400));
     await fsp.rename(out + '.part.flac', out);

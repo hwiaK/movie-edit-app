@@ -6,7 +6,7 @@ import { projectDuration, EFFECTS } from '../model/defaults';
 import { STICKERS } from '../model/stickers';
 
 const STICKER_NAME = (id: string) => STICKERS.find((s) => s.id === id)?.name ?? '스티커';
-import { addTrack, cleanupTracks, closeGaps, findClip, freeTrack, maxDuration, moveTrackLayer, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, snap, snapPoints, sortTrack } from '../model/ops';
+import { addTrack, cleanupTracks, moveTrackTo, trackAccepts, closeGaps, findClip, freeTrack, maxDuration, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, snap, snapPoints, sortTrack } from '../model/ops';
 import { fmtTime } from '../lib/util';
 import { getPeaks, onWaveformReady, PEAKS_PER_SEC } from '../lib/waveform';
 import {
@@ -21,7 +21,22 @@ import { previewCanvasRef } from './Preview';
 
 const HEAD_W = 150;
 const RULER_H = 26;
-const ROW_H: Record<Track['kind'], number> = { video: 72, audio: 44, text: 30, sticker: 30, effect: 28 };
+/** row height from what the track holds (layers can mix videos, text, stickers and effects) */
+function rowH(t: Track) {
+  if (t.kind === 'audio') return 44;
+  if (t.kind === 'video' || t.clips.some((c) => c.mediaId)) return 72;
+  return t.clips.some((c) => c.sticker) ? 34 : 30;
+}
+/** track name shown in the header: what it holds, not a fixed category */
+function trackLabel(t: Track, isMain: boolean, p: Project) {
+  if (isMain) return '메인';
+  if (t.kind === 'audio') return t.name;
+  const kinds = new Set(t.clips.map((c) => (c.text ? '텍스트' : c.sticker ? '스티커' : c.effect ? '효과' : p.media.find((m) => m.id === c.mediaId)?.kind === 'image' ? '사진' : '영상')));
+  if (kinds.size === 1) return [...kinds][0];
+  if (kinds.size === 2 && kinds.has('사진') && kinds.has('영상')) return '영상';
+  return '레이어';
+}
+const SNAP_PX = 14;
 
 function displayOrder(p: Project) {
   const visual = p.tracks.filter((t) => t.kind !== 'audio').reverse();
@@ -57,6 +72,33 @@ function Waveform({ media, clip, zoom, height = 40 }: { media: Media; clip: Clip
 }
 
 // ---------- clip ----------
+/** drag the small dot on a clip's sound to fade it in/out (like Final Cut) */
+function dragFade(e: React.PointerEvent, clip: Clip, which: 'in' | 'out', zoom: number) {
+  e.stopPropagation();
+  e.preventDefault();
+  const st = useStore.getState();
+  st.checkpoint();
+  const x0 = e.clientX;
+  const orig = which === 'in' ? clip.fadeIn : clip.fadeOut;
+  const move = (ev: PointerEvent) => {
+    const d = ((ev.clientX - x0) / zoom) * (which === 'in' ? 1 : -1);
+    st.update((p) => {
+      const f = findClip(p, clip.id);
+      if (!f) return;
+      const v = Math.round(Math.max(0, Math.min(f.clip.duration / 2, orig + d)) * 100) / 100;
+      if (which === 'in') f.clip.fadeIn = v; else f.clip.fadeOut = v;
+    }, false);
+  };
+  const up = () => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    const c = findClip(useStore.getState().project!, clip.id)?.clip;
+    if (c) useStore.getState().showToast(`소리 페이드 ${which === 'in' ? '인' : '아웃'} ${(which === 'in' ? c.fadeIn : c.fadeOut).toFixed(1)}초`);
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+}
+
 function ClipView({
   clip, track, project, zoom, selected, onPointerDown,
 }: {
@@ -98,8 +140,14 @@ function ClipView({
         {clip.volume === 0 && (kind === 'video' || kind === 'audio') && m?.hasAudio && <em className="badge"><Icon name="mute" size={10} /></em>}
         {clip.filter.preset && <em className="badge">필터</em>}
       </div>
-      {clip.fadeIn > 0 && <div className="fade fade-in" style={{ width: clip.fadeIn * zoom }} />}
-      {clip.fadeOut > 0 && <div className="fade fade-out" style={{ width: clip.fadeOut * zoom }} />}
+      {clip.fadeIn > 0 && <div className={`fade fade-in ${kind === 'video' ? 'on-wave' : ''}`} style={{ width: clip.fadeIn * zoom }} />}
+      {clip.fadeOut > 0 && <div className={`fade fade-out ${kind === 'video' ? 'on-wave' : ''}`} style={{ width: clip.fadeOut * zoom }} />}
+      {((kind === 'audio' && m) || (kind === 'video' && m?.hasAudio)) && !track.locked && clip.duration * zoom > 40 && (
+        <>
+          <span className={`fade-handle ${kind === 'video' ? 'on-wave' : ''}`} style={{ left: Math.max(7, clip.fadeIn * zoom) }} title="끌어서 소리 페이드 인" onPointerDown={(e) => dragFade(e, clip, 'in', zoom)} />
+          <span className={`fade-handle ${kind === 'video' ? 'on-wave' : ''}`} style={{ left: Math.min(clip.duration * zoom - 7, clip.duration * zoom - clip.fadeOut * zoom) }} title="끌어서 소리 페이드 아웃" onPointerDown={(e) => dragFade(e, clip, 'out', zoom)} />
+        </>
+      )}
       {kfTimes.map((t) => (
         <span key={t} className="kf" style={{ left: t * zoom }} />
       ))}
@@ -168,6 +216,34 @@ export function Timeline() {
     return () => { window.removeEventListener('keydown', k); window.removeEventListener('keyup', k); window.removeEventListener('blur', off); };
   }, []);
   const [dropRow, setDropRow] = useState<string | null>(null);
+  const [trackDrag, setTrackDrag] = useState<{ id: string; over: string | null } | null>(null);
+  const [snapLine, setSnapLine] = useState<number | null>(null);
+  /** drag a track by its name to change the layer order */
+  const onHeadDown = (e: React.PointerEvent, track: Track) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    const main = useStore.getState().project!.tracks.find((t) => t.kind === 'video');
+    if (track === main) return;
+    e.preventDefault();
+    const y0 = e.clientY;
+    let moved = false, over: string | null = null;
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientY - y0) < 4) return;
+      moved = true;
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-track]') as HTMLElement | null;
+      const p = useStore.getState().project!;
+      const o = el ? p.tracks.find((t) => t.id === el.dataset.track) : null;
+      over = o && o !== track && (o.kind === 'audio') === (track.kind === 'audio') ? o.id : null;
+      setTrackDrag({ id: track.id, over });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setTrackDrag(null);
+      if (moved && over) update((p) => { moveTrackTo(p, track.id, over!); });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
   const rows = displayOrder(project);
   const duration = projectDuration(project);
   const [viewW, setViewW] = useState(800);
@@ -183,9 +259,9 @@ export function Timeline() {
   const contentW = Math.max(viewW, (duration + 20) * zoom);
   // keep the main track around the middle of the timeline, like Final Cut / CapCut
   const mainTrack = project.tracks.find((t) => t.kind === 'video');
-  const aboveMain = rows.slice(0, rows.indexOf(mainTrack!)).reduce((s, r) => s + ROW_H[r.kind] + 8, 0);
+  const aboveMain = rows.slice(0, rows.indexOf(mainTrack!)).reduce((s, r) => s + rowH(r) + 8, 0);
   const spacerH = Math.max(36, Math.round(viewH * 0.4) - RULER_H - aboveMain);
-  const totalH = RULER_H + spacerH + rows.reduce((s, r) => s + ROW_H[r.kind] + 8, 0) + 60;
+  const totalH = RULER_H + spacerH + rows.reduce((s, r) => s + rowH(r) + 8, 0) + 60;
 
   // keep the playhead visible while playing
   useEffect(
@@ -235,7 +311,7 @@ export function Timeline() {
   const bladeTime = (clientX: number) => {
     const s = useStore.getState();
     let t = timeAt(clientX);
-    if (snapOn) t = snap(t, snapPoints(s.project!, null, s.time), 6 / zoom);
+    if (snapOn) t = snap(t, snapPoints(s.project!, null, s.time), 10 / zoom);
     return Math.round(t * s.project!.fps) / s.project!.fps;
   };
 
@@ -264,7 +340,7 @@ export function Timeline() {
     const orig = { start: clip.start, dur: clip.duration, in: clip.in };
     const s = useStore.getState();
     const pts = snapOn ? snapPoints(s.project!, clip.id, s.time) : [];
-    const thr = 8 / zoom;
+    const thr = SNAP_PX / zoom;
     const maxD = maxDuration(s.project!, clip);
     let moved = false;
     let trackId = track.id;
@@ -282,6 +358,7 @@ export function Timeline() {
         if (wantNew !== toNewTrack) { toNewTrack = wantNew; setDropRow(wantNew ? (track.kind === 'audio' ? 'new' : 'above') : null); }
         if (el?.dataset.track) targetId = el.dataset.track;
       }
+      let guide: number | null = null;
       update((p) => {
         const f = findClip(p, clip.id);
         if (!f) return;
@@ -291,11 +368,13 @@ export function Timeline() {
           if (snapOn) {
             const a = snap(ns, pts, thr);
             const b = snap(ns + c.duration, pts, thr) - c.duration;
-            ns = Math.abs(a - ns) <= Math.abs(b - ns) ? a : b;
+            const da = a !== ns ? Math.abs(a - ns) : Infinity, db = b !== ns ? Math.abs(b - ns) : Infinity;
+            if (da <= db && da < Infinity) { ns = a; guide = a; }
+            else if (db < Infinity) { ns = b; guide = b + c.duration; }
           }
           c.start = Math.max(0, ns);
           const tgt = p.tracks.find((t) => t.id === targetId);
-          if (tgt && tgt !== f.track && !tgt.locked && tgt.kind === f.track.kind) {
+          if (tgt && tgt !== f.track && trackAccepts(p, tgt, c, track.kind)) {
             f.track.clips.splice(f.index, 1);
             tgt.clips.push(c);
             sortTrack(tgt);
@@ -303,7 +382,7 @@ export function Timeline() {
           }
         } else if (mode === 'left') {
           let ns = orig.start + dt;
-          if (snapOn) ns = snap(ns, pts, thr);
+          if (snapOn) { const sn = snap(ns, pts, thr); if (sn !== ns) guide = sn; ns = sn; }
           const media = !!c.mediaId && p.media.find((m) => m.id === c.mediaId)?.kind !== 'image';
           const minStart = media ? orig.start - orig.in / c.speed : 0;
           ns = Math.max(Math.max(0, minStart), Math.min(ns, orig.start + orig.dur - MIN_CLIP));
@@ -312,15 +391,17 @@ export function Timeline() {
           if (media) c.in = orig.in + (ns - orig.start) * c.speed;
         } else {
           let ne = orig.start + orig.dur + dt;
-          if (snapOn) ne = snap(ne, pts, thr);
+          if (snapOn) { const sn = snap(ne, pts, thr); if (sn !== ne) guide = sn; ne = sn; }
           c.duration = Math.max(MIN_CLIP, Math.min(ne - orig.start, orig.dur + (maxD - orig.dur)));
         }
       }, false);
+      setSnapLine(guide);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       setDropRow(null);
+      setSnapLine(null);
       if (moved)
         update((p) => {
           const f = findClip(p, clip.id);
@@ -330,7 +411,7 @@ export function Timeline() {
             // dropped on the empty area: put the clip on its own new top layer
             f.track.clips.splice(f.index, 1);
             if (f.track === main) closeGaps(main);
-            const nt = addTrack(p, f.track.kind);
+            const nt = addTrack(p, f.track === main ? 'video' : f.track.kind);
             nt.clips.push(f.clip);
             cleanupTracks(p);
             return;
@@ -440,7 +521,7 @@ export function Timeline() {
     }
     let at = t;
     for (const m of list) {
-      const ok = track && (m.kind === 'audio' ? track.kind === 'audio' : track.kind === 'video');
+      const ok = track && (m.kind === 'audio' ? track.kind === 'audio' : track.kind !== 'audio');
       addMediaToTimeline(m, at, ok ? track!.id : undefined, overlay && m.kind !== 'audio');
       const added = findClip(useStore.getState().project!, useStore.getState().selectedId);
       at = added ? added.clip.start + added.clip.duration : at + (m.kind === 'image' ? photoDuration() : m.duration);
@@ -516,7 +597,7 @@ export function Timeline() {
         <div className="tool-pick">
           <button className={tool === 'select' ? 'on' : ''} title="선택 도구 (A)" onClick={() => setTool('select')}>↖ 선택</button>
           <button className={tool === 'trim' ? 'on' : ''} title="트리밍 도구 (T): 클립 끝을 끌어 길이 조절" onClick={() => setTool('trim')}>][ 트리밍</button>
-          <button className={tool === 'blade' ? 'on' : ''} title="자르기 도구 (B): 클립을 누른 곳에서 잘라요" onClick={() => setTool('blade')}><Icon name="split" size={14} /> 자르기</button>
+          <button className={tool === 'blade' ? 'on' : ''} title="자르기 도구 (B): 클립을 누른 곳에서 잘라요" onClick={() => setTool('blade')}><Icon name="blade" size={15} /> 자르기</button>
           <button className={tool === 'zoom' ? 'on' : ''} title="확대 도구 (Z), ⌥ 누르고 클릭하면 축소" onClick={() => setTool('zoom')}><Icon name="zoomIn" size={14} /></button>
           <button className={tool === 'hand' ? 'on' : ''} title="손 도구 (H)" onClick={() => setTool('hand')}>✋</button>
         </div>
@@ -575,8 +656,8 @@ export function Timeline() {
           {rows.map((track) => (
             <div
               key={track.id}
-              className={`tl-row row-${track.kind} ${track === mainTrack ? "main-row" : ""} ${dropRow === track.id ? 'drop' : ''} ${track.hidden ? 'hidden-track' : ''}`}
-              style={{ height: ROW_H[track.kind], marginTop: 4, marginBottom: 4 }}
+              className={`tl-row row-${track.kind} ${track === mainTrack ? "main-row" : ""} ${dropRow === track.id ? 'drop' : ''} ${trackDrag?.id === track.id ? 'track-dragging' : ''} ${trackDrag?.over === track.id ? 'track-over' : ''} ${track.hidden ? 'hidden-track' : ''}`}
+              style={{ height: rowH(track), marginTop: 4, marginBottom: 4 }}
               data-track={track.id}
               onPointerDown={(e) => {
                 if ((e.target as HTMLElement).closest('.clip,.track-head,.tr-btn')) return;
@@ -586,16 +667,10 @@ export function Timeline() {
               onDragLeave={() => setDropRow(null)}
               onDrop={(e) => onRowDrop(e, track)}
             >
-              <div className="track-head" style={{ width: HEAD_W }}>
-                <span className="track-name">{track.name}</span>
+              <div className={`track-head ${track !== mainTrack ? 'draggable' : ''}`} style={{ width: HEAD_W }} onPointerDown={(e) => onHeadDown(e, track)}>
+                <span className="track-name" title={track === mainTrack ? '메인 트랙' : '이름을 위아래로 끌면 트랙 순서가 바뀌어요'}>{track !== mainTrack && <span className="grip">⠿</span>}{trackLabel(track, track === mainTrack, project)}</span>
                 <span className="track-tools">
-                  {track.kind !== 'audio' && track !== mainTrack && (
-                    <span className="layer-btns">
-                      <button className="mini" title="한 층 위로" onClick={() => update((p) => { moveTrackLayer(p, track.id, 1); })}>▲</button>
-                      <button className="mini" title="한 층 아래로" onClick={() => update((p) => { moveTrackLayer(p, track.id, -1); })}>▼</button>
-                    </span>
-                  )}
-                  {(track.kind === 'video' || track.kind === 'audio') && (
+                  {(track.kind === 'video' || track.kind === 'audio' || track.clips.some((c) => c.mediaId)) && (
                     <button className="mini" title={track.muted ? '소리 켜기' : '음소거'} onClick={() => toggleTrack(track.id, 'muted')}><Icon name={track.muted ? 'mute' : 'volume'} size={13} /></button>
                   )}
                   {track.kind !== 'audio' && (
@@ -643,6 +718,7 @@ export function Timeline() {
           {marquee && (
             <div className="marquee" style={{ left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1), width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0) }} />
           )}
+          {snapLine !== null && <div className="snap-line" style={{ left: HEAD_W + snapLine * zoom, height: totalH }} />}
           {bladeX !== null && <div className="blade-line" style={{ left: HEAD_W + bladeX * zoom, height: totalH }} />}
         </div>
       </div>

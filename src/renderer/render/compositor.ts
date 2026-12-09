@@ -443,7 +443,18 @@ function chromaKey(d: Drawable, ck: NonNullable<Clip['chroma']>, crop: Clip['cro
   c.drawImage(d.img, sx, sy, sw, sh, 0, 0, w, h);
   const img = c.getImageData(0, 0, w, h);
   const px = img.data;
-  const [kr, kg, kb] = hexRgb(ck.color);
+  let [kr, kg, kb] = hexRgb(ck.color);
+  if (ck.auto) {
+    // find the actual screen colour: average of the clearly green (or blue) pixels in the frame
+    let sr = 0, sg = 0, sb = 0, n = 0;
+    const blue = ck.auto === 'blue';
+    for (let i = 0; i < px.length; i += 4 * 7) {
+      const r = px[i], g = px[i + 1], b = px[i + 2];
+      const key = blue ? b : g, o1 = blue ? r : r, o2 = blue ? g : b;
+      if (key > 50 && key > o1 * 1.25 + 10 && key > o2 * 1.25 + 10) { sr += r; sg += g; sb += b; n++; }
+    }
+    if (n > 30) { kr = sr / n; kg = sg / n; kb = sb / n; }
+  }
   // compare colours in the chroma plane (ignores brightness, so shadows on the screen are removed too)
   const kcb = -0.169 * kr - 0.331 * kg + 0.5 * kb, kcr = 0.5 * kr - 0.419 * kg - 0.081 * kb;
   const lo = 8 + ck.similarity * 120, hi = lo + 4 + ck.smooth * 90;
@@ -586,7 +597,7 @@ function drawTransition(
 
 /** the clip shown on a track at time t, plus the previous clip when a transition is running */
 export function activeOnTrack(track: Track, t: number, fps: number) {
-  const clip = track.clips.find((c) => !c.disabled && t >= c.start && t < c.start + c.duration);
+  const clip = track.clips.find((c) => !c.disabled && !c.effect && t >= c.start && t < c.start + c.duration);
   if (!clip) return { clip: null as Clip | null, prev: null as Clip | null };
   let prev: Clip | null = null;
   if (clip.transition && clip.transition.duration > 0 && t < clip.start + clip.transition.duration) {
@@ -615,7 +626,98 @@ function applyEffect(ctx: Ctx, clip: Clip, t: number, W: number, H: number) {
     ctx.drawImage(copy, 0, 0);
     ctx.restore();
   };
+  const prog = Math.min(1, Math.max(0, lt / Math.max(0.01, clip.duration)));
+  const ease = prog * prog * (3 - 2 * prog);
+  const rnd = (i: number) => { const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
   switch (fx.type) {
+    case 'zoom-in':
+    case 'zoom-out': {
+      const k = 1 + 0.3 * s * (fx.type === 'zoom-in' ? ease : 1 - ease);
+      redraw(() => { ctx.translate(W / 2, H / 2); ctx.scale(k, k); ctx.translate(-W / 2, -H / 2); });
+      break;
+    }
+    case 'to-mono':
+    case 'from-mono':
+    case 'fade-black': {
+      const copy = snap();
+      const amt = (fx.type === 'from-mono' ? 1 - ease : ease) * s;
+      ctx.save();
+      ctx.filter = fx.type === 'fade-black' ? `brightness(${(1 - amt).toFixed(3)})` : `grayscale(${amt.toFixed(3)})`;
+      ctx.drawImage(copy, 0, 0);
+      ctx.restore();
+      break;
+    }
+    case 'rain': {
+      // cool, slightly dark film look with falling streaks
+      ctx.save();
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.fillStyle = `rgba(150,170,200,${(0.5 * s).toFixed(3)})`;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+      ctx.save();
+      const n = Math.round(240 * s);
+      const len = H * 0.08, u = Math.min(W, H) / 1080;
+      ctx.strokeStyle = 'rgba(225,238,255,0.6)';
+      ctx.lineWidth = 2.4 * u;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const sp = 1.4 + rnd(i) * 1.2;
+        const y = ((rnd(i + 0.5) + lt * sp) % 1.1) * H * 1.1 - len;
+        const x = rnd(i + 0.25) * W * 1.1 - W * 0.05 + y * 0.12;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + len * 0.12, y + len);
+      }
+      ctx.stroke();
+      // a few film scratches that jump around
+      const fr = Math.floor(lt * 12);
+      ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+      ctx.lineWidth = 1.2 * u;
+      for (let i = 0; i < 2; i++) {
+        if (rnd(fr * 3 + i) > 0.6) continue;
+        const x = rnd(fr * 7 + i) * W;
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + (rnd(fr + i) - 0.5) * 20 * u, H); ctx.stroke();
+      }
+      ctx.restore();
+      break;
+    }
+    case 'snow': {
+      ctx.save();
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      const n = Math.round(260 * s), u = Math.min(W, H) / 1080;
+      for (let i = 0; i < n; i++) {
+        const r = (3 + rnd(i) * 7) * u;
+        const sp = 0.08 + rnd(i + 0.3) * 0.12;
+        const y = ((rnd(i + 0.6) + lt * sp) % 1.05) * H * 1.05 - r;
+        const x = rnd(i + 0.9) * W + Math.sin(lt * (0.8 + rnd(i)) + i) * 20 * u;
+        ctx.globalAlpha = 0.5 + rnd(i + 0.1) * 0.5;
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+      break;
+    }
+    case 'light-leak': {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const cx = W * (0.15 + 0.7 * (0.5 + 0.5 * Math.sin(lt * 0.7))), cy = H * (0.3 + 0.3 * Math.sin(lt * 0.45 + 1));
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.6);
+      g.addColorStop(0, `rgba(255,170,60,${(0.75 * s).toFixed(3)})`);
+      g.addColorStop(0.45, `rgba(255,70,90,${(0.35 * s).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+      break;
+    }
+    case 'dreamy': {
+      const copy = snap();
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 0.55 * s;
+      ctx.filter = `blur(${((Math.min(W, H) / 1080) * 18).toFixed(1)}px) brightness(1.1)`;
+      ctx.drawImage(copy, 0, 0);
+      ctx.restore();
+      break;
+    }
     case 'shake': {
       const a = Math.min(W, H) * 0.02 * s;
       redraw(() => ctx.translate(Math.sin(lt * 53) * a, Math.cos(lt * 41) * a));
@@ -846,14 +948,13 @@ export function renderFrame(
 
   for (const track of project.tracks) {
     if (track.kind === 'audio' || track.hidden) continue;
-    if (track.kind === 'effect') {
-      for (const c of track.clips) if (c.effect && !c.disabled && t >= c.start && t < c.start + c.duration) applyEffect(ctx, c, t, W, H);
-      continue;
-    }
+    // any layer can hold any kind of visual clip (video, photo, text, sticker, effect)
     const { clip, prev } = activeOnTrack(track, t, project.fps);
-    if (!clip) continue;
-    if (prev) drawTransition(ctx, prev, clip, t, W, H, provider, opts.boxes);
-    else drawClip(ctx, clip, t, W, H, provider, {}, opts.boxes);
+    if (clip) {
+      if (prev) drawTransition(ctx, prev, clip, t, W, H, provider, opts.boxes);
+      else drawClip(ctx, clip, t, W, H, provider, {}, opts.boxes);
+    }
+    for (const c of track.clips) if (c.effect && !c.disabled && t >= c.start && t < c.start + c.duration) applyEffect(ctx, c, t, W, H);
   }
   ctx.restore();
 }
@@ -862,7 +963,7 @@ export function renderFrame(
 export function clipsNeedingSource(project: Project, t: number) {
   const out: Clip[] = [];
   for (const track of project.tracks) {
-    if (track.kind === 'audio' || track.kind === 'effect' || track.hidden) continue;
+    if (track.kind === 'audio' || track.hidden) continue;
     const { clip, prev } = activeOnTrack(track, t, project.fps);
     if (clip && (clip.mediaId || (clip.sticker && clip.sticker.kind !== 'emoji'))) out.push(clip);
     if (prev && (prev.mediaId || (prev.sticker && prev.sticker.kind !== 'emoji'))) out.push(prev);

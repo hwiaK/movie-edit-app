@@ -37,7 +37,7 @@ export function addMediaToTimeline(m: Media, at?: number, trackId?: string, newO
       return;
     }
     const main = trackFor(p, 'video');
-    const target = newOverlay ? addTrack(p, 'video', '오버레이') : trackFor(p, 'video', trackId);
+    const target = newOverlay ? addTrack(p, 'video', '오버레이') : (trackId && p.tracks.find((t) => t.id === trackId && t.kind !== 'audio' && !t.locked)) || main;
     const c = clipForMedia(m, 0);
     if (target === main) {
       // magnetic main track: snap to the nearest cut, never leave a gap
@@ -273,7 +273,7 @@ export function applyTransition(type: string | null, duration = 0.6, all = false
     return S().showToast(type ? '모든 클립 사이에 전환을 넣었어요' : '전환을 모두 지웠어요');
   }
   const f = findClip(project, selectedId);
-  if (!f || f.track.kind !== 'video') return S().showToast('뒤쪽 영상 클립을 선택하거나 클립 사이의 ⧉ 버튼을 눌러주세요');
+  if (!f || f.track.kind === 'audio' || !f.clip.mediaId) return S().showToast('뒤쪽 영상 클립을 선택하거나 클립 사이의 ⧉ 버튼을 눌러주세요');
   if (!prevAdjacent(f.track, f.clip, project.fps)) return S().showToast('바로 앞에 붙어 있는 클립이 있어야 전환을 넣을 수 있어요');
   S().update((p) => {
     const ff = findClip(p, selectedId)!;

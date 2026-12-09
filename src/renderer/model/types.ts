@@ -121,7 +121,7 @@ export interface Clip {
   /** person cut-out without a green screen: remove the background, or blur it */
   cutout?: { mode: 'remove' | 'blur'; blur: number };
   /** green/blue screen removal */
-  chroma?: { color: string; similarity: number; smooth: number };
+  chroma?: { color: string; similarity: number; smooth: number; /** find the exact screen colour in each frame */ auto?: 'green' | 'blue' };
   /** shape mask in the clip's own space (fractions of the clip size) */
   mask?: MaskSpec;
   /** how the clip mixes with the layers under it (canvas composite operation) */

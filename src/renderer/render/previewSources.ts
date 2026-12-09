@@ -114,14 +114,14 @@ export class PreviewSources implements SourceProvider {
     this.project = project;
     const alive = new Set<string>();
     for (const track of project.tracks) {
-      if (track.kind === 'text' || track.kind === 'effect' || track.kind === 'sticker') continue;
-      const { clip: act, prev } = track.kind === 'video' ? activeOnTrack(track, t, project.fps) : { clip: null, prev: null };
+      const visualTrack = track.kind !== 'audio';
+      const { clip: act, prev } = visualTrack ? activeOnTrack(track, t, project.fps) : { clip: null, prev: null };
       for (const c of track.clips) {
         const m = this.media(c);
         if (!m || m.kind === 'image') continue;
         const near = t > c.start - LOOKAHEAD && t < c.start + c.duration + 1;
         const far = t < c.start - RELEASE || t > c.start + c.duration + RELEASE;
-        const isVideo = m.kind === 'video' && track.kind === 'video';
+        const isVideo = m.kind === 'video' && visualTrack;
         const map = isVideo ? this.videos : this.audios;
         if (far) {
           this.release(map, c.id);

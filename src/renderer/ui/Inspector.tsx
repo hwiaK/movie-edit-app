@@ -344,14 +344,15 @@ function ChromaSection({ clip }: { clip: Clip }) {
       <h4>크로마키 (초록·파란 배경 지우기)</h4>
       <div className="anim-chips">
         <button className={!ck ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.chroma = undefined; }, false)}>끄기</button>
-        <button className={ck?.color === '#00b140' ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.chroma = { similarity: 0.35, smooth: 0.25, ...c.chroma, color: '#00b140' }; }, false)}>초록 배경</button>
-        <button className={ck?.color === '#0047bb' ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.chroma = { similarity: 0.35, smooth: 0.25, ...c.chroma, color: '#0047bb' }; }, false)}>파란 배경</button>
-        <label className="chip-color">직접 고르기 <input type="color" value={ck?.color ?? '#00b140'} onPointerDown={() => S().checkpoint()} onChange={(e) => edit(clip.id, (c) => { c.chroma = { similarity: 0.35, smooth: 0.25, ...c.chroma, color: e.target.value }; })} /></label>
+        <button className={ck?.auto === 'green' ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.chroma = { similarity: 0.4, smooth: 0.25, ...c.chroma, color: '#00b140', auto: 'green' }; }, false)}>초록 배경</button>
+        <button className={ck?.auto === 'blue' ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.chroma = { similarity: 0.4, smooth: 0.25, ...c.chroma, color: '#0047bb', auto: 'blue' }; }, false)}>파란 배경</button>
+        <label className={`chip-color ${ck && !ck.auto ? 'on' : ''}`}>직접 고르기 <input type="color" value={ck?.color ?? '#00b140'} onPointerDown={() => S().checkpoint()} onChange={(e) => edit(clip.id, (c) => { c.chroma = { similarity: 0.4, smooth: 0.25, ...c.chroma, color: e.target.value, auto: undefined }; })} /></label>
       </div>
       {ck && (
         <>
           <Slider label="지우는 범위" value={ck.similarity} min={0} max={1} onChange={(v) => set((c) => { c.similarity = v; })} unit={U.pct} />
           <Slider label="경계 부드럽게" value={ck.smooth} min={0} max={1} onChange={(v) => set((c) => { c.smooth = v; })} unit={U.pct} />
+          <p className="hint">초록이 덜 지워지면 "지우는 범위"를 올려 주세요. 지운 자리에는 아래 트랙의 영상이 보여요. 메인 트랙 영상이면 배경색이 보이니, 크로마키 영상은 다른 영상 위 트랙에 올려 쓰세요.</p>
         </>
       )}
     </>
@@ -597,7 +598,7 @@ function FilterSection({ clip }: { clip: Clip }) {
 
 function TransitionSection({ clip, project }: { clip: Clip; project: Project }) {
   const track = project.tracks.find((t) => t.clips.includes(clip))!;
-  if (track.kind !== 'video' || !prevAdjacent(track, clip, project.fps)) {
+  if (track.kind === 'audio' || !clip.mediaId || !prevAdjacent(track, clip, project.fps)) {
     return <p className="muted">전환은 바로 앞에 붙어 있는 클립이 있을 때 넣을 수 있어요.</p>;
   }
   const tr = clip.transition;
@@ -780,7 +781,7 @@ export function Inspector() {
     if (m && m.kind === 'video') tabs.push({ id: 'audio', name: '오디오' }, { id: 'speed', name: '속도' });
     tabs.push({ id: 'anim', name: '애니메이션' });
     if (c.mediaId || c.sticker?.kind === 'image' || c.sticker?.kind === 'svg') tabs.push({ id: 'filter', name: '필터·조정' });
-    if (f.track.kind === 'video') tabs.push({ id: 'transition', name: '전환' });
+    if (c.mediaId) tabs.push({ id: 'transition', name: '전환' });
   }
   const active = tabs.find((t) => t.id === tab) ? tab : tabs[0].id;
   const title = c.text ? '텍스트' : c.sticker ? '스티커' : c.effect ? '효과' : m?.name ?? '클립';

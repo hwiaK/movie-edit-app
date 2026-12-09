@@ -158,6 +158,15 @@ export const EFFECTS = [
   { id: 'vhs', name: 'VHS 줄무늬' },
   { id: 'mono-flash', name: '흑백 깜빡' },
   { id: 'heartbeat', name: '심장박동' },
+  { id: 'zoom-in', name: '천천히 확대' },
+  { id: 'zoom-out', name: '천천히 축소' },
+  { id: 'to-mono', name: '점점 흑백' },
+  { id: 'from-mono', name: '흑백에서 컬러로' },
+  { id: 'fade-black', name: '점점 어둡게' },
+  { id: 'rain', name: '비 오는 필름' },
+  { id: 'snow', name: '눈 내림' },
+  { id: 'light-leak', name: '빛 번짐' },
+  { id: 'dreamy', name: '몽환 빛' },
 ];
 
 export interface TextPreset {

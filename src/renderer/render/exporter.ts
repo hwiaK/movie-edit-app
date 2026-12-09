@@ -93,7 +93,7 @@ class ExportSources implements SourceProvider {
 export function collectAudio(project: Project) {
   const segs = [];
   for (const track of project.tracks) {
-    if (track.muted || (track.kind !== 'video' && track.kind !== 'audio')) continue;
+    if (track.muted) continue;
     for (const c of track.clips) {
       const m = project.media.find((x) => x.id === c.mediaId);
       if (c.disabled || !m || m.kind === 'image' || !(m.hasAudio || m.kind === 'audio') || c.volume <= 0) continue;
