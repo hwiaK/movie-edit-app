@@ -1,3 +1,4 @@
+import { addMarkerAtPlayhead } from '../lib/beats';
 import React, { useEffect, useState } from 'react';
 import { useStore } from '../model/store';
 import { LeftPanel } from './LeftPanel';
@@ -90,6 +91,7 @@ export function Editor() {
       else if (code === 'KeyZ') s.setTool('zoom');
       else if (code === 'KeyH') s.setTool('hand');
       else if (code === 'KeyV') toggleDisabled();
+      else if (code === 'KeyM') { stop(); addMarkerAtPlayhead(); }
       else if (code === 'KeyE') editSelectedMedia('append');
       else if (code === 'KeyW') editSelectedMedia('insert');
       else if (code === 'KeyQ') editSelectedMedia('connect');

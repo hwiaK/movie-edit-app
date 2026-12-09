@@ -770,3 +770,101 @@ export async function setVoice(clipId: string, preset: string, denoise: boolean)
     S().setBusy(null);
   }
 }
+
+/** speed curves: speeds spread evenly over the clip (1 = normal) */
+export const SPEED_CURVES: { id: string; name: string; points: number[] }[] = [
+  { id: 'none', name: '없음', points: [1, 1] },
+  { id: 'montage', name: '몽타주', points: [1, 2.5, 0.5, 0.5, 2.5, 1] },
+  { id: 'hero', name: '주인공 등장', points: [1.5, 1.5, 0.3, 0.3, 1.5, 1.5] },
+  { id: 'bullet', name: '총알', points: [0.4, 0.4, 3, 3, 0.4, 0.4] },
+  { id: 'whoosh', name: '휙 지나가기', points: [1, 1, 4, 1, 1] },
+  { id: 'flash', name: '번쩍번쩍', points: [0.5, 3, 0.5, 3, 0.5] },
+  { id: 'up', name: '점점 빠르게', points: [0.5, 1, 2, 3.5] },
+  { id: 'down', name: '점점 느리게', points: [3.5, 2, 1, 0.5] },
+];
+
+export async function setSpeedCurve(clipId: string, presetId: string) {
+  const { project } = S();
+  const f = project && findClip(project, clipId);
+  if (!project || !f) return;
+  const c = f.clip;
+  const orig = c.curve ?? (c.mediaId ? { preset: 'none', mediaId: c.mediaId, in: c.in, span: c.duration * c.speed } : null);
+  const om = orig && project.media.find((m) => m.id === orig.mediaId);
+  if (!orig || !om || om.kind !== 'video') return S().showToast('영상 클립에만 쓸 수 있어요');
+  const relayout = (p: Project, id: string) => {
+    const ff = findClip(p, id);
+    if (!ff) return;
+    if (ff.track === p.tracks.find((t) => t.kind === 'video')) closeGaps(ff.track);
+    else resolveOverlaps(ff.track, id);
+  };
+  const preset = SPEED_CURVES.find((x) => x.id === presetId);
+  if (!preset || presetId === 'none') {
+    if (!c.curve) return;
+    S().update((p) => {
+      const ff = findClip(p, clipId);
+      if (!ff) return;
+      Object.assign(ff.clip, { mediaId: orig.mediaId, in: orig.in, speed: 1, duration: orig.span, curve: undefined });
+      relayout(p, clipId);
+    });
+    return;
+  }
+  S().setBusy({ label: '속도 곡선 만드는 중…', progress: 0.5 });
+  try {
+    const out = await window.moa.makeSpeedCurve(om.playPath, orig.in, orig.in + orig.span, preset.points, project.fps);
+    const info = await window.moa.probe(out);
+    const nm: Media = { ...om, id: uid('m_'), path: out, playPath: out, name: `${om.name} (${preset.name})`, duration: info.duration };
+    S().update((p) => {
+      p.media.push(nm);
+      const ff = findClip(p, clipId);
+      if (!ff) return;
+      const fps = p.fps;
+      Object.assign(ff.clip, { mediaId: nm.id, in: 0, speed: 1, duration: Math.floor(info.duration * fps) / fps, curve: { ...orig, preset: presetId }, voice: undefined });
+      ff.clip.fadeOut = Math.min(ff.clip.fadeOut, ff.clip.duration / 2);
+      relayout(p, clipId);
+    });
+    if (c.voice) S().showToast('속도 곡선을 넣어서 목소리 효과는 꺼졌어요. 다시 골라 주세요');
+  } catch (e) {
+    console.error(e);
+    S().showToast('속도 곡선을 만들지 못했어요');
+  } finally {
+    S().setBusy(null);
+  }
+}
+
+/** stabilization: 0 = off, 1..3 = weak / normal / strong */
+export async function setStabilize(clipId: string, level: number) {
+  const { project } = S();
+  const f = project && findClip(project, clipId);
+  if (!project || !f) return;
+  const c = f.clip;
+  const base = c.stab ? { mediaId: c.stab.mediaId, in: c.in + c.stab.offset } : c.mediaId ? { mediaId: c.mediaId, in: c.in } : null;
+  const om = base && project.media.find((m) => m.id === base.mediaId);
+  if (!base || !om || om.kind !== 'video') return S().showToast('영상 클립에만 쓸 수 있어요');
+  if (level <= 0) {
+    if (!c.stab) return;
+    S().update((p) => { const ff = findClip(p, clipId); if (ff) Object.assign(ff.clip, { mediaId: base.mediaId, in: base.in, stab: undefined }); });
+    return;
+  }
+  const span = c.duration * c.speed;
+  const off = window.moa.onProxyProgress((p) => {
+    if (p.file === om.playPath) S().setBusy({ label: '손떨림 보정 중… (영상을 두 번 살펴봐요)', progress: p.progress });
+  });
+  S().setBusy({ label: '손떨림 보정 중… (영상을 두 번 살펴봐요)', progress: 0 });
+  try {
+    const out = await window.moa.stabilize(om.playPath, base.in, Math.min(om.duration, base.in + span + 0.05), level - 1);
+    const info = await window.moa.probe(out);
+    const nm: Media = { ...om, id: uid('m_'), path: out, playPath: out, name: om.name + ' (흔들림 보정)', duration: info.duration || span };
+    S().update((p) => {
+      p.media.push(nm);
+      const ff = findClip(p, clipId);
+      if (ff) Object.assign(ff.clip, { mediaId: nm.id, in: 0, stab: { level, mediaId: base.mediaId, offset: base.in } });
+    });
+    S().showToast('흔들림을 줄였어요');
+  } catch (e) {
+    console.error(e);
+    S().showToast('손떨림 보정을 하지 못했어요');
+  } finally {
+    off();
+    S().setBusy(null);
+  }
+}

@@ -100,6 +100,8 @@ export function splitClip(p: Project, id: string, t: number): string | null {
   right.start = t;
   right.duration = c.duration - lt;
   right.in = c.in + lt * c.speed;
+  right.curve = undefined;
+  c.curve = undefined;
   right.transition = undefined;
   right.animIn = undefined;
   right.fadeIn = 0;
@@ -178,6 +180,7 @@ export function closeGaps(t: Track) {
 
 export function snapPoints(p: Project, excludeId: string | null, playhead: number) {
   const pts = [0, playhead];
+  for (const m of p.markers ?? []) pts.push(m.t);
   for (const t of p.tracks)
     for (const c of t.clips) {
       if (c.id === excludeId) continue;

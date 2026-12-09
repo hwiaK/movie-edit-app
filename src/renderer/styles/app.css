@@ -402,3 +402,13 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .auto-cap-row { display: flex; gap: 6px; margin-bottom: 6px; }
 .auto-cap-row select { flex: 1; min-width: 0; }
 .auto-cap .hint { margin: 6px 2px 0; }
+
+/* markers on the ruler: M markers (orange flag) and music beats (small cyan dots) */
+.ruler .user-mark { position: absolute; bottom: 0; width: 10px; height: 12px; margin-left: -5px; background: #ff9f43; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%); pointer-events: none; }
+.ruler .beat-mark { position: absolute; bottom: 2px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: #3fd5e8; box-shadow: 0 0 0 1px rgba(0,0,0,.4); pointer-events: none; }
+.beat-box { display: flex; flex-direction: column; gap: 6px; }
+.beat-box .muted { font-size: 12px; }
+.curve-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 6px 0; }
+.curve-grid button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; font-size: 11px; background: var(--panel-2); color: var(--text); }
+.curve-grid button.on { outline: 2px solid var(--accent); color: var(--accent); }
+.curve-ico { display: block; }

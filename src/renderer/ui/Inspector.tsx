@@ -1,3 +1,4 @@
+import { clearMarkers, cutAtBeats, findBeats, fitClipsToBeats } from '../lib/beats';
 import React, { useEffect, useRef, useState } from 'react';
 import { loadSegmenter, onSegmenterReady, segmenterReady } from '../lib/segment';
 import { useStore } from '../model/store';
@@ -9,7 +10,7 @@ import { closeGaps, findClip, maxDuration, mediaOf, prevAdjacent, resolveOverlap
 import { copyAttributes, openPasteAttributes } from '../lib/attributes';
 import { propValue, transitionDefaultDir } from '../render/compositor';
 import {
-  VOICE_PRESETS, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
+  SPEED_CURVES, VOICE_PRESETS, setSpeedCurve, setStabilize, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
 } from '../lib/actions';
 import { mediaUrl } from '../lib/util';
 import { Icon } from './icons';
@@ -205,6 +206,17 @@ function TransformSection({ clip, project, time }: { clip: Clip; project: Projec
           <h4>화면 채우기</h4>
           <Seg value={clip.fit} options={[{ v: 'fit', l: '맞춤 (전체 보이기)' }, { v: 'fill', l: '채우기 (꽉 차게)' }]} onChange={(v) => edit(clip.id, (c) => { c.fit = v; }, false)} />
           <CutoutSection clip={clip} project={project} />
+          {(clip.stab || mediaOf(project, clip)?.kind === 'video') && (
+            <>
+              <h4>손떨림 보정</h4>
+              <div className="anim-chips">
+                {['끄기', '약하게', '보통', '강하게'].map((name, i) => (
+                  <button key={i} className={(clip.stab?.level ?? 0) === i ? 'on' : ''} onClick={() => setStabilize(clip.id, i)}>{name}</button>
+                ))}
+              </div>
+              <p className="hint">걸으면서 찍은 영상처럼 흔들리는 화면을 부드럽게 잡아 줘요. 가장자리가 살짝 확대될 수 있어요.</p>
+            </>
+          )}
           <ChromaSection clip={clip} />
           <h4>자르기 (크롭)</h4>
           <Slider label="왼쪽" value={clip.crop.l} min={0} max={0.45} onChange={(v) => edit(clip.id, (c) => { c.crop.l = v; })} unit={U.pct} />
@@ -444,13 +456,73 @@ function AudioSection({ clip, project }: { clip: Clip; project: Project }) {
       <label className="check">
         <input type="checkbox" checked={!!clip.voice?.denoise} onChange={(e) => setVoice(clip.id, clip.voice?.preset ?? 'none', e.target.checked)} /> 잡음 없애기 (바람·웅웅 소리 줄이기)
       </label>
+      <BeatBox clip={clip} project={project} />
     </section>
   );
 }
 
+function BeatBox({ clip, project }: { clip: Clip; project: Project }) {
+  const [every, setEvery] = useState<1 | 2 | 4>(1);
+  const beats = (project.markers ?? []).filter((m) => m.beat).length;
+  return (
+    <div className="beat-box">
+      <h4>박자 맞추기</h4>
+      <p className="muted">음악의 박자를 찾아 타임라인 위에 점으로 표시해요. 그다음 메인 영상을 박자마다 자르거나, 사진·영상 길이를 박자에 딱 맞출 수 있어요.</p>
+      <div className="anim-chips">
+        {([[1, '모든 박자'], [2, '2박마다'], [4, '4박마다']] as const).map(([v, name]) => (
+          <button key={v} className={every === v ? 'on' : ''} onClick={() => setEvery(v)}>{name}</button>
+        ))}
+      </div>
+      <div className="btn-row">
+        <button className="primary" onClick={() => findBeats(clip.id, every)}>♪ 박자 찾기</button>
+        {beats > 0 && <button onClick={() => clearMarkers('beat')}>박자 지우기</button>}
+      </div>
+      {beats > 0 && (
+        <div className="btn-row">
+          <button onClick={fitClipsToBeats}>클립 길이를 박자에 맞추기</button>
+          <button onClick={cutAtBeats}>박자마다 자르기</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5];
-function SpeedSection({ clip }: { clip: Clip }) {
+function CurveIcon({ points }: { points: number[] }) {
+  const W = 56, H = 22, lg = (v: number) => Math.log2(v) / 2.2;
+  const d = points.map((v, i) => `${i ? 'L' : 'M'}${((i / (points.length - 1)) * W).toFixed(1)},${(H / 2 - lg(v) * (H / 2 - 2)).toFixed(1)}`).join(' ');
+  return (
+    <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="curve-ico">
+      <line x1={0} x2={W} y1={H / 2} y2={H / 2} stroke="currentColor" strokeOpacity={0.25} strokeDasharray="2 2" />
+      <path d={d} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function SpeedCurves({ clip, project }: { clip: Clip; project: Project }) {
+  const m = mediaOf(project, clip);
+  const isVideo = clip.curve || m?.kind === 'video';
+  if (!isVideo) return null;
+  const cur = clip.curve?.preset ?? 'none';
+  return (
+    <>
+      <h4>속도 곡선</h4>
+      <div className="curve-grid">
+        {SPEED_CURVES.map((c) => (
+          <button key={c.id} className={cur === c.id ? 'on' : ''} onClick={() => setSpeedCurve(clip.id, c.id)} title={c.name}>
+            <CurveIcon points={c.points} />
+            <span>{c.name}</span>
+          </button>
+        ))}
+      </div>
+      <p className="hint">빨라졌다 느려졌다 하는 속도를 한 번에 넣어요. 곡선이 위로 가면 빠르게, 아래로 가면 느리게 재생돼요.</p>
+    </>
+  );
+}
+
+function SpeedSection({ clip, project }: { clip: Clip; project: Project }) {
   const setTo = (v: number) => S().update((p) => { const f = findClip(p, clip.id); if (f) setSpeed(p, f.clip, v); });
+  if (clip.curve) return <section><SpeedCurves clip={clip} project={project} /></section>;
   return (
     <section>
       <div className="speed-chips">
@@ -466,6 +538,7 @@ function SpeedSection({ clip }: { clip: Clip }) {
           onChange={(v) => S().update((p) => { const f = findClip(p, clip.id); if (f) setSpeed(p, f.clip, Math.round(v * 100) / 100); }, false)} />
       </div>
       <p className="hint">속도를 바꾸면 클립 길이도 함께 바뀌어요. 소리는 음 높이를 유지한 채 빨라지거나 느려져요.</p>
+      <SpeedCurves clip={clip} project={project} />
     </section>
   );
 }
@@ -730,7 +803,7 @@ export function Inspector() {
         {active === 'basic' && <TransformSection clip={c} project={project} time={time} />}
         {active === 'text' && <TextSection clip={c} />}
         {active === 'audio' && <AudioSection clip={c} project={project} />}
-        {active === 'speed' && <SpeedSection clip={c} />}
+        {active === 'speed' && <SpeedSection clip={c} project={project} />}
         {active === 'anim' && <AnimSection clip={c} />}
         {active === 'filter' && <FilterSection clip={c} />}
         {active === 'transition' && <TransitionSection clip={c} project={project} />}

@@ -33,3 +33,21 @@ jobs:
       - name: Captions (Korean, small)
         if: always()
         run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/caption-test.mjs /tmp/speech-ko.mp4 korean onnx-community/whisper-small 
+
+  ffmpeg-filters:
+    # checks that the bundled ffmpeg on each OS has the filters stabilization and speed curves use
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save ffmpeg-static@$(node -p "require('./package.json').dependencies['ffmpeg-static']")
+      - shell: bash
+        run: |
+          FF=$(node -e "console.log(require('ffmpeg-static'))")
+          L=$("$FF" -hide_banner -filters 2>/dev/null | grep -oE "vidstabdetect|vidstabtransform|deshake|asegment" | tr '\n' ' ')
+          echo "::notice::${{ matrix.os }} ffmpeg filters: $L"

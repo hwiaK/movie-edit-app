@@ -5,6 +5,8 @@ const api = {
   probe: (file: string) => ipcRenderer.invoke('media:probe', file),
   makeProxy: (file: string): Promise<string> => ipcRenderer.invoke('media:proxy', file),
   makeReverse: (file: string, inT: number, outT: number): Promise<string> => ipcRenderer.invoke('media:reverse', file, inT, outT),
+  makeSpeedCurve: (file: string, inT: number, outT: number, points: number[], fps: number): Promise<string> => ipcRenderer.invoke('media:speedCurve', file, inT, outT, points, fps),
+  stabilize: (file: string, inT: number, outT: number, strength: number): Promise<string> => ipcRenderer.invoke('media:stabilize', file, inT, outT, strength),
   makeAudioFx: (file: string, preset: string, denoise: boolean): Promise<string> => ipcRenderer.invoke('media:audioFx', file, preset, denoise),
   writeBinary: (name: string, data: ArrayBuffer): Promise<string> => ipcRenderer.invoke('media:writeBinary', name, data),
   onProxyProgress: (cb: (p: { file: string; progress: number }) => void) => {
@@ -49,6 +51,7 @@ const api = {
     return () => { ipcRenderer.removeListener('update:progress', fn); };
   },
   peaks: (file: string): Promise<Uint8Array> => ipcRenderer.invoke('media:peaks', file),
+  beats: (file: string): Promise<{ bpm: number; beats: number[] }> => ipcRenderer.invoke('media:beats', file),
   onMenuCommand: (cb: (cmd: string) => void) => {
     const fn = (_: unknown, cmd: string) => cb(cmd);
     ipcRenderer.on('menu:command', fn);

@@ -1,6 +1,7 @@
+import { addMarkerAtPlayhead, clearMarkers, cutAtBeats, findBeats, fitClipsToBeats } from '../lib/beats';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../model/store';
-import { Clip, Media, Project, Track } from '../model/types';
+import { Clip, Marker, Media, Project, Track } from '../model/types';
 import { projectDuration, EFFECTS } from '../model/defaults';
 import { STICKERS } from '../model/stickers';
 
@@ -113,7 +114,7 @@ function Playhead({ zoom, height }: { zoom: number; height: number }) {
   return <div className="playhead" style={{ left: HEAD_W + time * zoom, height }} />;
 }
 
-function Ruler({ zoom, width, onScrub }: { zoom: number; width: number; onScrub: (e: React.PointerEvent) => void }) {
+function Ruler({ zoom, width, onScrub, markers }: { zoom: number; width: number; onScrub: (e: React.PointerEvent) => void; markers?: Marker[] }) {
   // choose a tick spacing that keeps labels ~80px apart
   const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
   const major = steps.find((s) => s * zoom >= 80) ?? 600;
@@ -132,6 +133,9 @@ function Ruler({ zoom, width, onScrub }: { zoom: number; width: number; onScrub:
     <div className="ruler" style={{ width: width + HEAD_W, height: RULER_H }} onPointerDown={onScrub}>
       <div className="ruler-corner" style={{ width: HEAD_W }} />
       {ticks}
+      {markers?.map((m, i) => (
+        <div key={'m' + i} className={m.beat ? 'beat-mark' : 'user-mark'} style={{ left: HEAD_W + m.t * zoom }} title={m.beat ? '박자' : '마커 (M으로 지우기)'} />
+      ))}
     </div>
   );
 }
@@ -465,6 +469,11 @@ export function Timeline() {
       '-',
       { label: '지금 화면을 사진으로 저장', onClick: saveFrameAsPhoto },
       { label: '지금 화면을 커버로 쓰기', onClick: setCoverFromFrame },
+      '-',
+      { label: '마커 넣기', hint: 'M', onClick: addMarkerAtPlayhead },
+      { label: '박자마다 자르기', onClick: cutAtBeats, disabled: !st.project!.markers?.length },
+      { label: '클립 길이를 박자에 맞추기', onClick: fitClipsToBeats, disabled: !st.project!.markers?.length },
+      { label: '마커·박자 모두 지우기', onClick: () => clearMarkers('all'), disabled: !st.project!.markers?.length },
     ];
     const f = findClip(st.project!, clipId);
     if (!f) return [];
@@ -482,6 +491,7 @@ export function Timeline() {
       { label: '설정 붙여넣기…', hint: '⌘⇧V', onClick: openPasteAttributes, disabled: !st.attrSource },
       '-',
       { label: '클립 교체…', onClick: () => replaceClipMedia(clipId), disabled: many || !f.clip.mediaId },
+      { label: '이 음악의 박자 찾기', onClick: () => findBeats(clipId), disabled: many || !(m?.hasAudio || m?.kind === 'audio') },
       { label: '소리 분리', onClick: () => detachAudio(clipId), disabled: many || !isVideo || !m?.hasAudio || f.clip.volume === 0 },
       { label: '거꾸로 재생', onClick: () => reverseClip(clipId), disabled: many || !isVideo },
       { label: '정지 화면 만들기', hint: '⌥F', onClick: () => freezeFrame(previewCanvasRef.current), disabled: many || !isVideo },
@@ -549,7 +559,7 @@ export function Timeline() {
         }}
       >
         <div className="tl-content" style={{ width: contentW + HEAD_W, height: totalH }}>
-          <Ruler zoom={zoom} width={contentW} onScrub={onScrub} />
+          <Ruler zoom={zoom} width={contentW} onScrub={onScrub} markers={project.markers} />
           <div
             className={`tl-row spacer-row ${dropRow === 'above' ? 'drop' : ''}`}
             style={{ height: spacerH }}

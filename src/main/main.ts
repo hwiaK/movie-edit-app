@@ -1,3 +1,4 @@
+import { detectBeats } from './beats';
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron';
 import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
@@ -142,9 +143,9 @@ function createWindow() {
 }
 
 // ---------- helpers ----------
-function run(args: string[], onStderr?: (s: string) => void): Promise<{ code: number; stderr: string }> {
+function run(args: string[], onStderr?: (s: string) => void, cwd?: string): Promise<{ code: number; stderr: string }> {
   return new Promise((resolve) => {
-    const p = spawn(ffmpegPath(), args, { windowsHide: true });
+    const p = spawn(ffmpegPath(), args, { windowsHide: true, cwd });
     let stderr = '';
     p.stderr.on('data', (d) => {
       const s = d.toString();
@@ -258,6 +259,78 @@ function registerIpc() {
     return out;
   });
 
+  // Speed curve: re-times a clip range so its speed changes smoothly (points = speeds spread evenly over the source range).
+  ipcMain.handle('media:speedCurve', async (_e, file: string, inT: number, outT: number, points: number[], fps: number) => {
+    const out = path.join(dirs.cache(), `curve-${hashKey(file, inT, outT, points.join(','), fps)}.mp4`);
+    if (fs.existsSync(out)) return out;
+    const info = await probe(file);
+    const N = 40, span = outT - inT;
+    const speedAt = (u: number) => {
+      const x = Math.min(1, Math.max(0, u)) * (points.length - 1);
+      const i = Math.min(points.length - 2, Math.floor(x));
+      return points[i] + (points[i + 1] - points[i]) * (x - i);
+    };
+    const segs: { a: number; b: number; s: number; o: number }[] = [];
+    let o = 0;
+    for (let k = 0; k < N; k++) {
+      const a = (span * k) / N, b = (span * (k + 1)) / N, s = Math.min(8, Math.max(0.1, speedAt((k + 0.5) / N)));
+      segs.push({ a, b, s, o });
+      o += (b - a) / s;
+    }
+    // output time as a piecewise-linear function of the input time T (nested ifs, innermost = last segment)
+    let expr = '';
+    for (let k = N - 1; k >= 0; k--) {
+      const g = segs[k];
+      const lin = `(${g.o.toFixed(6)}+(T-${g.a.toFixed(6)})/${g.s.toFixed(6)})`;
+      expr = k === N - 1 ? lin : `if(lt(T\\,${g.b.toFixed(6)})\\,${lin}\\,${expr})`;
+    }
+    const vf = `setpts=PTS-STARTPTS,setpts=${expr}/TB,fps=${fps}`;
+    const args = ['-y', '-ss', String(inT), '-to', String(outT), '-i', file, '-filter_complex'];
+    let fc = `[0:v]${vf}[v]`;
+    if (info.hasAudio) {
+      const cuts = segs.slice(1).map((g) => g.a.toFixed(4)).join('|');
+      fc += `;[0:a]asetpts=PTS-STARTPTS,asegment=timestamps=${cuts}` + segs.map((_, k) => `[as${k}]`).join('');
+      fc += segs.map((g, k) => `;[as${k}]asetpts=PTS-STARTPTS${atempoChain(g.s).map((x) => ',' + x).join('')}[at${k}]`).join('');
+      fc += ';' + segs.map((_, k) => `[at${k}]`).join('') + `concat=n=${N}:v=0:a=1[a]`;
+    }
+    args.push(fc, '-map', '[v]');
+    if (info.hasAudio) args.push('-map', '[a]', '-c:a', 'aac', '-b:a', '192k');
+    args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', out + '.part.mp4');
+    const r = await run(args);
+    if (r.code !== 0) throw new Error('속도 곡선 실패: ' + r.stderr.slice(-600));
+    await fsp.rename(out + '.part.mp4', out);
+    return out;
+  });
+
+  // Stabilization (two passes of vid.stab; falls back to the simpler deshake filter when vid.stab is missing).
+  ipcMain.handle('media:stabilize', async (_e, file: string, inT: number, outT: number, strength: number) => {
+    const out = path.join(dirs.cache(), `stab-${hashKey(file, inT, outT, strength)}.mp4`);
+    if (fs.existsSync(out)) return out;
+    const info = await probe(file);
+    const dur = Math.max(0.1, outT - inT);
+    const progress = (s: string) => {
+      const m = /time=(\d+:\d+:[\d.]+)/.exec(s);
+      if (m) send('media:proxyProgress', { file, progress: Math.min(1, parseTime(m[1]) / dur) });
+    };
+    const cwd = dirs.cache();
+    const trf = `stab-${hashKey(file, inT, outT)}.trf`; // relative name: no path escaping problems in the filter string
+    const range = ['-ss', String(inT), '-to', String(outT), '-i', file];
+    const enc = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p'];
+    if (info.hasAudio) enc.push('-c:a', 'aac', '-b:a', '192k');
+    const smoothing = [10, 20, 40][Math.max(0, Math.min(2, strength))];
+    let r = await run(['-y', ...range, '-vf', `vidstabdetect=shakiness=6:accuracy=15:result=${trf}`, '-f', 'null', '-'], progress, cwd);
+    if (r.code === 0) {
+      r = await run(['-y', ...range, '-vf', `vidstabtransform=input=${trf}:smoothing=${smoothing}:optzoom=1:interpol=bicubic,unsharp=5:5:0.6:3:3:0.3`, ...enc, out + '.part.mp4'], progress, cwd);
+    }
+    if (r.code !== 0) {
+      r = await run(['-y', ...range, '-vf', `deshake=rx=${[16, 32, 64][Math.max(0, Math.min(2, strength))]}:ry=${[16, 32, 64][Math.max(0, Math.min(2, strength))]}:edge=mirror`, ...enc, out + '.part.mp4'], progress);
+    }
+    await fsp.unlink(path.join(cwd, trf)).catch(() => {});
+    if (r.code !== 0) throw new Error('손떨림 보정 실패: ' + r.stderr.slice(-600));
+    await fsp.rename(out + '.part.mp4', out);
+    return out;
+  });
+
   // Voice effects / noise removal: writes a processed copy of the whole sound track with the same timing.
   ipcMain.handle('media:audioFx', async (_e, file: string, preset: string, denoise: boolean) => {
     const st = await fsp.stat(file);
@@ -315,6 +388,29 @@ function registerIpc() {
     const out = Buffer.from(peaks);
     await fsp.writeFile(cacheFile, out).catch(() => {});
     return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+  });
+
+  // Beat detection: spectral-flux onsets -> tempo by autocorrelation -> beat times by dynamic programming.
+  ipcMain.handle('media:beats', async (_e, file: string) => {
+    const st = await fsp.stat(file);
+    const cacheFile = path.join(dirs.cache(), `beats-${hashKey(file, st.size, st.mtimeMs)}.json`);
+    if (fs.existsSync(cacheFile)) return JSON.parse(await fsp.readFile(cacheFile, 'utf8'));
+    const SR = 11025;
+    const chunks: Buffer[] = [];
+    await new Promise<void>((resolve) => {
+      const p = spawn(ffmpegPath(), ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', String(SR), '-f', 's16le', 'pipe:1'], { windowsHide: true });
+      p.stdout.on('data', (c: Buffer) => chunks.push(c));
+      p.stderr.on('data', () => {});
+      p.on('close', () => resolve());
+      p.on('error', () => resolve());
+    });
+    const buf = Buffer.concat(chunks);
+    const n = Math.floor(buf.length / 2);
+    const x = new Float32Array(n);
+    for (let i = 0; i < n; i++) x[i] = buf.readInt16LE(i * 2) / 32768;
+    const res = detectBeats(x, SR);
+    await fsp.writeFile(cacheFile, JSON.stringify(res)).catch(() => {});
+    return res;
   });
 
   ipcMain.handle('media:writeBinary', async (_e, name: string, data: ArrayBuffer) => {

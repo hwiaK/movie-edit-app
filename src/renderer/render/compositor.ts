@@ -411,7 +411,12 @@ function drawClip(
       ctx.filter = cssFilter(rf, blurPx + (cut.blur * Math.min(W, H)) / 1080 * 30);
       const sx = d.w * clip.crop.l, sy = d.h * clip.crop.t;
       const sw = d.w * (1 - clip.crop.l - clip.crop.r), sh = d.h * (1 - clip.crop.t - clip.crop.b);
-      ctx.drawImage(d.img, sx, sy, sw, sh, -size.w / 2, -size.h / 2, size.w, size.h);
+      // keep the blur inside the clip's frame and draw it a bit larger so the edges don't fade out
+      ctx.beginPath();
+      ctx.rect(-size.w / 2, -size.h / 2, size.w, size.h);
+      ctx.clip();
+      const k = 1.08;
+      ctx.drawImage(d.img, sx, sy, sw, sh, (-size.w * k) / 2, (-size.h * k) / 2, size.w * k, size.h * k);
       ctx.restore();
     }
     ctx.save();

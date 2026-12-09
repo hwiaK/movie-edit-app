@@ -1,3 +1,4 @@
+import * as beats from './lib/beats';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
@@ -15,5 +16,6 @@ import './styles/app.css';
 (window as unknown as { __moaExport: unknown }).__moaExport = runExport;
 (window as unknown as { __moaCollectAudio: unknown }).__moaCollectAudio = collectAudio;
 (window as unknown as { __moaCaptions: unknown }).__moaCaptions = { autoCaptions };
+(window as unknown as { __moaBeats: unknown }).__moaBeats = beats;
 
 createRoot(document.getElementById('root')!).render(<App />);

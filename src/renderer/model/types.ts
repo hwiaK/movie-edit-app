@@ -112,6 +112,10 @@ export interface Clip {
   fadeIn: number;
   fadeOut: number;
   reversedPath?: string;
+  /** speed curve: the clip plays a re-timed copy; the original media range is kept so the curve can be changed or removed */
+  /** stabilized: the clip plays a steadied copy whose time 0 is `offset` in the original media */
+  stab?: { level: number; mediaId: string; offset: number };
+  curve?: { preset: string; mediaId: string; in: number; span: number };
   /** voice effect / noise removal: a processed copy of the media's sound (same timing) is played instead */
   voice?: { preset: string; denoise: boolean; file: string };
   /** person cut-out without a green screen: remove the background, or blur it */
@@ -153,6 +157,8 @@ export interface Track {
   locked: boolean;
 }
 
+export interface Marker { t: number; beat?: boolean }
+
 export interface Project {
   format: 'moa-project';
   version: 1;
@@ -168,6 +174,8 @@ export interface Project {
   createdAt: number;
   updatedAt: number;
   thumbnail?: string | null;
+  /** timeline markers (M key) and detected music beats, in timeline seconds */
+  markers?: Marker[];
   /** cover picture (an image media id): saved as the video's thumbnail on export */
   cover?: string;
 }
