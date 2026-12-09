@@ -397,3 +397,8 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .attr-modal { width: 420px; }
 .attr-cats, .attr-targets { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 8px; }
 .attr-cats .check, .attr-targets .check { margin: 3px 0; }
+
+.auto-cap { background: var(--panel-2); border-radius: 10px; padding: 8px; margin: 6px 0 10px; }
+.auto-cap-row { display: flex; gap: 6px; margin-bottom: 6px; }
+.auto-cap-row select { flex: 1; min-width: 0; }
+.auto-cap .hint { margin: 6px 2px 0; }

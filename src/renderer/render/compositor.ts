@@ -1,4 +1,5 @@
 import { mediaUrl } from '../lib/util';
+import { personMask } from '../lib/segment';
 import { AnimProp, Clip, FilterSettings, Project, TextStyle, Track } from '../model/types';
 import { FILTER_PRESETS } from '../model/defaults';
 import { clamp, easeInOut, easeOut, easeOutBack, lerp } from '../lib/util';
@@ -289,7 +290,8 @@ function drawClip(
 
   const rf = resolveFilter(clip.filter);
   const blend = clip.blend && clip.blend !== 'source-over' ? (clip.blend as GlobalCompositeOperation) : null;
-  const needsLayer = (!clip.text && (Math.abs(rf.temperature) > 0.01 || rf.vignette > 0.01)) || !!clip.mask || !!blend;
+  const cut = clip.cutout && clip.mediaId && d ? clip.cutout : null;
+  const needsLayer = (!clip.text && (Math.abs(rf.temperature) > 0.01 || rf.vignette > 0.01)) || !!clip.mask || !!blend || !!cut;
   const blurPx = (m.blur * Math.min(W, H)) / 1080;
 
   let target: Ctx = ctx;
@@ -330,6 +332,29 @@ function drawClip(
     }
   }
   target.restore();
+
+  let cutMask: OffscreenCanvas | null = null;
+  if (layer && cut && d) {
+    // person cut-out: keep only what the segmentation model marks as a person
+    const sx = d.w * clip.crop.l, sy = d.h * clip.crop.t;
+    const sw = d.w * (1 - clip.crop.l - clip.crop.r), sh = d.h * (1 - clip.crop.t - clip.crop.b);
+    const vt = (d.img as HTMLVideoElement).currentTime;
+    const key = (typeof vt === 'number' ? 'v' + vt.toFixed(3) : 't' + t.toFixed(3)) + `|${sw}x${sh}`;
+    cutMask = personMask(clip.id, key, d.img, sx, sy, sw, sh, true);
+    if (cutMask) {
+      const lc = layer.ctx;
+      lc.save();
+      lc.globalCompositeOperation = 'destination-in';
+      lc.imageSmoothingQuality = 'high';
+      if (m.clipPath) { m.clipPath(lc, W, H); lc.clip(); }
+      lc.translate(x, y);
+      lc.rotate((rot * Math.PI) / 180);
+      lc.scale(scale * (clip.flipH ? -1 : 1), scale * (clip.flipV ? -1 : 1));
+      lc.filter = `blur(${Math.max(0.6, Math.min(size.w, size.h) / 400).toFixed(2)}px)`;
+      lc.drawImage(cutMask, -size.w / 2, -size.h / 2, size.w, size.h);
+      lc.restore();
+    }
+  }
 
   if (layer && clip.mask) {
     // keep (or cut out) a shape in the clip's own space, with a soft edge
@@ -375,6 +400,20 @@ function drawClip(
       lc.fillRect(0, 0, W, H);
     }
     lc.restore();
+    if (cut && cut.mode === 'blur' && cutMask && d) {
+      // portrait mode: the whole frame blurred underneath, the sharp person on top
+      ctx.save();
+      if (m.clipPath) { m.clipPath(ctx, W, H); ctx.clip(); }
+      ctx.globalAlpha = alpha;
+      ctx.translate(x, y);
+      ctx.rotate((rot * Math.PI) / 180);
+      ctx.scale(scale * (clip.flipH ? -1 : 1), scale * (clip.flipV ? -1 : 1));
+      ctx.filter = cssFilter(rf, blurPx + (cut.blur * Math.min(W, H)) / 1080 * 30);
+      const sx = d.w * clip.crop.l, sy = d.h * clip.crop.t;
+      const sw = d.w * (1 - clip.crop.l - clip.crop.r), sh = d.h * (1 - clip.crop.t - clip.crop.b);
+      ctx.drawImage(d.img, sx, sy, sw, sh, -size.w / 2, -size.h / 2, size.w, size.h);
+      ctx.restore();
+    }
     ctx.save();
     ctx.globalAlpha = alpha;
     if (blend) ctx.globalCompositeOperation = blend;

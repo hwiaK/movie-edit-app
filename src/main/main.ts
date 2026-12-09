@@ -15,6 +15,9 @@ function ffmpegPath(): string {
   return p.replace('app.asar', 'app.asar.unpacked');
 }
 
+// multi-threaded on-device AI (speech recognition) needs SharedArrayBuffer
+app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer');
+
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'moa',
@@ -396,6 +399,24 @@ function registerIpc() {
   );
 
   // sound only: mix every clip's sound, then save as MP3 (or WAV)
+  // the whole timeline's sound as 16 kHz mono float samples (input for speech recognition)
+  ipcMain.handle('audio:timelinePcm', async (_e, duration: number, segs: AudioSegment[]) => {
+    if (!segs.length) return null;
+    const mix = path.join(dirs.cache(), `asr-${Date.now()}.wav`);
+    const r = await run(buildAudioMixArgs(segs, duration, mix));
+    if (r.code !== 0) throw new Error('오디오 합치기 실패: ' + r.stderr.slice(-600));
+    const chunks: Buffer[] = [];
+    await new Promise<void>((resolve, reject) => {
+      const p = spawn(ffmpegPath(), ['-v', 'error', '-i', mix, '-ac', '1', '-ar', '16000', '-f', 'f32le', '-'], { windowsHide: true });
+      p.stdout.on('data', (d: Buffer) => chunks.push(d));
+      p.on('error', reject);
+      p.on('close', () => resolve());
+    });
+    fsp.unlink(mix).catch(() => {});
+    const buf = Buffer.concat(chunks);
+    return new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength - (buf.byteLength % 4)));
+  });
+
   ipcMain.handle('export:audioOnly', async (_e, outPath: string, duration: number, segs: AudioSegment[]) => {
     if (!segs.length) throw new Error('소리가 있는 클립이 없어요');
     const wav = outPath.toLowerCase().endsWith('.wav');

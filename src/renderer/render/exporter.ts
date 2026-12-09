@@ -1,6 +1,7 @@
 import { Clip, Media, Project } from '../model/types';
 import { projectDuration } from '../model/defaults';
 import { ensureProjectFonts } from '../lib/fonts';
+import { loadSegmenter } from '../lib/segment';
 import { Drawable, SourceProvider, clipsNeedingSource, renderFrame } from './compositor';
 import { ImageCache, stickerSrc } from './previewSources';
 import { mediaUrl } from '../lib/util';
@@ -132,6 +133,7 @@ export function runExport(project: Project, opts: ExportOptions, onProgress: (p:
     }
     await src.images.preload(imgs);
     await ensureProjectFonts(project);
+    if (project.tracks.some((t) => t.clips.some((c) => c.cutout))) await loadSegmenter();
 
     await window.moa.exportStart({
       outPath: opts.outPath, width: W, height: H, fps: opts.fps, duration, quality: opts.quality, audio: collectAudio(project),

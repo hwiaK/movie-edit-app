@@ -15,6 +15,7 @@ const api = {
 
   saveExportDialog: (name: string): Promise<string | null> => ipcRenderer.invoke('dialog:saveExport', name),
   exportStart: (opts: unknown) => ipcRenderer.invoke('export:start', opts),
+  timelinePcm: (duration: number, segs: unknown[]): Promise<Float32Array | null> => ipcRenderer.invoke('audio:timelinePcm', duration, segs),
   exportAudioOnly: (outPath: string, duration: number, segs: unknown[]): Promise<boolean> => ipcRenderer.invoke('export:audioOnly', outPath, duration, segs),
   exportFrame: (frame: Uint8Array) => ipcRenderer.invoke('export:frame', frame),
   exportFinish: () => ipcRenderer.invoke('export:finish'),

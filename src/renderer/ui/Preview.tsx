@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from '../model/store';
 import { Box, renderFrame } from '../render/compositor';
 import { ensureProjectFonts } from '../lib/fonts';
+import { loadSegmenter, onSegmenterReady } from '../lib/segment';
 import { PreviewSources } from '../render/previewSources';
 import { ASPECTS, projectDuration } from '../model/defaults';
 import { findClip } from '../model/ops';
@@ -102,8 +103,15 @@ export function Preview() {
     document.fonts?.addEventListener?.('loadingdone', onFonts);
     const s0 = useStore.getState();
     if (s0.project) ensureProjectFonts(s0.project).then(request);
+    // the person-segmentation model loads on demand; redraw once it is ready
+    const offSeg = onSegmenterReady(request);
+    const needSeg = (p: typeof s0.project) => !!p && p.tracks.some((t) => t.clips.some((c) => c.cutout));
+    if (needSeg(s0.project)) loadSegmenter();
+    const unsubSeg = useStore.subscribe((s, prev) => { if (s.project !== prev.project && needSeg(s.project)) loadSegmenter(); });
     return () => {
       document.fonts?.removeEventListener?.('loadingdone', onFonts);
+      offSeg();
+      unsubSeg();
       unsub();
       src.dispose();
     };

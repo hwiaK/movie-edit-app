@@ -1,0 +1,35 @@
+name: AI features test
+
+# Runs the on-device AI features (auto captions) against real speech, with internet for the model download.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['test/ai-*']
+
+jobs:
+  captions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: sudo apt-get update && sudo apt-get install -y espeak-ng xvfb
+      - run: npx playwright install-deps chromium || true
+      - name: Make speech videos
+        run: |
+          espeak-ng -v en-us -s 140 -w /tmp/en.wav "Hello everyone. Welcome to my travel video. Today we are going to the beautiful beach. The weather is sunny and warm."
+          espeak-ng -v ko -s 140 -w /tmp/ko.wav "안녕하세요 여러분. 오늘은 바다에 갑니다. 날씨가 정말 좋아요."
+          FF=$(node -e "console.log(require('ffmpeg-static'))")
+          for l in en ko; do
+            $FF -y -f lavfi -i color=c=navy:s=640x360:r=30 -i /tmp/$l.wav -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac /tmp/speech-$l.mp4
+          done
+      - name: Captions (English, base)
+        run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/caption-test.mjs /tmp/speech-en.mp4 english onnx-community/whisper-base beach
+      - name: Captions (Korean, small)
+        if: always()
+        run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/caption-test.mjs /tmp/speech-ko.mp4 korean onnx-community/whisper-small 

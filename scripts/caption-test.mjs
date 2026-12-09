@@ -1,0 +1,38 @@
+// Automatic captions end to end (needs internet for the first model download).
+// Usage: node scripts/caption-test.mjs <video-with-speech> <language> [model]
+// Prints GitHub Actions ::notice:: / ::error:: lines so results show up as annotations in CI.
+import { _electron as electron } from 'playwright';
+const [file, language = 'english', model = 'onnx-community/whisper-base', expect = ''] = process.argv.slice(2);
+const gh = !!process.env.GITHUB_ACTIONS;
+const say = (kind, msg) => console.log(gh ? `::${kind}::${msg.replace(/\n/g, ' ')}` : `[${kind}] ${msg}`);
+const app = await electron.launch({
+  executablePath: process.env.MOA_EXE || undefined,
+  args: ['--no-sandbox', '--disable-gpu-sandbox', '--use-gl=swiftshader', '--disable-dev-shm-usage', ...(process.env.MOA_EXE ? [] : ['.'])],
+  env: { ...process.env, MOA_USER_DATA: '/tmp/moa-capdata' },
+});
+const win = await app.firstWindow();
+win.on('pageerror', (e) => say('warning', 'pageerror ' + e.message));
+win.on('console', (m) => { if (m.type() === 'error') console.log('[console]', m.text().slice(0, 300)); });
+await win.waitForSelector('.home');
+await win.click('.big-create');
+await win.waitForSelector('.editor');
+const t0 = Date.now();
+const res = await win.evaluate(async ([file, language, model]) => {
+  const { actions, store } = window.__moa;
+  const [m] = await actions.importMedia([file]);
+  actions.addMediaToTimeline(m, 0);
+  const toasts = [];
+  const off = store.subscribe((s, p) => { if (s.toast && s.toast !== p.toast) toasts.push(s.toast); });
+  const { autoCaptions } = window.__moaCaptions;
+  const n = await autoCaptions({ model, language });
+  off();
+  const caps = store.getState().project.tracks.flatMap((t) => t.clips.filter((c) => c.text?.isCaption)).map((c) => `[${c.start.toFixed(1)}-${(c.start + c.duration).toFixed(1)}] ${c.text.content}`);
+  return { n, caps, toasts };
+}, [file, language, model]);
+const secs = ((Date.now() - t0) / 1000).toFixed(0);
+const text = res.caps.join(' | ');
+say(res.caps.length ? 'notice' : 'error', `captions ${language} ${model} (${secs}s): ${res.caps.length} lines: ${text.slice(0, 900)}`);
+if (!res.caps.length) say('error', 'toasts: ' + res.toasts.join(' / '));
+if (expect && !text.toLowerCase().includes(expect.toLowerCase())) say('error', `expected "${expect}" in captions`);
+await app.close();
+process.exit(res.caps.length ? 0 : 1);

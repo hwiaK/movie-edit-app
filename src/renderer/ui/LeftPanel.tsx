@@ -9,6 +9,7 @@ import {
 } from '../lib/actions';
 import { findClip } from '../model/ops';
 import { Icon } from './icons';
+import { ASR_LANGS, ASR_MODELS, autoCaptions } from '../lib/captions';
 import { SaveTemplatePanel } from './TemplatePanels';
 
 const TABS: { id: LeftTab; name: string; icon: string }[] = [
@@ -83,6 +84,25 @@ function AudioTab() {
   );
 }
 
+function AutoCaptionBox() {
+  const [model, setModel] = useState(() => localStorage.getItem('moa.asrModel') ?? ASR_MODELS[1].id);
+  const [lang, setLang] = useState(() => localStorage.getItem('moa.asrLang') ?? 'korean');
+  return (
+    <div className="auto-cap">
+      <div className="auto-cap-row">
+        <select value={lang} onChange={(e) => { setLang(e.target.value); localStorage.setItem('moa.asrLang', e.target.value); }}>
+          {ASR_LANGS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+        </select>
+        <select value={model} onChange={(e) => { setModel(e.target.value); localStorage.setItem('moa.asrModel', e.target.value); }}>
+          {ASR_MODELS.map((m) => <option key={m.id} value={m.id}>{m.name} · {m.size}</option>)}
+        </select>
+      </div>
+      <button className="wide-btn primary" onClick={() => autoCaptions({ model, language: lang })}>✨ 자동 자막 만들기</button>
+      <p className="hint">영상 속 말을 듣고 자막을 만들어 줘요. 모두 이 컴퓨터 안에서 처리되고 영상이 밖으로 나가지 않아요. 처음 한 번만 음성 인식 파일을 내려받아요({ASR_MODELS.find((m) => m.id === model)?.size}).</p>
+    </div>
+  );
+}
+
 function TextTab() {
   return (
     <div>
@@ -108,12 +128,12 @@ function TextTab() {
         ))}
       </div>
       <h4>자막</h4>
+      <AutoCaptionBox />
       <button className="wide-btn" onClick={() => addText('caption', '자막을 입력하세요', true)}><Icon name="plus" /> 재생 위치에 자막 추가</button>
       <div className="row2">
         <button className="wide-btn" onClick={importSrt}>SRT 불러오기</button>
         <button className="wide-btn" onClick={exportSrt}>SRT 내보내기</button>
       </div>
-      <p className="hint">자동 자막(음성 인식)은 다음 단계에서 인터넷 없이 컴퓨터 안에서 동작하도록 추가할 예정이에요.</p>
     </div>
   );
 }

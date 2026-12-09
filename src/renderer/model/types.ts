@@ -114,6 +114,8 @@ export interface Clip {
   reversedPath?: string;
   /** voice effect / noise removal: a processed copy of the media's sound (same timing) is played instead */
   voice?: { preset: string; denoise: boolean; file: string };
+  /** person cut-out without a green screen: remove the background, or blur it */
+  cutout?: { mode: 'remove' | 'blur'; blur: number };
   /** green/blue screen removal */
   chroma?: { color: string; similarity: number; smooth: number };
   /** shape mask in the clip's own space (fractions of the clip size) */

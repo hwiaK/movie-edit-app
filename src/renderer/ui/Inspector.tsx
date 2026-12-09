@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { loadSegmenter, onSegmenterReady, segmenterReady } from '../lib/segment';
 import { useStore } from '../model/store';
 import { AnimProp, Clip, MaskSpec, Project } from '../model/types';
 import {
@@ -203,6 +204,7 @@ function TransformSection({ clip, project, time }: { clip: Clip; project: Projec
           <div className="btn-row"><button onClick={() => replaceClipMedia(clip.id)}>클립 교체 (다른 사진·영상으로)</button></div>
           <h4>화면 채우기</h4>
           <Seg value={clip.fit} options={[{ v: 'fit', l: '맞춤 (전체 보이기)' }, { v: 'fill', l: '채우기 (꽉 차게)' }]} onChange={(v) => edit(clip.id, (c) => { c.fit = v; }, false)} />
+          <CutoutSection clip={clip} project={project} />
           <ChromaSection clip={clip} />
           <h4>자르기 (크롭)</h4>
           <Slider label="왼쪽" value={clip.crop.l} min={0} max={0.45} onChange={(v) => edit(clip.id, (c) => { c.crop.l = v; })} unit={U.pct} />
@@ -273,6 +275,53 @@ function MaskSection({ clip }: { clip: Clip }) {
       )}
     </>
   );
+}
+
+function CutoutSection({ clip, project }: { clip: Clip; project: Project }) {
+  const cut = clip.cutout;
+  const ready = useSegReady(!!cut);
+  const onMain = project.tracks.find((t) => t.kind === 'video')?.clips.includes(clip);
+  return (
+    <>
+      <h4>배경 지우기 (사람 자동 인식)</h4>
+      <div className="anim-chips">
+        <button className={!cut ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.cutout = undefined; }, false)}>끄기</button>
+        <button className={cut?.mode === 'remove' ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.cutout = { blur: 0.5, ...c.cutout, mode: 'remove' }; }, false)}>배경 지우기</button>
+        <button className={cut?.mode === 'blur' ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.cutout = { blur: 0.5, ...c.cutout, mode: 'blur' }; }, false)}>배경만 흐리게</button>
+      </div>
+      {cut && !ready && <p className="hint">사람을 찾는 기능을 준비하는 중이에요…</p>}
+      {cut?.mode === 'blur' && <Slider label="흐림 정도" value={cut.blur} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.cutout!.blur = v; })} unit={U.pct} />}
+      {cut?.mode === 'remove' && (
+        <>
+          <p className="hint">{onMain
+            ? '지운 자리에 깔 배경을 고르세요. 영상을 배경으로 쓰려면 배경 영상을 메인에, 이 클립을 그 위 층으로 옮기면 돼요.'
+            : '지운 자리에는 아래 층(메인 영상 등)이 보여요.'}</p>
+          {onMain && (
+            <div className="bg-row">
+              {['#000000', '#ffffff', '#00b140', '#4dabf7', '#ffd43b'].map((c) => (
+                <button key={c} className={`swatch ${project.background === c ? 'on' : ''}`} style={{ background: c }} onClick={() => S().update((p) => { p.background = c; })} />
+              ))}
+              {['#ff9a8b,#ff6a88', '#a18cd1,#fbc2eb', '#84fab0,#8fd3f4'].map((g) => (
+                <button key={g} className={`swatch ${project.background === 'grad:' + g ? 'on' : ''}`} style={{ background: `linear-gradient(135deg, ${g})` }} onClick={() => S().update((p) => { p.background = 'grad:' + g; })} />
+              ))}
+              <button className={project.background.startsWith('media:') ? 'on' : ''} onClick={pickBackgroundImage}>사진…</button>
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function useSegReady(want: boolean) {
+  const [ready, setReady] = useState(segmenterReady());
+  useEffect(() => {
+    if (!want || ready) return;
+    const off = onSegmenterReady(() => setReady(segmenterReady()));
+    loadSegmenter();
+    return () => { off(); };
+  }, [want, ready]);
+  return ready;
 }
 
 function ChromaSection({ clip }: { clip: Clip }) {
