@@ -1,6 +1,6 @@
 import { detectBeats } from './beats';
 import { listVoices, speak } from './tts';
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, screen, shell } from 'electron';
 import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -119,12 +119,36 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+/** window size/place from last time, kept inside a screen that is still connected */
+function startBounds() {
+  const file = path.join(dataDir(), 'window.json');
+  let saved: { x: number; y: number; width: number; height: number } | null = null;
+  try { saved = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* first start */ }
+  const area = (saved ? screen.getDisplayMatching(saved) : screen.getPrimaryDisplay()).workArea;
+  // never bigger than the usable part of the screen (menu bar and Dock excluded)
+  const width = Math.min(saved?.width ?? 1440, area.width), height = Math.min(saved?.height ?? 900, area.height);
+  const inside = saved && saved.x >= area.x && saved.y >= area.y && saved.x + width <= area.x + area.width && saved.y + height <= area.y + area.height;
+  return {
+    width, height,
+    x: inside ? saved!.x : Math.round(area.x + (area.width - width) / 2),
+    y: inside ? saved!.y : Math.round(area.y + (area.height - height) / 2),
+    minWidth: Math.min(1000, area.width), minHeight: Math.min(640, area.height),
+    save: () => {
+      if (!win || win.isDestroyed() || win.isFullScreen() || win.isMaximized() || win.isMinimized()) return;
+      fs.writeFileSync(file, JSON.stringify(win.getBounds()));
+    },
+  };
+}
+
 function createWindow() {
+  const b = startBounds();
   win = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 1100,
-    minHeight: 700,
+    width: b.width,
+    height: b.height,
+    x: b.x,
+    y: b.y,
+    minWidth: b.minWidth,
+    minHeight: b.minHeight,
     backgroundColor: '#14131a',
     title: 'Movie Edit App',
     webPreferences: {
@@ -136,6 +160,10 @@ function createWindow() {
     },
   });
   win.setMenuBarVisibility(false);
+  let saveTimer: NodeJS.Timeout | null = null;
+  const later = () => { if (saveTimer) clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { b.save(); } catch { /* ignore */ } }, 500); };
+  win.on('resize', later);
+  win.on('move', later);
   // Block navigation away from the app and new windows (security).
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
