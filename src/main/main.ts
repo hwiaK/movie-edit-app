@@ -1,4 +1,5 @@
 import { detectBeats } from './beats';
+import { listVoices, speak } from './tts';
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron';
 import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
@@ -33,6 +34,7 @@ const dirs = {
   templates: () => path.join(dataDir(), 'templates'),
   media: () => path.join(dataDir(), 'media'),
   cache: () => path.join(dataDir(), 'cache'),
+  luts: () => path.join(dataDir(), 'luts'),
 };
 
 const MIME: Record<string, string> = {
@@ -302,6 +304,60 @@ function registerIpc() {
     return out;
   });
 
+  // ---- LUTs (.cube colour tables, e.g. DJI D-Log M or Apple Log to normal colour) ----
+  // kept in <userData>/luts as lut-<hash>.cube with a .json side file holding the display name
+  const listLuts = async () => {
+    const out: { id: string; name: string }[] = [];
+    for (const f of await fsp.readdir(dirs.luts()).catch(() => [] as string[])) {
+      if (!f.endsWith('.json')) continue;
+      try { out.push(JSON.parse(await fsp.readFile(path.join(dirs.luts(), f), 'utf8'))); } catch { /* skip */ }
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  };
+  ipcMain.handle('lut:list', () => listLuts());
+  ipcMain.handle('lut:import', async () => {
+    const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'LUT (.cube)', extensions: ['cube'] }] });
+    if (r.canceled) return [];
+    const added: { id: string; name: string }[] = [];
+    for (const file of r.filePaths) {
+      const text = await fsp.readFile(file, 'utf8');
+      if (!/LUT_3D_SIZE/i.test(text)) throw new Error(path.basename(file) + ': 3D LUT(.cube)가 아니에요');
+      const id = 'lut-' + hashKey(text.length, text.slice(0, 2000), text.slice(-2000));
+      await fsp.writeFile(path.join(dirs.luts(), id + '.cube'), text);
+      const meta = { id, name: path.basename(file).replace(/\.cube$/i, '') };
+      await fsp.writeFile(path.join(dirs.luts(), id + '.json'), JSON.stringify(meta));
+      added.push(meta);
+    }
+    return added;
+  });
+  ipcMain.handle('lut:remove', async (_e, id: string) => {
+    if (!/^lut-[0-9a-f]+$/.test(id)) return;
+    await fsp.unlink(path.join(dirs.luts(), id + '.cube')).catch(() => {});
+    await fsp.unlink(path.join(dirs.luts(), id + '.json')).catch(() => {});
+  });
+  // makes a colour-corrected copy of a clip range: the LUT is applied by ffmpeg on the original (10-bit) pictures
+  ipcMain.handle('media:applyLut', async (_e, file: string, inT: number, outT: number, lutId: string, strength: number) => {
+    if (!/^lut-[0-9a-f]+$/.test(lutId)) throw new Error('bad lut');
+    const out = path.join(dirs.cache(), `graded-${hashKey(file, inT, outT, lutId, strength)}.mp4`);
+    if (fs.existsSync(out)) return out;
+    const info = await probe(file);
+    const dur = Math.max(0.1, outT - inT);
+    const progress = (s: string) => {
+      const m = /time=(\d+:\d+:[\d.]+)/.exec(s);
+      if (m) send('media:proxyProgress', { file, progress: Math.min(1, parseTime(m[1]) / dur) });
+    };
+    const k = Math.max(0, Math.min(1, strength));
+    const lut = `lut3d=file=${lutId}.cube:interp=tetrahedral`;
+    const vf = k >= 0.999 ? `${lut},format=yuv420p` : `split[a][b];[b]${lut}[l];[a][l]blend=all_expr='A+(B-A)*${k.toFixed(3)}',format=yuv420p`;
+    const args = ['-y', '-ss', String(inT), '-to', String(outT), '-i', file, '-vf', vf, '-c:v', 'libx264', '-preset', 'fast', '-crf', '15'];
+    if (info.hasAudio) args.push('-c:a', 'aac', '-b:a', '192k');
+    args.push(out + '.part.mp4');
+    const r = await run(args, progress, dirs.luts());
+    if (r.code !== 0) throw new Error('LUT 적용 실패: ' + r.stderr.slice(-600));
+    await fsp.rename(out + '.part.mp4', out);
+    return out;
+  });
+
   // Stabilization (two passes of vid.stab; falls back to the simpler deshake filter when vid.stab is missing).
   ipcMain.handle('media:stabilize', async (_e, file: string, inT: number, outT: number, strength: number) => {
     const out = path.join(dirs.cache(), `stab-${hashKey(file, inT, outT, strength)}.mp4`);
@@ -424,6 +480,13 @@ function registerIpc() {
     const res = detectBeats(x, SR);
     await fsp.writeFile(cacheFile, JSON.stringify(res)).catch(() => {});
     return res;
+  });
+
+  ipcMain.handle('tts:voices', () => listVoices().catch(() => []));
+  ipcMain.handle('tts:speak', async (_e, text: string, voice: string, rate: number) => {
+    const out = path.join(dirs.media(), `tts-${Date.now()}-${hashKey(text, voice, rate)}.wav`);
+    await speak(text, voice, rate, out);
+    return out;
   });
 
   ipcMain.handle('media:writeBinary', async (_e, name: string, data: ArrayBuffer) => {

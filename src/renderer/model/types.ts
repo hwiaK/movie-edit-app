@@ -113,6 +113,8 @@ export interface Clip {
   fadeOut: number;
   reversedPath?: string;
   /** speed curve: the clip plays a re-timed copy; the original media range is kept so the curve can be changed or removed */
+  /** colour LUT applied by ffmpeg: the clip plays a graded copy whose time 0 is `offset` in the original media */
+  lut?: { id: string; name: string; strength: number; mediaId: string; offset: number };
   /** stabilized: the clip plays a steadied copy whose time 0 is `offset` in the original media */
   stab?: { level: number; mediaId: string; offset: number };
   curve?: { preset: string; mediaId: string; in: number; span: number };
@@ -155,6 +157,10 @@ export interface Track {
   muted: boolean;
   hidden: boolean;
   locked: boolean;
+  /** name typed by the user (shown instead of the automatic name) */
+  label?: string;
+  /** row height in the timeline (px) */
+  height?: number;
 }
 
 export interface Marker { t: number; beat?: boolean }

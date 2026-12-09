@@ -163,7 +163,7 @@ export const EFFECTS = [
   { id: 'to-mono', name: '점점 흑백' },
   { id: 'from-mono', name: '흑백에서 컬러로' },
   { id: 'fade-black', name: '점점 어둡게' },
-  { id: 'rain', name: '비 오는 필름' },
+  { id: 'rain', name: '비 내림' },
   { id: 'snow', name: '눈 내림' },
   { id: 'light-leak', name: '빛 번짐' },
   { id: 'dreamy', name: '몽환 빛' },

@@ -152,6 +152,8 @@ export class PreviewSources implements SourceProvider {
         };
         let el = map.get(c.id) as HTMLMediaElement | undefined;
         if (el && !isVideo && el.dataset.file !== soundFile) { this.release(map, c.id); el = undefined; }
+        // the clip now plays another file (stabilized, speed curve, LUT, replaced clip…): load the new one
+        if (el && isVideo && el.dataset.file !== m.playPath) { this.release(map, c.id); el = undefined; }
         if (!el && near) {
           el = isVideo ? this.makeElement(document.createElement('video'), m) : this.makeElement(new Audio(), m, soundFile);
           if (isVideo) (el as HTMLVideoElement).playsInline = true;

@@ -387,9 +387,19 @@ function drawClip(
     lc.save();
     lc.globalCompositeOperation = 'source-atop';
     if (Math.abs(rf.temperature) > 0.01) {
-      lc.globalAlpha = Math.abs(rf.temperature) * 0.28;
-      lc.fillStyle = rf.temperature > 0 ? '#ff8a1f' : '#1f7bff';
-      lc.fillRect(0, 0, W, H);
+      // white balance by scaling the colour channels (multiply keeps contrast; a plain colour wash made the picture murky)
+      const a = Math.min(1, Math.abs(rf.temperature));
+      const keep = (k: number) => Math.round(255 * (1 - k * a));
+      const tint = getScratch('tint', W, H);
+      tint.ctx.drawImage(layer.c, 0, 0);
+      tint.ctx.globalCompositeOperation = 'multiply';
+      tint.ctx.fillStyle = rf.temperature > 0 ? `rgb(255,${keep(0.1)},${keep(0.32)})` : `rgb(${keep(0.32)},${keep(0.1)},255)`;
+      tint.ctx.fillRect(0, 0, W, H);
+      tint.ctx.globalCompositeOperation = 'destination-in'; // keep the clip's own transparency
+      tint.ctx.drawImage(layer.c, 0, 0);
+      lc.globalCompositeOperation = 'copy';
+      lc.drawImage(tint.c, 0, 0);
+      lc.globalCompositeOperation = 'source-atop';
     }
     if (rf.vignette > 0.01) {
       lc.globalAlpha = 1;
@@ -648,34 +658,57 @@ function applyEffect(ctx: Ctx, clip: Clip, t: number, W: number, H: number) {
       break;
     }
     case 'rain': {
-      // cool, slightly dark film look with falling streaks
+      // overcast look: a little darker, cooler and hazier
       ctx.save();
       ctx.globalCompositeOperation = 'multiply';
-      ctx.fillStyle = `rgba(150,170,200,${(0.5 * s).toFixed(3)})`;
+      ctx.fillStyle = `rgba(120,135,160,${(0.45 * s).toFixed(3)})`;
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalCompositeOperation = 'screen';
+      ctx.fillStyle = `rgba(70,80,95,${(0.35 * s).toFixed(3)})`;
       ctx.fillRect(0, 0, W, H);
       ctx.restore();
+      // three depths of falling streaks: far ones small, faint and slow; near ones long, soft and fast
+      const u = Math.min(W, H) / 1080;
+      const wind = 0.18;
+      const layers = [
+        { n: 420, len: 0.035, speed: 1.1, width: 1.0, alpha: 0.22, blur: 0 },
+        { n: 200, len: 0.07, speed: 1.8, width: 1.6, alpha: 0.3, blur: 0 },
+        { n: 60, len: 0.16, speed: 3.0, width: 3.2, alpha: 0.22, blur: 2.5 },
+      ];
+      layers.forEach((L, li) => {
+        ctx.save();
+        if (L.blur) ctx.filter = `blur(${(L.blur * u).toFixed(1)}px)`;
+        ctx.strokeStyle = `rgba(215,225,240,${(L.alpha * Math.min(1, 0.4 + s)).toFixed(3)})`;
+        ctx.lineWidth = L.width * u;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        const n = Math.round(L.n * s);
+        const len = H * L.len;
+        for (let i = 0; i < n; i++) {
+          const seed = i * 3.17 + li * 101;
+          const sp = L.speed * (0.85 + rnd(seed) * 0.3);
+          const yy = ((rnd(seed + 0.5) + lt * sp) % 1) * (H + len) - len;
+          const xx = rnd(seed + 0.25) * (W + H * wind) - H * wind + yy * wind;
+          ctx.moveTo(xx, yy);
+          ctx.lineTo(xx + len * wind, yy + len);
+        }
+        ctx.stroke();
+        ctx.restore();
+      });
+      // splashes where drops hit the bottom part of the frame
       ctx.save();
-      const n = Math.round(240 * s);
-      const len = H * 0.08, u = Math.min(W, H) / 1080;
-      ctx.strokeStyle = 'rgba(225,238,255,0.6)';
-      ctx.lineWidth = 2.4 * u;
-      ctx.beginPath();
-      for (let i = 0; i < n; i++) {
-        const sp = 1.4 + rnd(i) * 1.2;
-        const y = ((rnd(i + 0.5) + lt * sp) % 1.1) * H * 1.1 - len;
-        const x = rnd(i + 0.25) * W * 1.1 - W * 0.05 + y * 0.12;
-        ctx.moveTo(x, y);
-        ctx.lineTo(x + len * 0.12, y + len);
-      }
-      ctx.stroke();
-      // a few film scratches that jump around
-      const fr = Math.floor(lt * 12);
-      ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+      ctx.strokeStyle = `rgba(220,230,245,${(0.35 * s).toFixed(3)})`;
       ctx.lineWidth = 1.2 * u;
-      for (let i = 0; i < 2; i++) {
-        if (rnd(fr * 3 + i) > 0.6) continue;
-        const x = rnd(fr * 7 + i) * W;
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + (rnd(fr + i) - 0.5) * 20 * u, H); ctx.stroke();
+      const fr = Math.floor(lt * 24);
+      for (let i = 0; i < Math.round(26 * s); i++) {
+        const age = ((lt * 24 + rnd(i * 7.7) * 6) % 6) / 6;
+        const sx = rnd(i * 3.3 + Math.floor((lt * 24 + rnd(i * 7.7) * 6) / 6)) * W;
+        const sy = H * (0.78 + rnd(i * 5.1 + fr * 0) * 0.2);
+        const r = (4 + age * 14) * u;
+        ctx.globalAlpha = 1 - age;
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, r, r * 0.3, 0, Math.PI, Math.PI * 2);
+        ctx.stroke();
       }
       ctx.restore();
       break;

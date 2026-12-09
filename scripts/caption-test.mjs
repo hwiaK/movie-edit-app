@@ -2,7 +2,8 @@
 // Usage: node scripts/caption-test.mjs <video-with-speech> <language> [model]
 // Prints GitHub Actions ::notice:: / ::error:: lines so results show up as annotations in CI.
 import { _electron as electron } from 'playwright';
-const [file, language = 'english', model = 'onnx-community/whisper-base', expect = ''] = process.argv.slice(2);
+const [file, language = 'english', model = 'onnx-community/whisper-base', expect = '', quiet = ''] = process.argv.slice(2);
+// quiet = "0-3,9-14": time ranges without speech where no caption may appear
 const gh = !!process.env.GITHUB_ACTIONS;
 const say = (kind, msg) => console.log(gh ? `::${kind}::${msg.replace(/\n/g, ' ')}` : `[${kind}] ${msg}`);
 const app = await electron.launch({
@@ -34,5 +35,14 @@ const text = res.caps.join(' | ');
 say(res.caps.length ? 'notice' : 'error', `captions ${language} ${model} (${secs}s): ${res.caps.length} lines: ${text.slice(0, 900)}`);
 if (!res.caps.length) say('error', 'toasts: ' + res.toasts.join(' / '));
 if (expect && !text.toLowerCase().includes(expect.toLowerCase())) say('error', `expected "${expect}" in captions`);
+let bad = 0;
+for (const q of quiet.split(',').filter(Boolean)) {
+  const [a, b] = q.split('-').map(Number);
+  for (const c of res.caps) {
+    const m = /^\[([\d.]+)-([\d.]+)\]/.exec(c);
+    if (m && +m[1] < b - 0.3 && +m[2] > a + 0.3) { bad++; say('error', `caption in quiet part ${q}: ${c}`); }
+  }
+}
+if (quiet && !bad) say('notice', `no captions in quiet parts ${quiet}`);
 await app.close();
 process.exit(res.caps.length ? 0 : 1);

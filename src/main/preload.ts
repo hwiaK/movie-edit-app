@@ -7,6 +7,12 @@ const api = {
   makeReverse: (file: string, inT: number, outT: number): Promise<string> => ipcRenderer.invoke('media:reverse', file, inT, outT),
   makeSpeedCurve: (file: string, inT: number, outT: number, points: number[], fps: number): Promise<string> => ipcRenderer.invoke('media:speedCurve', file, inT, outT, points, fps),
   stabilize: (file: string, inT: number, outT: number, strength: number): Promise<string> => ipcRenderer.invoke('media:stabilize', file, inT, outT, strength),
+  lutList: (): Promise<{ id: string; name: string }[]> => ipcRenderer.invoke('lut:list'),
+  lutImport: (): Promise<{ id: string; name: string }[]> => ipcRenderer.invoke('lut:import'),
+  lutRemove: (id: string): Promise<void> => ipcRenderer.invoke('lut:remove', id),
+  applyLut: (file: string, inT: number, outT: number, lutId: string, strength: number): Promise<string> => ipcRenderer.invoke('media:applyLut', file, inT, outT, lutId, strength),
+  ttsVoices: (): Promise<{ id: string; name: string; lang: string }[]> => ipcRenderer.invoke('tts:voices'),
+  ttsSpeak: (text: string, voice: string, rate: number): Promise<string> => ipcRenderer.invoke('tts:speak', text, voice, rate),
   makeAudioFx: (file: string, preset: string, denoise: boolean): Promise<string> => ipcRenderer.invoke('media:audioFx', file, preset, denoise),
   writeBinary: (name: string, data: ArrayBuffer): Promise<string> => ipcRenderer.invoke('media:writeBinary', name, data),
   onProxyProgress: (cb: (p: { file: string; progress: number }) => void) => {

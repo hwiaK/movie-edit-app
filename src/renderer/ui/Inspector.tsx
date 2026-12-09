@@ -1,3 +1,4 @@
+import { ColorInput } from './ColorPicker';
 import { clearMarkers, cutAtBeats, findBeats, fitClipsToBeats } from '../lib/beats';
 import React, { useEffect, useRef, useState } from 'react';
 import { loadSegmenter, onSegmenterReady, segmenterReady } from '../lib/segment';
@@ -10,7 +11,7 @@ import { closeGaps, findClip, maxDuration, mediaOf, prevAdjacent, resolveOverlap
 import { copyAttributes, openPasteAttributes } from '../lib/attributes';
 import { propValue, transitionDefaultDir } from '../render/compositor';
 import {
-  SPEED_CURVES, VOICE_PRESETS, setSpeedCurve, setStabilize, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
+  SPEED_CURVES, VOICE_PRESETS, setSpeedCurve, setStabilize, setLut, speakTextClips, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
 } from '../lib/actions';
 import { mediaUrl } from '../lib/util';
 import { Icon } from './icons';
@@ -346,7 +347,7 @@ function ChromaSection({ clip }: { clip: Clip }) {
         <button className={!ck ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.chroma = undefined; }, false)}>끄기</button>
         <button className={ck?.auto === 'green' ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.chroma = { similarity: 0.4, smooth: 0.25, ...c.chroma, color: '#00b140', auto: 'green' }; }, false)}>초록 배경</button>
         <button className={ck?.auto === 'blue' ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.chroma = { similarity: 0.4, smooth: 0.25, ...c.chroma, color: '#0047bb', auto: 'blue' }; }, false)}>파란 배경</button>
-        <label className={`chip-color ${ck && !ck.auto ? 'on' : ''}`}>직접 고르기 <input type="color" value={ck?.color ?? '#00b140'} onPointerDown={() => S().checkpoint()} onChange={(e) => edit(clip.id, (c) => { c.chroma = { similarity: 0.4, smooth: 0.25, ...c.chroma, color: e.target.value, auto: undefined }; })} /></label>
+        <label className={`chip-color ${ck && !ck.auto ? 'on' : ''}`}>직접 고르기 <ColorInput value={ck?.color ?? '#00b140'} onStart={() => S().checkpoint()} onChange={(v) => edit(clip.id, (c) => { c.chroma = { similarity: 0.4, smooth: 0.25, ...c.chroma, color: v, auto: undefined }; })} /></label>
       </div>
       {ck && (
         <>
@@ -387,6 +388,43 @@ function MyTextStyles({ clip }: { clip: Clip }) {
   );
 }
 
+let voiceCache: { id: string; name: string; lang: string }[] | null = null;
+function SpeakBox({ clip }: { clip: Clip }) {
+  const [voices, setVoices] = useState(voiceCache ?? []);
+  const [voice, setVoice] = useState(localStorage.getItem('moa.ttsVoice') ?? '');
+  const [rate, setRate] = useState(+(localStorage.getItem('moa.ttsRate') ?? 1));
+  useEffect(() => { if (!voiceCache) window.moa.ttsVoices().then((v) => { voiceCache = v; setVoices(v); }); }, []);
+  const korean = /[가-힣]/.test(clip.text?.content ?? '');
+  const lang = korean ? 'ko' : 'en';
+  const sorted = [...voices].sort((a, b) => Number(b.lang.startsWith(lang)) - Number(a.lang.startsWith(lang)) || a.name.localeCompare(b.name));
+  const chosen = voices.some((v) => v.id === voice) ? voice : sorted.find((v) => v.lang.startsWith(lang))?.id ?? sorted[0]?.id ?? '';
+  const sameTrack = S().project!.tracks.find((t) => t.clips.includes(clip))?.clips.filter((c) => c.text) ?? [];
+  const go = (ids: string[]) => { localStorage.setItem('moa.ttsVoice', chosen); localStorage.setItem('moa.ttsRate', String(rate)); speakTextClips(ids, chosen, rate); };
+  return (
+    <div className="speak-box">
+      <h4>🔊 글자 읽어주기</h4>
+      {voices.length === 0 ? (
+        <p className="hint">이 컴퓨터에서 쓸 수 있는 목소리를 찾지 못했어요.</p>
+      ) : (
+        <>
+          <div className="slider-row">
+            <span className="sl-label">목소리</span>
+            <select value={chosen} onChange={(e) => setVoice(e.target.value)}>
+              {sorted.map((v) => <option key={v.id} value={v.id}>{v.name} ({v.lang.replace('_', '-')})</option>)}
+            </select>
+          </div>
+          <Slider label="빠르기" value={rate} min={0.5} max={2} step={0.05} onChange={setRate} unit={{ d: 2, u: 'x' }} />
+          <div className="btn-row">
+            <button className="primary" onClick={() => go([clip.id])}>이 글자 읽기</button>
+            {sameTrack.length > 1 && <button onClick={() => go(sameTrack.map((c) => c.id))}>이 트랙 글자 모두 읽기 ({sameTrack.length})</button>}
+          </div>
+          <p className="hint">컴퓨터에 들어 있는 목소리를 써서 돈이 들지 않아요. 맥은 "시스템 설정 → 손쉬운 사용 → 읽기 및 말하기"에서 한국어 목소리를 더 받을 수 있어요.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 function TextSection({ clip }: { clip: Clip }) {
   const t = clip.text!;
   const set = (fn: (c: Clip) => void, live = false) => edit(clip.id, fn, live);
@@ -406,6 +444,7 @@ function TextSection({ clip }: { clip: Clip }) {
         ))}
       </div>
       <MyTextStyles clip={clip} />
+      <SpeakBox clip={clip} />
       <div className="field font-field">
         <span>글꼴</span>
         <FontPicker value={t.font} onChange={(v) => set((c) => { c.text!.font = v; })} />
@@ -418,9 +457,9 @@ function TextSection({ clip }: { clip: Clip }) {
       </div>
       <Seg value={t.align} options={[{ v: 'left', l: '왼쪽' }, { v: 'center', l: '가운데' }, { v: 'right', l: '오른쪽' }]} onChange={(v) => set((c) => { c.text!.align = v; })} />
       <div className="color-row">
-        <label>글자색 <input type="color" value={t.color} onChange={(e) => set((c) => { c.text!.color = e.target.value; }, true)} onPointerDown={() => S().checkpoint()} /></label>
-        <label>테두리 <input type="color" value={t.strokeColor} onChange={(e) => set((c) => { c.text!.strokeColor = e.target.value; }, true)} onPointerDown={() => S().checkpoint()} /></label>
-        <label>배경 <input type="color" value={t.bgColor} onChange={(e) => set((c) => { c.text!.bgColor = e.target.value; }, true)} onPointerDown={() => S().checkpoint()} /></label>
+        <label>글자색 <ColorInput value={t.color} onStart={() => S().checkpoint()} onChange={(v) => set((c) => { c.text!.color = v; }, true)} /></label>
+        <label>테두리 <ColorInput value={t.strokeColor} onStart={() => S().checkpoint()} onChange={(v) => set((c) => { c.text!.strokeColor = v; }, true)} /></label>
+        <label>배경 <ColorInput value={t.bgColor} onStart={() => S().checkpoint()} onChange={(v) => set((c) => { c.text!.bgColor = v; }, true)} /></label>
       </div>
       <Slider label="테두리 두께" value={t.strokeWidth} min={0} max={20} step={0.5} onChange={(v) => set((c) => { c.text!.strokeWidth = v; }, true)} unit={U.d1} />
       <Slider label="배경 진하기" value={t.bgOpacity} min={0} max={1} onChange={(v) => set((c) => { c.text!.bgOpacity = v; }, true)} unit={U.pct} />
@@ -569,10 +608,48 @@ function AnimSection({ clip }: { clip: Clip }) {
   );
 }
 
-function FilterSection({ clip }: { clip: Clip }) {
+function LutBox({ clip, project }: { clip: Clip; project: Project }) {
+  const [luts, setLuts] = useState<{ id: string; name: string }[]>([]);
+  const [strength, setStrength] = useState(clip.lut?.strength ?? 1);
+  useEffect(() => { window.moa.lutList().then(setLuts).catch(() => {}); }, []);
+  const isVideo = clip.lut || mediaOf(project, clip)?.kind === 'video';
+  if (!isVideo) return null;
+  const add = async () => {
+    try {
+      const added = await window.moa.lutImport();
+      setLuts(await window.moa.lutList());
+      if (added[0]) setLut(clip.id, added[0], strength);
+    } catch (e) { S().showToast(String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
+  };
+  return (
+    <div className="lut-box">
+      <h4>LUT (카메라 색 되살리기)</h4>
+      <p className="hint">DJI D-Log M, 아이폰 Apple Log처럼 "로그"로 찍어 회색빛으로 탁한 영상에 써요. 카메라 회사에서 받은 .cube 파일을 한 번 불러오면 계속 쓸 수 있어요. 일반 모드로 찍은 영상에는 필요 없어요.</p>
+      <div className="anim-chips">
+        <button className={!clip.lut ? 'on' : ''} onClick={() => setLut(clip.id, null)}>끄기</button>
+        {luts.map((l) => (
+          <button key={l.id} className={clip.lut?.id === l.id ? 'on' : ''} title="오른쪽 클릭: 목록에서 지우기" onClick={() => setLut(clip.id, l, strength)}
+            onContextMenu={async (e) => { e.preventDefault(); if (confirm(`"${l.name}" LUT를 목록에서 지울까요?`)) { await window.moa.lutRemove(l.id); setLuts(await window.moa.lutList()); } }}>
+            {l.name}
+          </button>
+        ))}
+        <button onClick={add}>+ LUT 불러오기…</button>
+      </div>
+      <div className="anim-chips">
+        <span className="muted" style={{ alignSelf: 'center' }}>세기</span>
+        {[0.5, 0.75, 1].map((k) => (
+          <button key={k} className={Math.abs(strength - k) < 0.01 ? 'on' : ''} onClick={() => { setStrength(k); if (clip.lut) setLut(clip.id, { id: clip.lut.id, name: clip.lut.name }, k); }}>{Math.round(k * 100)}%</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function FilterSection({ clip, project }: { clip: Clip; project: Project }) {
   const f = clip.filter;
   return (
     <section>
+      <LutBox clip={clip} project={project} />
       <h4>필터</h4>
       <div className="preset-chips">
         <button className={!f.preset ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.filter.preset = null; }, false)}>원본</button>
@@ -709,7 +786,7 @@ function ProjectSection({ project }: { project: Project }) {
         {['#000000', '#ffffff', '#1e1b2e', '#ff6b6b', '#ffd43b', '#4dabf7', '#69db7c'].map((c) => (
           <button key={c} className={`swatch ${project.background === c ? 'on' : ''}`} style={{ background: c }} onClick={() => S().update((p) => { p.background = c; })} />
         ))}
-        <input type="color" value={project.background.startsWith('#') ? project.background : '#000000'} onChange={(e) => S().update((p) => { p.background = e.target.value; }, false)} onPointerDown={() => S().checkpoint()} />
+        <ColorInput value={project.background.startsWith('#') ? project.background : '#000000'} onStart={() => S().checkpoint()} onChange={(v) => S().update((p) => { p.background = v; }, false)} />
       </div>
       <div className="bg-row">
         {GRADIENTS.map((g) => (
@@ -806,7 +883,7 @@ export function Inspector() {
         {active === 'audio' && <AudioSection clip={c} project={project} />}
         {active === 'speed' && <SpeedSection clip={c} project={project} />}
         {active === 'anim' && <AnimSection clip={c} />}
-        {active === 'filter' && <FilterSection clip={c} />}
+        {active === 'filter' && <FilterSection clip={c} project={project} />}
         {active === 'transition' && <TransitionSection clip={c} project={project} />}
         {active === 'effect' && <EffectSection clip={c} />}
       </div>

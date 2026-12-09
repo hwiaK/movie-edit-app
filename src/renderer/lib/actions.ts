@@ -868,3 +868,67 @@ export async function setStabilize(clipId: string, level: number) {
     S().setBusy(null);
   }
 }
+
+/** applies a .cube LUT (camera log -> normal colour) to a video clip; null removes it */
+export async function setLut(clipId: string, lut: { id: string; name: string } | null, strength = 1) {
+  const { project } = S();
+  const f = project && findClip(project, clipId);
+  if (!project || !f) return;
+  const c = f.clip;
+  const base = c.lut ? { mediaId: c.lut.mediaId, in: c.in + c.lut.offset } : c.mediaId ? { mediaId: c.mediaId, in: c.in } : null;
+  const om = base && project.media.find((m) => m.id === base.mediaId);
+  if (!base || !om || om.kind !== 'video') return S().showToast('영상 클립에만 쓸 수 있어요');
+  if (!lut) {
+    if (!c.lut) return;
+    S().update((p) => { const ff = findClip(p, clipId); if (ff) Object.assign(ff.clip, { mediaId: base.mediaId, in: base.in, lut: undefined }); });
+    return;
+  }
+  const span = c.duration * c.speed;
+  const label = `색 바꾸는 중… (${lut.name})`;
+  const off = window.moa.onProxyProgress((p) => { if (p.file === om.playPath) S().setBusy({ label, progress: p.progress }); });
+  S().setBusy({ label, progress: 0 });
+  try {
+    // use the original file when there is one: it keeps the camera's full colour depth
+    const src = om.path || om.playPath;
+    const out = await window.moa.applyLut(src, base.in, Math.min(om.duration, base.in + span + 0.05), lut.id, strength);
+    const info = await window.moa.probe(out);
+    const nm: Media = { ...om, id: uid('m_'), path: out, playPath: out, name: `${om.name} (${lut.name})`, duration: info.duration || span };
+    S().update((p) => {
+      p.media.push(nm);
+      const ff = findClip(p, clipId);
+      if (ff) Object.assign(ff.clip, { mediaId: nm.id, in: 0, lut: { id: lut.id, name: lut.name, strength, mediaId: base.mediaId, offset: base.in } });
+    });
+  } catch (e) {
+    console.error(e);
+    S().showToast('LUT를 적용하지 못했어요: ' + String((e as Error).message ?? e).slice(0, 120));
+  } finally {
+    off();
+    S().setBusy(null);
+  }
+}
+
+/** reads text clips aloud with the computer's own voices and puts the sound on an audio track under them */
+export async function speakTextClips(clipIds: string[], voice: string, rate: number) {
+  const { project } = S();
+  if (!project) return;
+  const clips = clipIds.map((id) => findClip(project, id)?.clip).filter((c): c is Clip => !!c?.text?.content.trim());
+  if (!clips.length) return S().showToast('읽을 글자가 없어요');
+  try {
+    for (let i = 0; i < clips.length; i++) {
+      S().setBusy({ label: `목소리 만드는 중… ${i + 1}/${clips.length}`, progress: i / clips.length });
+      const c = clips[i];
+      const file = await window.moa.ttsSpeak(c.text!.content.replace(/\n/g, ' '), voice, rate);
+      const [m] = await importFiles([file]);
+      if (!m) continue;
+      m.name = '읽어주기: ' + c.text!.content.slice(0, 12);
+      S().update((p) => { if (!p.media.some((x) => x.id === m.id)) p.media.push(m); });
+      addMediaToTimeline(m, c.start);
+    }
+    S().showToast(clips.length > 1 ? `글자 ${clips.length}개를 읽어 넣었어요` : '읽어주는 목소리를 넣었어요');
+  } catch (e) {
+    console.error(e);
+    S().showToast(String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '').slice(0, 140));
+  } finally {
+    S().setBusy(null);
+  }
+}

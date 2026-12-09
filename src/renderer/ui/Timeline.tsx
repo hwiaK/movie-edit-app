@@ -23,12 +23,14 @@ const HEAD_W = 150;
 const RULER_H = 26;
 /** row height from what the track holds (layers can mix videos, text, stickers and effects) */
 function rowH(t: Track) {
+  if (t.height) return t.height;
   if (t.kind === 'audio') return 44;
   if (t.kind === 'video' || t.clips.some((c) => c.mediaId)) return 72;
   return t.clips.some((c) => c.sticker) ? 34 : 30;
 }
 /** track name shown in the header: what it holds, not a fixed category */
 function trackLabel(t: Track, isMain: boolean, p: Project) {
+  if (t.label) return t.label;
   if (isMain) return '메인';
   if (t.kind === 'audio') return t.name;
   const kinds = new Set(t.clips.map((c) => (c.text ? '텍스트' : c.sticker ? '스티커' : c.effect ? '효과' : p.media.find((m) => m.id === c.mediaId)?.kind === 'image' ? '사진' : '영상')));
@@ -216,15 +218,41 @@ export function Timeline() {
     return () => { window.removeEventListener('keydown', k); window.removeEventListener('keyup', k); window.removeEventListener('blur', off); };
   }, []);
   const [dropRow, setDropRow] = useState<string | null>(null);
-  const [trackDrag, setTrackDrag] = useState<{ id: string; over: string | null } | null>(null);
+  // macOS only refreshes the mouse pointer when something under it changes: briefly lay a sheet over
+  // the timeline when the tool changes so the new tool's pointer shows right away
+  const [cursorKick, setCursorKick] = useState(false);
+  useEffect(() => {
+    setCursorKick(true);
+    const id = setTimeout(() => setCursorKick(false), 80);
+    return () => clearTimeout(id);
+  }, [tool]);
+  const [trackDrag, setTrackDrag] = useState<{ id: string; over: string | null; x: number; y: number; w: number; h: number; dy: number } | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  /** drag the bottom edge of a track header to change the row height */
+  const onResizeDown = (e: React.PointerEvent, track: Track) => {
+    e.stopPropagation();
+    e.preventDefault();
+    checkpoint();
+    const y0 = e.clientY, h0 = rowH(track);
+    const move = (ev: PointerEvent) => {
+      const h = Math.round(Math.max(24, Math.min(180, h0 + ev.clientY - y0)));
+      update((p) => { const t = p.tracks.find((x) => x.id === track.id); if (t) t.height = h; }, false);
+    };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
   const [snapLine, setSnapLine] = useState<number | null>(null);
   /** drag a track by its name to change the layer order */
   const onHeadDown = (e: React.PointerEvent, track: Track) => {
-    if ((e.target as HTMLElement).closest('button')) return;
+    if ((e.target as HTMLElement).closest('button,input,.track-resize')) return;
     const main = useStore.getState().project!.tracks.find((t) => t.kind === 'video');
     if (track === main) return;
     e.preventDefault();
     const y0 = e.clientY;
+    const rowEl = (e.currentTarget as HTMLElement).closest('.tl-row') as HTMLElement;
+    const rb = rowEl.getBoundingClientRect();
+    const sb = scrollRef.current!.getBoundingClientRect();
     let moved = false, over: string | null = null;
     const move = (ev: PointerEvent) => {
       if (!moved && Math.abs(ev.clientY - y0) < 4) return;
@@ -233,7 +261,7 @@ export function Timeline() {
       const p = useStore.getState().project!;
       const o = el ? p.tracks.find((t) => t.id === el.dataset.track) : null;
       over = o && o !== track && (o.kind === 'audio') === (track.kind === 'audio') ? o.id : null;
-      setTrackDrag({ id: track.id, over });
+      setTrackDrag({ id: track.id, over, x: sb.left, y: rb.top + (ev.clientY - y0), w: sb.width, h: rb.height, dy: ev.clientY - y0 });
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
@@ -668,7 +696,23 @@ export function Timeline() {
               onDrop={(e) => onRowDrop(e, track)}
             >
               <div className={`track-head ${track !== mainTrack ? 'draggable' : ''}`} style={{ width: HEAD_W }} onPointerDown={(e) => onHeadDown(e, track)}>
-                <span className="track-name" title={track === mainTrack ? '메인 트랙' : '이름을 위아래로 끌면 트랙 순서가 바뀌어요'}>{track !== mainTrack && <span className="grip">⠿</span>}{trackLabel(track, track === mainTrack, project)}</span>
+                {renaming === track.id ? (
+                  <input
+                    className="track-rename"
+                    autoFocus
+                    defaultValue={trackLabel(track, track === mainTrack, project)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setRenaming(null); e.stopPropagation(); }}
+                    onBlur={(e) => {
+                      const v = e.target.value.trim();
+                      setRenaming(null);
+                      update((p) => { const t = p.tracks.find((x) => x.id === track.id); if (t) t.label = v || undefined; });
+                    }}
+                  />
+                ) : (
+                  <span className="track-name" title={(track === mainTrack ? '메인 트랙' : '이름을 위아래로 끌면 트랙 순서가 바뀌어요') + ' · 두 번 눌러 이름 바꾸기'} onDoubleClick={() => setRenaming(track.id)}>
+                    {track !== mainTrack && <span className="grip">⠿</span>}{trackLabel(track, track === mainTrack, project)}
+                  </span>
+                )}
                 <span className="track-tools">
                   {(track.kind === 'video' || track.kind === 'audio' || track.clips.some((c) => c.mediaId)) && (
                     <button className="mini" title={track.muted ? '소리 켜기' : '음소거'} onClick={() => toggleTrack(track.id, 'muted')}><Icon name={track.muted ? 'mute' : 'volume'} size={13} /></button>
@@ -678,6 +722,7 @@ export function Timeline() {
                   )}
                   <button className="mini" title={track.locked ? '잠금 해제' : '잠그기'} onClick={() => toggleTrack(track.id, 'locked')}><Icon name={track.locked ? 'lock' : 'unlock'} size={13} /></button>
                 </span>
+                <span className="track-resize" title="끌어서 트랙 높이 조절 (두 번 누르면 원래대로)" onPointerDown={(e) => onResizeDown(e, track)} onDoubleClick={() => update((p) => { const t = p.tracks.find((x) => x.id === track.id); if (t) t.height = undefined; })} />
               </div>
               {track.clips.map((c) => (
                 <ClipView key={c.id} clip={c} track={track} project={project} zoom={zoom} selected={c.id === selectedId || multi.includes(c.id)} onPointerDown={(e, mode) => onClipDown(e, c, track, mode)} />
@@ -717,6 +762,12 @@ export function Timeline() {
           {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.clipId)} onClose={() => setMenu(null)} />}
           {marquee && (
             <div className="marquee" style={{ left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1), width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0) }} />
+          )}
+          {cursorKick && <div className="cursor-kick" style={{ height: totalH }} />}
+          {trackDrag && trackDrag.dy !== 0 && (
+            <div className="track-ghost" style={{ left: trackDrag.x, top: trackDrag.y, width: trackDrag.w, height: trackDrag.h }}>
+              <span>{trackLabel(project.tracks.find((t) => t.id === trackDrag.id)!, false, project)}</span>
+            </div>
           )}
           {snapLine !== null && <div className="snap-line" style={{ left: HEAD_W + snapLine * zoom, height: totalH }} />}
           {bladeX !== null && <div className="blade-line" style={{ left: HEAD_W + bladeX * zoom, height: totalH }} />}

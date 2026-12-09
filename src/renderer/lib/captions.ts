@@ -10,6 +10,7 @@ const S = () => useStore.getState();
 export const ASR_MODELS = [
   { id: 'onnx-community/whisper-base', name: '빠름', size: '약 80MB', note: '짧은 말, 영어에 적당' },
   { id: 'onnx-community/whisper-small', name: '정확 (추천)', size: '약 250MB', note: '한국어 정확도가 훨씬 좋아요' },
+  { id: 'onnx-community/whisper-large-v3-turbo', name: '아주 정확 (큰 모델)', size: '약 600MB~1GB', note: '가장 정확하지만 받는 데 오래 걸리고 느려요' },
 ];
 export const ASR_LANGS = [
   { id: 'korean', name: '한국어' },
@@ -55,8 +56,9 @@ async function loadModel(id: string, onProgress: (p: number, label: string) => v
   };
   const gpu = await webGPUInfo();
   const tryLoad = async (device: 'webgpu' | 'wasm') => {
+    const big = /large/.test(id);
     const dtype = device === 'webgpu'
-      ? { encoder_model: gpu.f16 ? 'fp16' : 'fp32', decoder_model_merged: 'q4' }
+      ? { encoder_model: big ? 'q4' : gpu.f16 ? 'fp16' : 'fp32', decoder_model_merged: 'q4' }
       : { encoder_model: 'q8', decoder_model_merged: 'q8' };
     const asr = (await tf.pipeline('automatic-speech-recognition', id, { device, dtype, progress_callback } as never)) as unknown as Asr;
     return { asr, device };
@@ -88,6 +90,49 @@ function splitLine(text: string, start: number, end: number, maxChars: number) {
   return out;
 }
 
+/**
+ * Finds the parts of the sound where someone is (probably) talking, from loudness against the background level.
+ * Whisper invents text in silence or music-only parts, so only these parts are recognised and kept.
+ */
+export function speechRegions(pcm: Float32Array, rate = 16000) {
+  const FR = Math.round(rate * 0.02); // 20 ms frames
+  const n = Math.floor(pcm.length / FR);
+  const rms = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = 0;
+    for (let k = i * FR; k < (i + 1) * FR; k++) s += pcm[k] * pcm[k];
+    rms[i] = Math.sqrt(s / FR);
+  }
+  const sorted = Float32Array.from(rms).sort();
+  const floor = sorted[Math.floor(n * 0.1)] || 0;
+  const loud = sorted[Math.floor(n * 0.95)] || 0;
+  const thr = Math.max(0.006, floor * 3.2, loud * 0.12);
+  const on = Array.from(rms, (v) => v > thr);
+  // close short pauses inside speech, then drop blips
+  const fill = Math.round(0.35 / 0.02), minLen = Math.round(0.25 / 0.02);
+  const regions: [number, number][] = [];
+  let i = 0;
+  while (i < n) {
+    if (!on[i]) { i++; continue; }
+    let j = i;
+    while (j < n) {
+      if (on[j]) { j++; continue; }
+      let k = j;
+      while (k < n && !on[k] && k - j < fill) k++;
+      if (k < n && on[k] && k - j < fill) j = k; else break;
+    }
+    if (j - i >= minLen) regions.push([Math.max(0, i * 0.02 - 0.2), Math.min(pcm.length / rate, j * 0.02 + 0.25)]);
+    i = j;
+  }
+  return regions;
+}
+
+/** text Whisper is known to invent on silence (from subtitle-laden training data) */
+const HALLUCINATIONS = [
+  /시청(해 ?주셔서|해주셔서) 감사(합니다|해요)/, /구독(과|이랑)? ?좋아요/, /좋아요와 구독/, /MBC 뉴스/, /자막 ?(제공|by)/i, /다음 (영상|시간)에 (만나요|뵙겠습니다)/,
+  /^thanks? (you )?for watching/i, /^please subscribe/i, /^subtitles by/i, /^(♪|\.\.\.)+$/,
+];
+
 export interface CaptionOptions { model: string; language: string }
 
 /** recognises speech on the whole timeline and adds caption clips on a new "자막" track */
@@ -104,30 +149,45 @@ export async function autoCaptions(opts: CaptionOptions) {
     if (!pcm || !pcm.length) return S().showToast('소리를 읽지 못했어요');
     busy(0, '음성 인식 준비 중…');
     const { asr } = await loadModel(opts.model, busy);
-    // recognise in 30 s windows so progress can be shown; each window keeps its own timestamps
-    const RATE = 16000, WIN = 30 * RATE;
+    // only recognise where someone talks: group speech parts into windows of up to 25 s
+    const RATE = 16000;
+    const regions = speechRegions(pcm, RATE);
+    if (!regions.length) return S().showToast('말소리를 찾지 못했어요');
+    const groups: [number, number][] = [];
+    for (const r of regions) {
+      const g = groups[groups.length - 1];
+      if (g && r[0] - g[1] < 1.2 && r[1] - g[0] <= 25) g[1] = r[1];
+      else if (r[1] - r[0] > 28) for (let t = r[0]; t < r[1]; t += 25) groups.push([t, Math.min(r[1], t + 25)]);
+      else groups.push([r[0], r[1]]);
+    }
+    const speechIn = (a: number, b: number) => regions.reduce((s, r) => s + Math.max(0, Math.min(b, r[1]) - Math.max(a, r[0])), 0);
     const items: { start: number; end: number; text: string }[] = [];
-    const n = Math.ceil(pcm.length / WIN);
-    for (let i = 0; i < n; i++) {
-      busy(i / n, `자막 만드는 중… ${Math.round((i / n) * 100)}%`);
-      const part = pcm.subarray(i * WIN, Math.min(pcm.length, (i + 1) * WIN));
-      // skip silent windows
-      let peak = 0;
-      for (let k = 0; k < part.length; k += 64) peak = Math.max(peak, Math.abs(part[k]));
-      if (peak < 0.01) continue;
+    for (let i = 0; i < groups.length; i++) {
+      busy(i / groups.length, `자막 만드는 중… ${Math.round((i / groups.length) * 100)}%`);
+      const [g0, g1] = groups[i];
+      const part = pcm.slice(Math.floor(g0 * RATE), Math.ceil(g1 * RATE));
       const res = await asr(part, {
         return_timestamps: true,
         task: 'transcribe',
         ...(opts.language !== 'auto' ? { language: opts.language } : {}),
       });
-      const off = (i * WIN) / RATE;
       const partLen = part.length / RATE;
       for (const ch of res.chunks ?? [{ timestamp: [0, partLen], text: res.text } as Chunk]) {
         const text = ch.text.trim();
         if (!text || /^[\s.,!?…\-]*$/.test(text) || /^\[.*\]$|^\(.*\)$/.test(text)) continue;
-        const s = off + (ch.timestamp[0] ?? 0);
-        const e = off + Math.min(partLen, ch.timestamp[1] ?? partLen);
+        let s = g0 + (ch.timestamp[0] ?? 0);
+        let e = g0 + Math.min(partLen, ch.timestamp[1] ?? partLen);
         if (e - s < 0.1) continue;
+        // typical invented sign-off lines: keep them only when clearly spoken
+        if (HALLUCINATIONS.some((re) => re.test(text)) && speechIn(s, e) < (e - s) * 0.6) continue;
+        // text over (mostly) silence is invented: drop it; otherwise trim it to the talking part
+        if (speechIn(s, e) < Math.min(0.3, (e - s) * 0.25)) continue;
+        const inside = regions.filter((r) => r[1] > s && r[0] < e);
+        if (inside.length) { s = Math.max(s, inside[0][0]); e = Math.min(e, inside[inside.length - 1][1]); }
+        if (e - s < 0.1) continue;
+        // the same line over and over is a known failure: keep it once
+        const last = items[items.length - 1];
+        if (last && last.text === text && s - last.end < 1) { last.end = e; continue; }
         items.push({ start: s, end: e, text });
       }
     }
