@@ -23,6 +23,7 @@ const P: Record<string, React.ReactNode> = {
   zoomIn: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /><path d="M11 8v6M8 11h6" /></>,
   zoomOut: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /><path d="M8 11h6" /></>,
   diamond: <path d="M12 4l7 8-7 8-7-8z" />,
+  speak: <><circle cx="8" cy="8" r="3.2" /><path d="M2.5 19c.6-3.6 2.8-5.5 5.5-5.5s4.9 1.9 5.5 5.5" /><path d="M15.5 6.5a4 4 0 010 5" /><path d="M18.5 4a7.5 7.5 0 010 10" /></>,
   mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M6 11a6 6 0 0012 0" /><path d="M12 17v4" /></>,
   eye: <><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
   eyeOff: <><path d="M3 3l18 18" /><path d="M10.6 5.1A10 10 0 0112 5c6 0 10 7 10 7a17 17 0 01-3 3.6M6.4 6.5C3.6 8.3 2 12 2 12s4 7 10 7a9.6 9.6 0 004.2-1" /></>,

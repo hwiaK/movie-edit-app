@@ -388,39 +388,10 @@ function MyTextStyles({ clip }: { clip: Clip }) {
   );
 }
 
-let voiceCache: { id: string; name: string; lang: string }[] | null = null;
 function SpeakBox({ clip }: { clip: Clip }) {
-  const [voices, setVoices] = useState(voiceCache ?? []);
-  const [voice, setVoice] = useState(localStorage.getItem('moa.ttsVoice') ?? '');
-  const [rate, setRate] = useState(+(localStorage.getItem('moa.ttsRate') ?? 1));
-  useEffect(() => { if (!voiceCache) window.moa.ttsVoices().then((v) => { voiceCache = v; setVoices(v); }); }, []);
-  const korean = /[가-힣]/.test(clip.text?.content ?? '');
-  const lang = korean ? 'ko' : 'en';
-  const sorted = [...voices].sort((a, b) => Number(b.lang.startsWith(lang)) - Number(a.lang.startsWith(lang)) || a.name.localeCompare(b.name));
-  const chosen = voices.some((v) => v.id === voice) ? voice : sorted.find((v) => v.lang.startsWith(lang))?.id ?? sorted[0]?.id ?? '';
-  const sameTrack = S().project!.tracks.find((t) => t.clips.includes(clip))?.clips.filter((c) => c.text) ?? [];
-  const go = (ids: string[]) => { localStorage.setItem('moa.ttsVoice', chosen); localStorage.setItem('moa.ttsRate', String(rate)); speakTextClips(ids, chosen, rate); };
   return (
     <div className="speak-box">
-      <h4>🔊 글자 읽어주기</h4>
-      {voices.length === 0 ? (
-        <p className="hint">이 컴퓨터에서 쓸 수 있는 목소리를 찾지 못했어요.</p>
-      ) : (
-        <>
-          <div className="slider-row">
-            <span className="sl-label">목소리</span>
-            <select value={chosen} onChange={(e) => setVoice(e.target.value)}>
-              {sorted.map((v) => <option key={v.id} value={v.id}>{v.name} ({v.lang.replace('_', '-')})</option>)}
-            </select>
-          </div>
-          <Slider label="빠르기" value={rate} min={0.5} max={2} step={0.05} onChange={setRate} unit={{ d: 2, u: 'x' }} />
-          <div className="btn-row">
-            <button className="primary" onClick={() => go([clip.id])}>이 글자 읽기</button>
-            {sameTrack.length > 1 && <button onClick={() => go(sameTrack.map((c) => c.id))}>이 트랙 글자 모두 읽기 ({sameTrack.length})</button>}
-          </div>
-          <p className="hint">컴퓨터에 들어 있는 목소리를 써서 돈이 들지 않아요. 맥은 "시스템 설정 → 손쉬운 사용 → 읽기 및 말하기"에서 한국어 목소리를 더 받을 수 있어요.</p>
-        </>
-      )}
+      <button className="wide-btn" onClick={() => { S().select(clip.id); S().setLeftTab('tts'); }}>🔊 이 글자를 목소리로 읽기 (음성 탭 열기)</button>
     </div>
   );
 }

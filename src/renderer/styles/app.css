@@ -145,7 +145,7 @@ kbd { background: var(--panel-3); border-radius: 4px; padding: 1px 5px; font-siz
 
 .left-panel { width: 340px; display: flex; background: var(--panel); border-right: 1px solid var(--line); min-height: 0; }
 .left-tabs { width: 64px; display: flex; flex-direction: column; padding: 6px 4px; gap: 2px; border-right: 1px solid var(--line); overflow-y: auto; }
-.left-tabs button { flex-direction: column; gap: 3px; background: transparent; padding: 8px 2px; font-size: 10.5px; color: var(--muted); border-radius: 8px; }
+.left-tabs button { flex-direction: column; gap: 2px; background: transparent; padding: 6px 2px; flex: none; font-size: 10.5px; color: var(--muted); border-radius: 8px; }
 .left-tabs button.active { color: #fff; background: var(--panel-3); }
 .left-tabs button.active svg { color: var(--accent); }
 .left-body { flex: 1; overflow-y: auto; padding: 12px; min-width: 0; }
@@ -453,3 +453,19 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .cw-sw { aspect-ratio: 1; border-radius: 4px; padding: 0; border: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); cursor: pointer; }
 .cw-empty { grid-column: 1 / -1; color: var(--muted); font-size: 11px; line-height: 1.4; }
 .clip .filmstrip { position: absolute; left: 0; top: 0; pointer-events: none; opacity: .95; }
+
+/* 음성 (TTS) tab */
+.tts-tab h4 { margin: 12px 0 6px; }
+.voice-list { max-height: 230px; overflow-y: auto; border: 1px solid var(--line, rgba(255,255,255,.08)); border-radius: 8px; padding: 3px; }
+.voice-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 12.5px; }
+.voice-row:hover { background: rgba(255,255,255,.05); }
+.voice-row.on { background: rgba(140,110,255,.22); }
+.voice-play { width: 26px; height: 26px; padding: 0; border-radius: 50%; display: grid; place-items: center; flex: none; }
+.voice-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-lang { font-size: 11px; opacity: .55; }
+.tts-write textarea { margin-bottom: 4px; }
+.tts-clip-list { max-height: 240px; overflow-y: auto; margin: 6px 0; }
+.tts-clip { display: flex; gap: 6px; align-items: flex-start; padding: 5px 4px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+.tts-clip.on { background: rgba(140,110,255,.16); }
+.tts-time { opacity: .55; font-variant-numeric: tabular-nums; flex: none; }
+.tts-text { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }

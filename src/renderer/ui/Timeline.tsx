@@ -530,7 +530,8 @@ export function Timeline() {
   /** empty-area press: a click moves the playhead, a drag draws a selection box */
   const onEmptyDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
-    const content = (e.currentTarget as HTMLElement).closest('.tl-content') as HTMLElement;
+    e.preventDefault(); // no text selection / native drag while drawing the box
+    const content = scrollRef.current!.querySelector('.tl-content') as HTMLElement;
     const rect = () => content.getBoundingClientRect();
     const r0 = rect();
     const x0 = e.clientX - r0.left, y0 = e.clientY - r0.top;
@@ -688,6 +689,11 @@ export function Timeline() {
           if (!id) setTime(timeAt(e.clientX));
           setMenu({ x: e.clientX, y: e.clientY, clipId: id });
         }}
+        onPointerDown={(e) => {
+          // a press anywhere that isn't a clip or a control starts a selection box (also below the last track)
+          if ((e.target as HTMLElement).closest('.clip,.tr-btn,.ruler,button,input,.ctx-menu,.track-resize,.track-name,.track-head.draggable')) return;
+          onEmptyDown(e);
+        }}
         onPointerMove={(e) => setBladeX(tool === 'blade' ? bladeTime(e.clientX) : null)}
         onPointerLeave={() => setBladeX(null)}
         onPointerDownCapture={(e) => {
@@ -701,7 +707,6 @@ export function Timeline() {
             className={`tl-row spacer-row ${dropRow === 'above' ? 'drop' : ''}`}
             style={{ height: spacerH }}
             data-newtrack="visual"
-            onPointerDown={(e) => { if (!(e.target as HTMLElement).closest('.track-head')) onEmptyDown(e); }}
             onDragOver={(e) => { e.preventDefault(); setDropRow('above'); }}
             onDragLeave={() => setDropRow(null)}
             onDrop={(e) => onRowDrop(e, null, true)}
@@ -715,10 +720,6 @@ export function Timeline() {
               className={`tl-row row-${track.kind} ${track === mainTrack ? "main-row" : ""} ${dropRow === track.id ? 'drop' : ''} ${trackDrag?.id === track.id ? 'track-dragging' : ''} ${trackDrag?.over === track.id ? 'track-over' : ''} ${track.hidden ? 'hidden-track' : ''}`}
               style={{ height: rowH(track), marginTop: 4, marginBottom: 4 }}
               data-track={track.id}
-              onPointerDown={(e) => {
-                if ((e.target as HTMLElement).closest('.clip,.track-head,.tr-btn')) return;
-                onEmptyDown(e);
-              }}
               onDragOver={(e) => { e.preventDefault(); setDropRow(track.id); }}
               onDragLeave={() => setDropRow(null)}
               onDrop={(e) => onRowDrop(e, track)}

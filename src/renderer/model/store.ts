@@ -7,7 +7,7 @@ const HISTORY_LIMIT = 100;
 export type Screen = 'home' | 'editor';
 /** Final Cut tools: A select, T trim, B blade, Z zoom, H hand */
 export type Tool = 'select' | 'trim' | 'blade' | 'zoom' | 'hand';
-export type LeftTab = 'media' | 'audio' | 'text' | 'sticker' | 'effect' | 'transition' | 'filter' | 'template';
+export type LeftTab = 'media' | 'audio' | 'text' | 'sticker' | 'effect' | 'transition' | 'filter' | 'tts' | 'template';
 
 interface State {
   screen: Screen;

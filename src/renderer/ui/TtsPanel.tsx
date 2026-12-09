@@ -1,0 +1,183 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useStore } from '../model/store';
+import { Clip } from '../model/types';
+import { speakNewText, speakTextClips } from '../lib/actions';
+import { mediaUrl, fmtTime } from '../lib/util';
+import { Icon } from './icons';
+
+type Voice = { id: string; name: string; lang: string };
+let voiceCache: Voice[] | null = null;
+const previewCache = new Map<string, string>();
+
+const LANG_NAMES: Record<string, string> = { ko: '한국어', en: '영어', ja: '일본어', zh: '중국어', es: '스페인어', fr: '프랑스어', de: '독일어' };
+const SAMPLE: Record<string, string> = {
+  ko: '안녕하세요. 이 목소리로 읽어 드릴게요.',
+  en: 'Hello! I will read your words in this voice.',
+  ja: 'こんにちは。この声で読み上げます。',
+  zh: '你好，我会用这个声音为你朗读。',
+};
+
+const langOf = (v: Voice) => v.lang.split(/[_-]/)[0].toLowerCase();
+let names: Intl.DisplayNames | null = null;
+try { names = new Intl.DisplayNames(['ko'], { type: 'language' }); } catch { /* old runtime */ }
+const langName = (l: string) => LANG_NAMES[l] ?? (() => { try { return names?.of(l) ?? l; } catch { return l; } })();
+
+/** the "음성" tab: hear voices, then make speech from new words or from text already on the timeline */
+export function TtsTab() {
+  const project = useStore((s) => s.project!);
+  const selectedId = useStore((s) => s.selectedId);
+  const multi = useStore((s) => s.multi);
+  const [voices, setVoices] = useState<Voice[]>(voiceCache ?? []);
+  const [loading, setLoading] = useState(!voiceCache);
+  const [voice, setVoice] = useState(localStorage.getItem('moa.ttsVoice') ?? '');
+  const [rate, setRate] = useState(+(localStorage.getItem('moa.ttsRate') ?? 1));
+  const [lang, setLang] = useState<string>('ko');
+  const [mode, setMode] = useState<'write' | 'existing'>('write');
+  const [text, setText] = useState('');
+  const [withCaption, setWithCaption] = useState(true);
+  const [playing, setPlaying] = useState<string | null>(null);
+  const [makingPreview, setMakingPreview] = useState<string | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    if (!voiceCache) window.moa.ttsVoices().then((v) => { voiceCache = v; setVoices(v); setLoading(false); }).catch(() => setLoading(false));
+    return () => { audio.current?.pause(); };
+  }, []);
+
+  const langs = useMemo(() => {
+    const set = new Map<string, number>();
+    for (const v of voices) set.set(langOf(v), (set.get(langOf(v)) ?? 0) + 1);
+    return [...set.entries()].sort((a, b) => (a[0] === 'ko' ? -1 : b[0] === 'ko' ? 1 : a[0] === 'en' ? -1 : b[0] === 'en' ? 1 : b[1] - a[1]));
+  }, [voices]);
+  const shown = voices.filter((v) => lang === 'all' || langOf(v) === lang).sort((a, b) => a.name.localeCompare(b.name));
+  const chosen = voices.some((v) => v.id === voice) ? voice : (voices.find((v) => langOf(v) === 'ko') ?? voices[0])?.id ?? '';
+
+  const pick = (id: string) => { setVoice(id); localStorage.setItem('moa.ttsVoice', id); };
+  const remember = () => { localStorage.setItem('moa.ttsVoice', chosen); localStorage.setItem('moa.ttsRate', String(rate)); };
+
+  /** plays a short sample (or the typed words) in that voice */
+  const preview = async (v: Voice) => {
+    if (playing === v.id) { audio.current?.pause(); setPlaying(null); return; }
+    audio.current?.pause();
+    const own = mode === 'write' && text.trim() ? text.trim().slice(0, 120) : '';
+    const sample = own || SAMPLE[langOf(v)] || SAMPLE.en;
+    const key = `${v.id}|${rate}|${sample}`;
+    try {
+      let file = previewCache.get(key);
+      if (!file) {
+        setMakingPreview(v.id);
+        file = await window.moa.ttsSpeak(sample, v.id, rate);
+        previewCache.set(key, file);
+      }
+      const a = new Audio(mediaUrl(file));
+      audio.current = a;
+      a.onended = () => setPlaying((p) => (p === v.id ? null : p));
+      setPlaying(v.id);
+      await a.play();
+    } catch (e) {
+      console.error(e);
+      setPlaying(null);
+      useStore.getState().showToast('이 목소리는 미리 듣지 못했어요');
+    } finally {
+      setMakingPreview(null);
+    }
+  };
+
+  // text clips already in the project, in time order
+  const textClips = useMemo(() => {
+    const out: Clip[] = [];
+    for (const t of project.tracks) for (const c of t.clips) if (c.text?.content.trim()) out.push(c);
+    return out.sort((a, b) => a.start - b.start);
+  }, [project]);
+  const [checked, setChecked] = useState<string[]>(() => {
+    const sel = [...new Set([...(multi ?? []), ...(selectedId ? [selectedId] : [])])];
+    return sel.filter((id) => textClips.some((c) => c.id === id));
+  });
+  useEffect(() => {
+    // a text clip chosen on the timeline is ticked here too
+    const sel = [...new Set([...(multi ?? []), ...(selectedId ? [selectedId] : [])])].filter((id) => textClips.some((c) => c.id === id));
+    if (sel.length) { setChecked(sel); setMode('existing'); }
+  }, [selectedId, multi.join(',')]);
+  const live = checked.filter((id) => textClips.some((c) => c.id === id));
+  const toggle = (id: string) => setChecked((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]));
+
+  if (loading) return <p className="muted">목소리 목록을 불러오는 중…</p>;
+  if (!voices.length) return <p className="muted">이 컴퓨터에서 쓸 수 있는 목소리를 찾지 못했어요.</p>;
+
+  return (
+    <div className="tts-tab">
+      <h4>1. 목소리 고르기</h4>
+      <div className="anim-chips tts-langs">
+        {langs.slice(0, 6).map(([l, n]) => (
+          <button key={l} className={lang === l ? 'on' : ''} onClick={() => setLang(l)}>{langName(l)} {n}</button>
+        ))}
+        <button className={lang === 'all' ? 'on' : ''} onClick={() => setLang('all')}>전체 {voices.length}</button>
+      </div>
+      <div className="voice-list">
+        {shown.map((v) => (
+          <div key={v.id} className={`voice-row ${chosen === v.id ? 'on' : ''}`} onClick={() => pick(v.id)}>
+            <button
+              className="voice-play"
+              title="미리 듣기"
+              onClick={(e) => { e.stopPropagation(); pick(v.id); preview(v); }}
+            >
+              {makingPreview === v.id ? '…' : <Icon name={playing === v.id ? 'pause' : 'play'} size={14} />}
+            </button>
+            <span className="voice-name">{v.name}</span>
+            <span className="voice-lang">{v.lang.replace('_', '-')}</span>
+            {chosen === v.id && <Icon name="check" size={14} />}
+          </div>
+        ))}
+      </div>
+      <div className="slider-row">
+        <span className="sl-label">빠르기</span>
+        <input type="range" min={0.5} max={2} step={0.05} value={rate} onChange={(e) => setRate(+e.target.value)} />
+        <span className="sl-val">{rate.toFixed(2)}x</span>
+      </div>
+
+      <h4>2. 무엇을 읽을까요?</h4>
+      <div className="seg tts-mode">
+        <button className={mode === 'write' ? 'on' : ''} onClick={() => setMode('write')}>새로 글 쓰기</button>
+        <button className={mode === 'existing' ? 'on' : ''} onClick={() => setMode('existing')}>있는 텍스트 읽기</button>
+      </div>
+
+      {mode === 'write' ? (
+        <div className="tts-write">
+          <textarea className="text-input" rows={5} placeholder="읽어 줄 글을 써 주세요" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
+          <label className="check"><input type="checkbox" checked={withCaption} onChange={(e) => setWithCaption(e.target.checked)} /> 화면에 자막으로도 넣기</label>
+          <button className="wide-btn primary" disabled={!text.trim()} onClick={() => { remember(); speakNewText(text, chosen, rate, withCaption); }}>
+            <Icon name="plus" /> 음성 만들기 (재생 위치에 넣기)
+          </button>
+          <p className="hint">▶ 버튼을 누르면 여기에 쓴 글을 그 목소리로 미리 들을 수 있어요.</p>
+        </div>
+      ) : (
+        <div className="tts-existing">
+          {textClips.length === 0 ? (
+            <p className="muted">아직 타임라인에 텍스트나 자막이 없어요.</p>
+          ) : (
+            <>
+              <div className="row2">
+                <button className="wide-btn" onClick={() => setChecked(textClips.map((c) => c.id))}>모두 고르기</button>
+                <button className="wide-btn" onClick={() => setChecked([])}>모두 풀기</button>
+              </div>
+              <div className="tts-clip-list">
+                {textClips.map((c) => (
+                  <label key={c.id} className={`tts-clip ${live.includes(c.id) ? 'on' : ''}`}>
+                    <input type="checkbox" checked={live.includes(c.id)} onChange={() => toggle(c.id)} />
+                    <span className="tts-time">{fmtTime(c.start)}</span>
+                    <span className="tts-text">{c.text!.content}</span>
+                  </label>
+                ))}
+              </div>
+              <button className="wide-btn primary" disabled={!live.length} onClick={() => { remember(); speakTextClips(live, chosen, rate); }}>
+                <Icon name="plus" /> 고른 글자 {live.length}개 음성으로 만들기
+              </button>
+              <p className="hint">각 글자가 시작하는 자리에 목소리가 들어가요.</p>
+            </>
+          )}
+        </div>
+      )}
+      <p className="hint">컴퓨터에 들어 있는 목소리를 써서 돈이 들지 않아요. 맥은 "시스템 설정 → 손쉬운 사용 → 읽기 및 말하기 → 시스템 목소리"에서 한국어 목소리(예: 유나 고품질)를 더 받을 수 있어요.</p>
+    </div>
+  );
+}

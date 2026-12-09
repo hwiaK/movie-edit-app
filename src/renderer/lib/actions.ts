@@ -932,3 +932,35 @@ export async function speakTextClips(clipIds: string[], voice: string, rate: num
     S().setBusy(null);
   }
 }
+
+/** writes new speech from typed text at the playhead; can also put the words on screen as a caption */
+export async function speakNewText(text: string, voice: string, rate: number, withCaption: boolean) {
+  const content = text.trim();
+  if (!content) return S().showToast('읽을 글을 먼저 써 주세요');
+  const at = S().time;
+  try {
+    S().setBusy({ label: '목소리 만드는 중…', progress: 0.3 });
+    const file = await window.moa.ttsSpeak(content.replace(/\n/g, ' '), voice, rate);
+    const [m] = await importFiles([file]);
+    if (!m) throw new Error('만든 목소리를 불러오지 못했어요');
+    m.name = '음성: ' + content.slice(0, 12);
+    S().update((p) => { if (!p.media.some((x) => x.id === m.id)) p.media.push(m); });
+    addMediaToTimeline(m, at);
+    if (withCaption) {
+      S().update((p) => {
+        const dur = Math.max(0.5, m.duration);
+        const tr = freeTrack(p, 'text', at, dur);
+        const preset = TEXT_PRESETS.find((x) => x.name === '자막') ?? TEXT_PRESETS[0];
+        const c = makeClip({ start: at, duration: dur, text: { ...defaultText(content), ...preset.style, isCaption: true } });
+        c.transform.y = 0.84;
+        tr.clips.push(c);
+      });
+    }
+    S().showToast(withCaption ? '목소리와 자막을 넣었어요' : '목소리를 넣었어요');
+  } catch (e) {
+    console.error(e);
+    S().showToast(String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '').slice(0, 140));
+  } finally {
+    S().setBusy(null);
+  }
+}

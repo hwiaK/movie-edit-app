@@ -11,6 +11,7 @@ import { findClip } from '../model/ops';
 import { Icon } from './icons';
 import { ASR_LANGS, ASR_MODELS, autoCaptions } from '../lib/captions';
 import { SaveTemplatePanel } from './TemplatePanels';
+import { TtsTab } from './TtsPanel';
 
 const TABS: { id: LeftTab; name: string; icon: string }[] = [
   { id: 'media', name: '미디어', icon: 'media' },
@@ -20,6 +21,7 @@ const TABS: { id: LeftTab; name: string; icon: string }[] = [
   { id: 'effect', name: '효과', icon: 'effect' },
   { id: 'transition', name: '전환', icon: 'transition' },
   { id: 'filter', name: '필터', icon: 'filter' },
+  { id: 'tts', name: '음성', icon: 'speak' },
   { id: 'template', name: '템플릿', icon: 'template' },
 ];
 
@@ -257,6 +259,7 @@ export function LeftPanel() {
         {tab === 'effect' && <EffectTab />}
         {tab === 'transition' && <TransitionTab />}
         {tab === 'filter' && <FilterTab />}
+        {tab === 'tts' && <TtsTab />}
         {tab === 'template' && <SaveTemplatePanel />}
       </div>
     </div>
