@@ -167,6 +167,9 @@ export function copySelected() {
   const clips = selectedIds().map((id) => findClip(project, id)?.clip).filter(Boolean) as Clip[];
   if (!clips.length) return;
   S().setClipboard(structuredClone(clips).sort((a, b) => a.start - b.start));
+  // ⌘C also remembers the clip's settings for 속성 붙여넣기 (⌘⇧V), like Final Cut
+  const primary = findClip(project, S().selectedId)?.clip ?? clips[0];
+  S().setAttrSource(structuredClone(primary));
   S().showToast(clips.length > 1 ? `${clips.length}개 복사했어요` : '복사했어요');
 }
 

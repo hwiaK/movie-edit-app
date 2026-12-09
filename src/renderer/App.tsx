@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { openPasteAttributes } from './lib/attributes';
 import { useStore } from './model/store';
 import { Home } from './ui/Home';
 import { Editor } from './ui/Editor';
@@ -10,7 +11,7 @@ import { copySelected, cutSelected, paste } from './lib/actions';
 /** Edit-menu commands (Cmd/Ctrl+Z, C, X, V, A): text fields get normal editing, otherwise they act on the timeline. */
 function onMenuCommand(cmd: string) {
   if (isTextEditing(document.activeElement)) {
-    document.execCommand(cmd);
+    document.execCommand(cmd === 'pasteAttributes' ? 'paste' : cmd);
     return;
   }
   const s = useStore.getState();
@@ -20,6 +21,7 @@ function onMenuCommand(cmd: string) {
   else if (cmd === 'copy') copySelected();
   else if (cmd === 'cut') cutSelected();
   else if (cmd === 'paste') paste();
+  else if (cmd === 'pasteAttributes') openPasteAttributes();
   else if (cmd === 'selectAll' && s.project) s.setMulti(s.project.tracks.flatMap((t) => t.clips.map((c) => c.id)));
 }
 

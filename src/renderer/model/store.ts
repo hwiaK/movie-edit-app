@@ -22,6 +22,11 @@ interface State {
   past: Project[];
   future: Project[];
   clipboard: Clip[] | null;
+  /** clip whose settings were copied (속성 복사) */
+  attrSource: Clip | null;
+  attrDialog: boolean;
+  setAttrSource: (c: Clip | null) => void;
+  setAttrDialog: (b: boolean) => void;
   dirty: boolean;
   toast: string | null;
   busy: { label: string; progress: number } | null;
@@ -76,6 +81,10 @@ export const useStore = create<State>((set, get) => ({
   past: [],
   future: [],
   clipboard: null,
+  attrSource: null,
+  attrDialog: false,
+  setAttrSource: (c) => set({ attrSource: c }),
+  setAttrDialog: (b) => set({ attrDialog: b }),
   dirty: false,
   toast: null,
   busy: null,

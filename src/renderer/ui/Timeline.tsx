@@ -13,6 +13,7 @@ import {
   replaceClipMedia, reverseClip, saveFrameAsPhoto, selectedIds, setCoverFromFrame, splitAtPlayhead, toggleDisabled,
 } from '../lib/actions';
 import { ContextMenu, MenuEntry } from './ContextMenu';
+import { copyAttributes, openPasteAttributes } from '../lib/attributes';
 import { Icon } from './icons';
 import { photoDuration } from '../lib/prefs';
 import { previewCanvasRef } from './Preview';
@@ -476,6 +477,9 @@ export function Timeline() {
       { label: '잘라내기', hint: '⌘X', onClick: cutSelected },
       { label: '붙여넣기', hint: '⌘V', onClick: paste, disabled: !canPaste },
       { label: '복제', hint: '⌘D', onClick: duplicateSelected, disabled: many },
+      '-',
+      { label: '설정 복사', onClick: copyAttributes, disabled: many },
+      { label: '설정 붙여넣기…', hint: '⌘⇧V', onClick: openPasteAttributes, disabled: !st.attrSource },
       '-',
       { label: '클립 교체…', onClick: () => replaceClipMedia(clipId), disabled: many || !f.clip.mediaId },
       { label: '소리 분리', onClick: () => detachAudio(clipId), disabled: many || !isVideo || !m?.hasAudio || f.clip.volume === 0 },

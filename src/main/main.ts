@@ -95,6 +95,7 @@ function buildMenu() {
       { label: '잘라내기', accelerator: 'CmdOrCtrl+X', click: forward('cut') },
       { label: '복사', accelerator: 'CmdOrCtrl+C', click: forward('copy') },
       { label: '붙여넣기', accelerator: 'CmdOrCtrl+V', click: forward('paste') },
+      { label: '속성 붙여넣기…', accelerator: 'Shift+CmdOrCtrl+V', click: forward('pasteAttributes') },
       { label: '모두 선택', accelerator: 'CmdOrCtrl+A', click: forward('selectAll') },
     ],
   };

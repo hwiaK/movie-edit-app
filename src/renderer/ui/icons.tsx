@@ -30,6 +30,7 @@ const P: Record<string, React.ReactNode> = {
   lock: <><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 018 0v4" /></>,
   unlock: <><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 017.5-2" /></>,
   copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3" /></>,
+  paste: <><rect x="6" y="5" width="12" height="16" rx="2" /><path d="M9 5V3h6v2" /><path d="M9 11h6M9 15h4" /></>,
   prevFrame: <><path d="M6 5v14" /><path d="M18 5l-9 7 9 7z" fill="currentColor" /></>,
   nextFrame: <><path d="M18 5v14" /><path d="M6 5l9 7-9 7z" fill="currentColor" /></>,
   close: <><path d="M6 6l12 12M18 6L6 18" /></>,

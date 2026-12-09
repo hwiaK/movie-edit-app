@@ -5,6 +5,7 @@ import { Preview } from './Preview';
 import { Inspector } from './Inspector';
 import { Timeline } from './Timeline';
 import { ExportDialog } from './ExportDialog';
+import { AttrPasteDialog } from './AttrPasteDialog';
 import { Icon, Logo } from './icons';
 import {
   addTitle, applyTransition, bladeAll, changeVolumeDb, deleteLeaveGap, deleteSelected, duplicateSelected, editSelectedMedia, freezeFrame,
@@ -143,6 +144,7 @@ export function Editor() {
       <div className="tl-resizer" onPointerDown={startResize} title="끌어서 크기 조절" />
       <div className="tl-wrap" style={{ height: tlHeight }}><Timeline /></div>
       {exporting && <ExportDialog onClose={() => setExporting(false)} />}
+      <AttrPasteDialog />
     </div>
   );
 }

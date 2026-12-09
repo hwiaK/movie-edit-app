@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useStore } from '../model/store';
 import { AnimProp, Clip, MaskSpec, Project } from '../model/types';
 import {
   ANIMATIONS_IN, ANIMATIONS_OUT, ASPECTS, EFFECTS, FILTER_PRESETS, TEXT_PRESETS, TRANSITIONS, defaultFilter,
 } from '../model/defaults';
-import { findClip, mediaOf, prevAdjacent, setSpeed } from '../model/ops';
+import { closeGaps, findClip, maxDuration, mediaOf, prevAdjacent, resolveOverlaps, setSpeed } from '../model/ops';
+import { copyAttributes, openPasteAttributes } from '../lib/attributes';
 import { propValue, transitionDefaultDir } from '../render/compositor';
 import {
   VOICE_PRESETS, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
@@ -16,21 +17,136 @@ import { photoDuration, savedTextStyles, setPhotoDuration, setSavedTextStyles } 
 
 const S = () => useStore.getState();
 
+/** how a value is shown and typed: display = value * k + b, with d decimals and a unit */
+interface Unit { k?: number; b?: number; d?: number; u?: string }
+const U = {
+  pct: { k: 100, d: 0, u: '%' },
+  pos: { k: 100, b: -50, d: 0 },
+  k100: { k: 100, d: 0 },
+  deg: { d: 0, u: '°' },
+  int: { d: 0 },
+  sec: { d: 1, u: '초' },
+  d1: { d: 1 },
+  d2: { d: 2 },
+} satisfies Record<string, Unit>;
+
+/** number box: type a value (Enter), arrow keys step, or drag left/right on it */
+function NumBox({ value, min, max, step, unit, onChange, wide }: {
+  value: number; min: number; max: number; step: number; unit: Unit; onChange: (v: number) => void; wide?: boolean;
+}) {
+  const k = unit.k ?? 1, b = unit.b ?? 0, d = unit.d ?? 2;
+  const shown = (value * k + b).toFixed(d);
+  const [text, setText] = useState<string | null>(null);
+  const clampV = (v: number) => Math.min(max, Math.max(min, v));
+  const commit = () => {
+    if (text === null) return;
+    const n = parseFloat(text.replace(',', '.'));
+    setText(null);
+    if (!Number.isFinite(n)) return;
+    S().checkpoint();
+    onChange(clampV((n - b) / k));
+  };
+  const drag = (e: React.PointerEvent<HTMLInputElement>) => {
+    if (document.activeElement === e.currentTarget) return;
+    const x0 = e.clientX, v0 = value;
+    let moved = false;
+    const el = e.currentTarget;
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - x0;
+      if (!moved && Math.abs(dx) < 3) return;
+      if (!moved) { moved = true; S().checkpoint(); document.body.classList.add('num-dragging'); }
+      const per = (max - min) / 300 * (ev.shiftKey ? 0.2 : 1);
+      onChange(clampV(Math.round((v0 + dx * per) / step) * step));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.classList.remove('num-dragging');
+      if (!moved) { el.focus(); el.select(); }
+    };
+    e.preventDefault();
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  return (
+    <span className={`num-box ${wide ? 'wide' : ''}`}>
+      <input
+        type="text" inputMode="decimal" value={text ?? shown}
+        onPointerDown={drag}
+        onFocus={(e) => setText(e.target.value)}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+          else if (e.key === 'Escape') { setText(null); (e.target as HTMLInputElement).blur(); }
+          else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            const dir = e.key === 'ArrowUp' ? 1 : -1;
+            const st = (e.shiftKey ? 10 : 1) * Math.max(step, 1 / k);
+            S().checkpoint();
+            const nv = clampV(value + dir * st);
+            onChange(nv);
+            setText((nv * k + b).toFixed(d));
+          }
+        }}
+      />
+      {unit.u && <i>{unit.u}</i>}
+    </span>
+  );
+}
+
+/** round dial for angles: drag around the circle (Shift = 15° steps) */
+function Dial({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const down = (e: React.PointerEvent) => {
+    e.preventDefault();
+    S().checkpoint();
+    const set = (ev: { clientX: number; clientY: number; shiftKey: boolean }) => {
+      const r = ref.current!.getBoundingClientRect();
+      let a = (Math.atan2(ev.clientY - (r.top + r.height / 2), ev.clientX - (r.left + r.width / 2)) * 180) / Math.PI + 90;
+      if (a > 180) a -= 360;
+      if (ev.shiftKey) a = Math.round(a / 15) * 15;
+      else a = Math.round(a);
+      onChange(a);
+    };
+    set(e);
+    const move = (ev: PointerEvent) => set(ev);
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  return (
+    <div className="dial" ref={ref} onPointerDown={down} onDoubleClick={() => { S().checkpoint(); onChange(0); }} title="돌려서 각도 조절 (Shift = 15° 단위, 두 번 클릭 = 0°)">
+      <div className="dial-hand" style={{ transform: `rotate(${value}deg)` }} />
+    </div>
+  );
+}
+
 function Slider({
-  label, value, min, max, step = 0.01, onChange, fmt, kf,
+  label, value, min, max, step = 0.01, onChange, unit = U.d2, kf, dial,
 }: {
   label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void;
-  fmt?: (v: number) => string; kf?: { active: boolean; has: boolean; onToggle: () => void };
+  unit?: Unit; kf?: { active: boolean; has: boolean; onToggle: () => void }; dial?: boolean;
 }) {
   return (
-    <label className="slider-row">
+    <div className={`slider-row ${dial ? 'dial-row' : ''}`}>
       <span className="sl-label">{label}</span>
-      <input
-        type="range" min={min} max={max} step={step} value={value}
-        onPointerDown={() => S().checkpoint()}
-        onChange={(e) => onChange(+e.target.value)}
-      />
-      <span className="sl-val">{fmt ? fmt(value) : value.toFixed(2)}</span>
+      {dial ? (
+        <>
+          <Dial value={value} onChange={onChange} />
+          <span className="dial-quick">
+            <button type="button" title="왼쪽으로 90° 돌리기" onClick={() => { S().checkpoint(); onChange(((value - 90 + 540) % 360) - 180); }}>↺ 90°</button>
+            <button type="button" title="오른쪽으로 90° 돌리기" onClick={() => { S().checkpoint(); onChange(((value + 90 + 540) % 360) - 180); }}>↻ 90°</button>
+          </span>
+        </>
+      ) : (
+        <input
+          type="range" min={min} max={max} step={step} value={value}
+          onPointerDown={() => S().checkpoint()}
+          onChange={(e) => onChange(+e.target.value)}
+        />
+      )}
+      <NumBox value={value} min={min} max={max} step={step} unit={unit} onChange={onChange} />
       {kf && (
         <button
           type="button"
@@ -41,7 +157,7 @@ function Slider({
           <Icon name="diamond" size={13} />
         </button>
       )}
-    </label>
+    </div>
   );
 }
 
@@ -72,11 +188,11 @@ function TransformSection({ clip, project, time }: { clip: Clip; project: Projec
   return (
     <section>
       <h4>위치·크기 <small className="muted">◆ = 키프레임 (시간에 따라 움직이기)</small></h4>
-      <Slider label="크기" value={propValue(clip, 'scale', lt)} min={0.05} max={5} onChange={(v) => setAnimProp(clip.id, 'scale', v, false)} fmt={(v) => Math.round(v * 100) + '%'} kf={kf('scale')} />
-      <Slider label="가로 위치" value={propValue(clip, 'x', lt)} min={-0.5} max={1.5} onChange={(v) => setAnimProp(clip.id, 'x', v, false)} fmt={(v) => Math.round((v - 0.5) * 100) + ''} kf={kf('x')} />
-      <Slider label="세로 위치" value={propValue(clip, 'y', lt)} min={-0.5} max={1.5} onChange={(v) => setAnimProp(clip.id, 'y', v, false)} fmt={(v) => Math.round((v - 0.5) * 100) + ''} kf={kf('y')} />
-      <Slider label="회전" value={propValue(clip, 'rotation', lt)} min={-180} max={180} step={1} onChange={(v) => setAnimProp(clip.id, 'rotation', v, false)} fmt={(v) => Math.round(v) + '°'} kf={kf('rotation')} />
-      <Slider label="불투명도" value={propValue(clip, 'opacity', lt)} min={0} max={1} onChange={(v) => setAnimProp(clip.id, 'opacity', v, false)} fmt={(v) => Math.round(v * 100) + '%'} kf={kf('opacity')} />
+      <Slider label="크기" value={propValue(clip, 'scale', lt)} min={0.05} max={5} onChange={(v) => setAnimProp(clip.id, 'scale', v, false)} unit={U.pct} kf={kf('scale')} />
+      <Slider label="가로 위치" value={propValue(clip, 'x', lt)} min={-0.5} max={1.5} onChange={(v) => setAnimProp(clip.id, 'x', v, false)} unit={U.pos} kf={kf('x')} />
+      <Slider label="세로 위치" value={propValue(clip, 'y', lt)} min={-0.5} max={1.5} onChange={(v) => setAnimProp(clip.id, 'y', v, false)} unit={U.pos} kf={kf('y')} />
+      <Slider label="회전" value={propValue(clip, 'rotation', lt)} min={-180} max={180} step={1} onChange={(v) => setAnimProp(clip.id, 'rotation', v, false)} unit={U.deg} dial kf={kf('rotation')} />
+      <Slider label="불투명도" value={propValue(clip, 'opacity', lt)} min={0} max={1} onChange={(v) => setAnimProp(clip.id, 'opacity', v, false)} unit={U.pct} kf={kf('opacity')} />
       <div className="btn-row">
         <button onClick={() => edit(clip.id, (c) => { c.flipH = !c.flipH; }, false)}>좌우 반전</button>
         <button onClick={() => edit(clip.id, (c) => { c.flipV = !c.flipV; }, false)}>상하 반전</button>
@@ -89,10 +205,10 @@ function TransformSection({ clip, project, time }: { clip: Clip; project: Projec
           <Seg value={clip.fit} options={[{ v: 'fit', l: '맞춤 (전체 보이기)' }, { v: 'fill', l: '채우기 (꽉 차게)' }]} onChange={(v) => edit(clip.id, (c) => { c.fit = v; }, false)} />
           <ChromaSection clip={clip} />
           <h4>자르기 (크롭)</h4>
-          <Slider label="왼쪽" value={clip.crop.l} min={0} max={0.45} onChange={(v) => edit(clip.id, (c) => { c.crop.l = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
-          <Slider label="오른쪽" value={clip.crop.r} min={0} max={0.45} onChange={(v) => edit(clip.id, (c) => { c.crop.r = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
-          <Slider label="위" value={clip.crop.t} min={0} max={0.45} onChange={(v) => edit(clip.id, (c) => { c.crop.t = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
-          <Slider label="아래" value={clip.crop.b} min={0} max={0.45} onChange={(v) => edit(clip.id, (c) => { c.crop.b = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
+          <Slider label="왼쪽" value={clip.crop.l} min={0} max={0.45} onChange={(v) => edit(clip.id, (c) => { c.crop.l = v; })} unit={U.pct} />
+          <Slider label="오른쪽" value={clip.crop.r} min={0} max={0.45} onChange={(v) => edit(clip.id, (c) => { c.crop.r = v; })} unit={U.pct} />
+          <Slider label="위" value={clip.crop.t} min={0} max={0.45} onChange={(v) => edit(clip.id, (c) => { c.crop.t = v; })} unit={U.pct} />
+          <Slider label="아래" value={clip.crop.b} min={0} max={0.45} onChange={(v) => edit(clip.id, (c) => { c.crop.b = v; })} unit={U.pct} />
         </>
       )}
       <h4>혼합 모드</h4>
@@ -145,13 +261,13 @@ function MaskSection({ clip }: { clip: Clip }) {
       </div>
       {mk && (
         <>
-          <Slider label="가로 위치" value={mk.x} min={-0.5} max={0.5} onChange={(v) => set((m) => { m.x = v; })} fmt={(v) => Math.round(v * 100) + ''} />
-          <Slider label="세로 위치" value={mk.y} min={-0.5} max={0.5} onChange={(v) => set((m) => { m.y = v; })} fmt={(v) => Math.round(v * 100) + ''} />
-          {mk.type !== 'linear' && mk.type !== 'mirror' && <Slider label="너비" value={mk.w} min={0.05} max={1.5} onChange={(v) => set((m) => { m.w = v; })} fmt={(v) => Math.round(v * 100) + '%'} />}
-          {mk.type !== 'linear' && <Slider label="높이" value={mk.h} min={0.05} max={1.5} onChange={(v) => set((m) => { m.h = v; })} fmt={(v) => Math.round(v * 100) + '%'} />}
-          <Slider label="회전" value={mk.rotation} min={-180} max={180} step={1} onChange={(v) => set((m) => { m.rotation = v; })} fmt={(v) => Math.round(v) + '°'} />
-          {mk.type === 'rect' && <Slider label="둥근 모서리" value={mk.round} min={0} max={1} onChange={(v) => set((m) => { m.round = v; })} fmt={(v) => Math.round(v * 100) + '%'} />}
-          <Slider label="부드럽게" value={mk.feather} min={0} max={1} onChange={(v) => set((m) => { m.feather = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
+          <Slider label="가로 위치" value={mk.x} min={-0.5} max={0.5} onChange={(v) => set((m) => { m.x = v; })} unit={U.k100} />
+          <Slider label="세로 위치" value={mk.y} min={-0.5} max={0.5} onChange={(v) => set((m) => { m.y = v; })} unit={U.k100} />
+          {mk.type !== 'linear' && mk.type !== 'mirror' && <Slider label="너비" value={mk.w} min={0.05} max={1.5} onChange={(v) => set((m) => { m.w = v; })} unit={U.pct} />}
+          {mk.type !== 'linear' && <Slider label="높이" value={mk.h} min={0.05} max={1.5} onChange={(v) => set((m) => { m.h = v; })} unit={U.pct} />}
+          <Slider label="회전" value={mk.rotation} min={-180} max={180} step={1} onChange={(v) => set((m) => { m.rotation = v; })} unit={U.deg} dial />
+          {mk.type === 'rect' && <Slider label="둥근 모서리" value={mk.round} min={0} max={1} onChange={(v) => set((m) => { m.round = v; })} unit={U.pct} />}
+          <Slider label="부드럽게" value={mk.feather} min={0} max={1} onChange={(v) => set((m) => { m.feather = v; })} unit={U.pct} />
           <label className="check"><input type="checkbox" checked={mk.invert} onChange={(e) => set((m) => { m.invert = e.target.checked; }, false)} /> 반대로 (모양 안쪽을 지우기)</label>
         </>
       )}
@@ -173,8 +289,8 @@ function ChromaSection({ clip }: { clip: Clip }) {
       </div>
       {ck && (
         <>
-          <Slider label="지우는 범위" value={ck.similarity} min={0} max={1} onChange={(v) => set((c) => { c.similarity = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
-          <Slider label="경계 부드럽게" value={ck.smooth} min={0} max={1} onChange={(v) => set((c) => { c.smooth = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
+          <Slider label="지우는 범위" value={ck.similarity} min={0} max={1} onChange={(v) => set((c) => { c.similarity = v; })} unit={U.pct} />
+          <Slider label="경계 부드럽게" value={ck.smooth} min={0} max={1} onChange={(v) => set((c) => { c.smooth = v; })} unit={U.pct} />
         </>
       )}
     </>
@@ -232,7 +348,7 @@ function TextSection({ clip }: { clip: Clip }) {
         <span>글꼴</span>
         <FontPicker value={t.font} onChange={(v) => set((c) => { c.text!.font = v; })} />
       </div>
-      <Slider label="글자 크기" value={t.size} min={16} max={300} step={1} onChange={(v) => set((c) => { c.text!.size = v; }, true)} fmt={(v) => String(Math.round(v))} />
+      <Slider label="글자 크기" value={t.size} min={16} max={300} step={1} onChange={(v) => set((c) => { c.text!.size = v; }, true)} unit={U.int} />
       <div className="btn-row">
         <button className={t.bold ? 'on' : ''} onClick={() => set((c) => { c.text!.bold = !c.text!.bold; })}><b>굵게</b></button>
         <button className={t.italic ? 'on' : ''} onClick={() => set((c) => { c.text!.italic = !c.text!.italic; })}><i>기울임</i></button>
@@ -244,10 +360,10 @@ function TextSection({ clip }: { clip: Clip }) {
         <label>테두리 <input type="color" value={t.strokeColor} onChange={(e) => set((c) => { c.text!.strokeColor = e.target.value; }, true)} onPointerDown={() => S().checkpoint()} /></label>
         <label>배경 <input type="color" value={t.bgColor} onChange={(e) => set((c) => { c.text!.bgColor = e.target.value; }, true)} onPointerDown={() => S().checkpoint()} /></label>
       </div>
-      <Slider label="테두리 두께" value={t.strokeWidth} min={0} max={20} step={0.5} onChange={(v) => set((c) => { c.text!.strokeWidth = v; }, true)} fmt={(v) => v.toFixed(1)} />
-      <Slider label="배경 진하기" value={t.bgOpacity} min={0} max={1} onChange={(v) => set((c) => { c.text!.bgOpacity = v; }, true)} fmt={(v) => Math.round(v * 100) + '%'} />
-      <Slider label="자간" value={t.letterSpacing} min={-4} max={20} step={0.5} onChange={(v) => set((c) => { c.text!.letterSpacing = v; }, true)} fmt={(v) => v.toFixed(1)} />
-      <Slider label="줄 간격" value={t.lineHeight} min={0.8} max={2.5} onChange={(v) => set((c) => { c.text!.lineHeight = v; }, true)} fmt={(v) => v.toFixed(2)} />
+      <Slider label="테두리 두께" value={t.strokeWidth} min={0} max={20} step={0.5} onChange={(v) => set((c) => { c.text!.strokeWidth = v; }, true)} unit={U.d1} />
+      <Slider label="배경 진하기" value={t.bgOpacity} min={0} max={1} onChange={(v) => set((c) => { c.text!.bgOpacity = v; }, true)} unit={U.pct} />
+      <Slider label="자간" value={t.letterSpacing} min={-4} max={20} step={0.5} onChange={(v) => set((c) => { c.text!.letterSpacing = v; }, true)} unit={U.d1} />
+      <Slider label="줄 간격" value={t.lineHeight} min={0.8} max={2.5} onChange={(v) => set((c) => { c.text!.lineHeight = v; }, true)} unit={U.d2} />
       <label className="check">
         <input type="checkbox" checked={!!t.isCaption} onChange={(e) => set((c) => { c.text!.isCaption = e.target.checked; })} /> 자막으로 표시 (SRT 내보내기에 포함)
       </label>
@@ -261,9 +377,9 @@ function AudioSection({ clip, project }: { clip: Clip; project: Project }) {
   if (!m || !(m.hasAudio || m.kind === 'audio')) return <p className="muted">이 클립에는 소리가 없어요.</p>;
   return (
     <section>
-      <Slider label="볼륨" value={clip.volume} min={0} max={2} onChange={(v) => edit(clip.id, (c) => { c.volume = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
-      <Slider label="페이드 인" value={clip.fadeIn} min={0} max={Math.min(5, clip.duration / 2)} step={0.1} onChange={(v) => edit(clip.id, (c) => { c.fadeIn = v; })} fmt={(v) => v.toFixed(1) + '초'} />
-      <Slider label="페이드 아웃" value={clip.fadeOut} min={0} max={Math.min(5, clip.duration / 2)} step={0.1} onChange={(v) => edit(clip.id, (c) => { c.fadeOut = v; })} fmt={(v) => v.toFixed(1) + '초'} />
+      <Slider label="볼륨" value={clip.volume} min={0} max={2} onChange={(v) => edit(clip.id, (c) => { c.volume = v; })} unit={U.pct} />
+      <Slider label="페이드 인" value={clip.fadeIn} min={0} max={Math.min(5, clip.duration / 2)} step={0.1} onChange={(v) => edit(clip.id, (c) => { c.fadeIn = v; })} unit={U.sec} />
+      <Slider label="페이드 아웃" value={clip.fadeOut} min={0} max={Math.min(5, clip.duration / 2)} step={0.1} onChange={(v) => edit(clip.id, (c) => { c.fadeOut = v; })} unit={U.sec} />
       <div className="btn-row">
         <button onClick={() => edit(clip.id, (c) => { c.volume = c.volume === 0 ? 1 : 0; }, false)}>{clip.volume === 0 ? '소리 켜기' : '음소거'}</button>
         {m.kind === 'video' && project.tracks.find((t) => t.clips.includes(clip))?.kind === 'video' && (
@@ -293,9 +409,13 @@ function SpeedSection({ clip }: { clip: Clip }) {
           <button key={s} className={Math.abs(clip.speed - s) < 1e-3 ? 'on' : ''} onClick={() => setTo(s)}>{s}x</button>
         ))}
       </div>
-      <Slider label="직접 설정" value={Math.log2(clip.speed)} min={-3.32} max={3.32} step={0.01}
-        onChange={(v) => S().update((p) => { const f = findClip(p, clip.id); if (f) setSpeed(p, f.clip, Math.round(Math.pow(2, v) * 100) / 100); }, false)}
-        fmt={() => clip.speed.toFixed(2) + 'x'} />
+      <div className="slider-row">
+        <span className="sl-label">직접 설정</span>
+        <input type="range" min={-3.32} max={3.32} step={0.01} value={Math.log2(clip.speed)} onPointerDown={() => S().checkpoint()}
+          onChange={(e) => S().update((p) => { const f = findClip(p, clip.id); if (f) setSpeed(p, f.clip, Math.round(Math.pow(2, +e.target.value) * 100) / 100); }, false)} />
+        <NumBox value={clip.speed} min={0.1} max={10} step={0.05} unit={{ d: 2, u: 'x' }}
+          onChange={(v) => S().update((p) => { const f = findClip(p, clip.id); if (f) setSpeed(p, f.clip, Math.round(v * 100) / 100); }, false)} />
+      </div>
       <p className="hint">속도를 바꾸면 클립 길이도 함께 바뀌어요. 소리는 음 높이를 유지한 채 빨라지거나 느려져요.</p>
     </section>
   );
@@ -313,7 +433,7 @@ function AnimSection({ clip }: { clip: Clip }) {
           <button key={a.id} className={clip.animIn?.type === a.id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.animIn = { type: a.id, duration: Math.min(c.animIn?.duration ?? 0.5, maxD) }; }, false)}>{a.name}</button>
         ))}
       </div>
-      {clip.animIn && <Slider label="길이" value={clip.animIn.duration} min={0.1} max={maxD} step={0.05} onChange={(v) => edit(clip.id, (c) => { c.animIn!.duration = v; })} fmt={(v) => v.toFixed(1) + '초'} />}
+      {clip.animIn && <Slider label="길이" value={clip.animIn.duration} min={0.1} max={maxD} step={0.05} onChange={(v) => edit(clip.id, (c) => { c.animIn!.duration = v; })} unit={U.sec} />}
       <h4>퇴장</h4>
       <div className="anim-chips">
         <button className={!clip.animOut ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.animOut = undefined; }, false)}>없음</button>
@@ -321,14 +441,13 @@ function AnimSection({ clip }: { clip: Clip }) {
           <button key={a.id} className={clip.animOut?.type === a.id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.animOut = { type: a.id, duration: Math.min(c.animOut?.duration ?? 0.5, maxD) }; }, false)}>{a.name}</button>
         ))}
       </div>
-      {clip.animOut && <Slider label="길이" value={clip.animOut.duration} min={0.1} max={maxD} step={0.05} onChange={(v) => edit(clip.id, (c) => { c.animOut!.duration = v; })} fmt={(v) => v.toFixed(1) + '초'} />}
+      {clip.animOut && <Slider label="길이" value={clip.animOut.duration} min={0.1} max={maxD} step={0.05} onChange={(v) => edit(clip.id, (c) => { c.animOut!.duration = v; })} unit={U.sec} />}
     </section>
   );
 }
 
 function FilterSection({ clip }: { clip: Clip }) {
   const f = clip.filter;
-  const pct = (v: number) => Math.round(v * 100) + '';
   return (
     <section>
       <h4>필터</h4>
@@ -340,15 +459,15 @@ function FilterSection({ clip }: { clip: Clip }) {
           </button>
         ))}
       </div>
-      {f.preset && <Slider label="필터 세기" value={f.intensity} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.intensity = v; })} fmt={(v) => Math.round(v * 100) + '%'} />}
+      {f.preset && <Slider label="필터 세기" value={f.intensity} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.intensity = v; })} unit={U.pct} />}
       <h4>조정</h4>
-      <Slider label="밝기" value={f.brightness} min={-1} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.brightness = v; })} fmt={pct} />
-      <Slider label="대비" value={f.contrast} min={-1} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.contrast = v; })} fmt={pct} />
-      <Slider label="채도" value={f.saturation} min={-1} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.saturation = v; })} fmt={pct} />
-      <Slider label="색온도" value={f.temperature} min={-1} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.temperature = v; })} fmt={pct} />
-      <Slider label="색조" value={f.hue} min={-180} max={180} step={1} onChange={(v) => edit(clip.id, (c) => { c.filter.hue = v; })} fmt={(v) => Math.round(v) + '°'} />
-      <Slider label="흐림" value={f.blur} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.blur = v; })} fmt={pct} />
-      <Slider label="비네팅" value={f.vignette} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.vignette = v; })} fmt={pct} />
+      <Slider label="밝기" value={f.brightness} min={-1} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.brightness = v; })} unit={U.k100} />
+      <Slider label="대비" value={f.contrast} min={-1} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.contrast = v; })} unit={U.k100} />
+      <Slider label="채도" value={f.saturation} min={-1} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.saturation = v; })} unit={U.k100} />
+      <Slider label="색온도" value={f.temperature} min={-1} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.temperature = v; })} unit={U.k100} />
+      <Slider label="색조" value={f.hue} min={-180} max={180} step={1} onChange={(v) => edit(clip.id, (c) => { c.filter.hue = v; })} unit={U.deg} />
+      <Slider label="흐림" value={f.blur} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.blur = v; })} unit={U.k100} />
+      <Slider label="비네팅" value={f.vignette} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.vignette = v; })} unit={U.k100} />
       <button className="wide-btn" onClick={() => edit(clip.id, (c) => { c.filter = { ...defaultFilter(), preset: c.filter.preset, intensity: c.filter.intensity }; }, false)}>조정값 초기화</button>
     </section>
   );
@@ -368,7 +487,7 @@ function TransitionSection({ clip, project }: { clip: Clip; project: Project }) 
           <button key={t.id} className={tr?.type === t.id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.transition = { type: t.id, duration: Math.min(tr?.duration ?? 0.6, c.duration) }; }, false)}>{t.name}</button>
         ))}
       </div>
-      {tr && <Slider label="길이" value={tr.duration} min={0.1} max={Math.min(2, clip.duration)} step={0.05} onChange={(v) => edit(clip.id, (c) => { c.transition!.duration = v; })} fmt={(v) => v.toFixed(1) + '초'} />}
+      {tr && <Slider label="길이" value={tr.duration} min={0.1} max={Math.min(2, clip.duration)} step={0.05} onChange={(v) => edit(clip.id, (c) => { c.transition!.duration = v; })} unit={U.sec} />}
       {tr && !tr.type.startsWith('dip-') && (
         <>
           <h4>바탕</h4>
@@ -390,7 +509,7 @@ function TransitionSection({ clip, project }: { clip: Clip; project: Project }) 
         </>
       )}
       {tr && ['wipe-right', 'circle'].includes(tr.type) && (
-        <Slider label="경계 부드럽게" value={tr.soft ?? 0} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.transition!.soft = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
+        <Slider label="경계 부드럽게" value={tr.soft ?? 0} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.transition!.soft = v; })} unit={U.pct} />
       )}
       {tr && (
         <div className="btn-row"><button onClick={() => {
@@ -416,7 +535,7 @@ function EffectSection({ clip }: { clip: Clip }) {
           <button key={e.id} className={clip.effect?.type === e.id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.effect!.type = e.id; }, false)}>{e.name}</button>
         ))}
       </div>
-      <Slider label="세기" value={clip.effect!.strength} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.effect!.strength = v; })} fmt={(v) => Math.round(v * 100) + '%'} />
+      <Slider label="세기" value={clip.effect!.strength} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.effect!.strength = v; })} unit={U.pct} />
     </section>
   );
 }
@@ -440,7 +559,7 @@ function CoverPicker({ project }: { project: Project }) {
 
 function PhotoLength() {
   const [v, setV] = useState(photoDuration);
-  return <Slider label="사진 길이" value={v} min={0.5} max={15} step={0.5} onChange={(x) => { setV(x); setPhotoDuration(x); }} fmt={(x) => x.toFixed(1) + '초'} />;
+  return <Slider label="사진 길이" value={v} min={0.5} max={15} step={0.5} onChange={(x) => { setV(x); setPhotoDuration(x); }} unit={U.sec} />;
 }
 
 function ProjectSection({ project }: { project: Project }) {
@@ -503,12 +622,29 @@ function ProjectSection({ project }: { project: Project }) {
 
 type Tab = 'basic' | 'text' | 'audio' | 'speed' | 'anim' | 'filter' | 'transition' | 'effect';
 
+/** clip length, typed in seconds */
+function DurationBox({ clip, project }: { clip: Clip; project: Project }) {
+  const max = Math.max(0.1, maxDuration(project, clip));
+  return (
+    <span className="dur-box" title="클립 길이 (초)">
+      <NumBox value={clip.duration} min={0.1} max={Math.min(max, 3600)} step={0.1} unit={U.sec} onChange={(v) => S().update((p) => {
+        const f = findClip(p, clip.id);
+        if (!f) return;
+        f.clip.duration = v;
+        if (f.track === p.tracks.find((t) => t.kind === 'video')) closeGaps(f.track);
+        else resolveOverlaps(f.track, clip.id);
+      }, false)} />
+    </span>
+  );
+}
+
 export function Inspector() {
   const project = useStore((s) => s.project!);
   const selectedId = useStore((s) => s.selectedId);
   // while playing, refresh the panel a few times per second only
   const time = useStore((s) => (s.playing ? Math.floor(s.time * 4) / 4 : s.time));
   const [tab, setTab] = useState<Tab>('basic');
+  const attrSource = useStore((s) => s.attrSource);
   const f = findClip(project, selectedId);
   if (!f) return <div className="inspector"><ProjectSection project={project} /></div>;
   const c = f.clip;
@@ -530,7 +666,11 @@ export function Inspector() {
     <div className="inspector">
       <div className="insp-head">
         <h3 title={title}>{title}</h3>
-        <span className="muted">{c.duration.toFixed(1)}초</span>
+        <DurationBox clip={c} project={project} />
+      </div>
+      <div className="attr-bar">
+        <button onClick={copyAttributes} title="이 클립의 설정 복사 (⌘C)"><Icon name="copy" size={13} /> 설정 복사</button>
+        <button onClick={openPasteAttributes} disabled={!attrSource} title="복사한 설정을 다른 클립에 붙여넣기 (⌘⇧V)"><Icon name="paste" size={13} /> 설정 붙여넣기…</button>
       </div>
       <div className="insp-tabs">
         {tabs.map((t) => (
