@@ -162,7 +162,45 @@ function createWindow() {
   win.setMenuBarVisibility(false);
   let saveTimer: NodeJS.Timeout | null = null;
   const later = () => { if (saveTimer) clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { b.save(); } catch { /* ignore */ } }, 500); };
-  win.on('resize', later);
+  // macOS sometimes gives the window a huge size when its edge is pressed (seen on a user's Mac:
+  // a click on the corner made it wider than the screen). A resize can never make the window
+  // poke out of the usable screen area: a person can't drag past the screen edge anyway.
+  const fitTo = (r: Electron.Rectangle) => {
+    const a = screen.getDisplayMatching(r).workArea;
+    const right = a.x + a.width, bottom = a.y + a.height;
+    const out = { ...r };
+    if (out.width > a.width) { out.width = a.width; out.x = a.x; }
+    if (out.height > a.height) { out.height = a.height; out.y = a.y; }
+    if (out.x + out.width > right) out.width = Math.max(b.minWidth, right - out.x);
+    if (out.y + out.height > bottom) out.height = Math.max(b.minHeight, bottom - out.y);
+    if (out.x + out.width > right) out.x = right - out.width;
+    if (out.y + out.height > bottom) out.y = bottom - out.height;
+    return out;
+  };
+  const same = (p: Electron.Rectangle, q: Electron.Rectangle) => p.x === q.x && p.y === q.y && p.width === q.width && p.height === q.height;
+  win.on('will-resize', (e, nb) => {
+    if (!win || win.isFullScreen()) return;
+    const cur = win.getBounds();
+    const a = screen.getDisplayMatching(cur).workArea;
+    // only step in when the new size grows past the screen edge
+    const growsOut = (nb.x + nb.width > a.x + a.width && nb.x + nb.width > cur.x + cur.width) || (nb.y + nb.height > a.y + a.height && nb.y + nb.height > cur.y + cur.height) || nb.width > a.width || nb.height > a.height;
+    if (!growsOut) return;
+    e.preventDefault();
+    const fit = fitTo(nb);
+    if (!same(fit, cur)) win.setBounds(fit);
+  });
+  let fixing = false;
+  win.on('resize', () => {
+    later();
+    if (!win || fixing || win.isFullScreen() || win.isMaximized() || win.isMinimized()) return;
+    const cur = win.getBounds();
+    const a = screen.getDisplayMatching(cur).workArea;
+    if (cur.width <= a.width && cur.height <= a.height && cur.x + cur.width <= a.x + a.width && cur.y + cur.height <= a.y + a.height) return;
+    const fit = fitTo(cur);
+    if (same(fit, cur)) return;
+    fixing = true;
+    setTimeout(() => { try { if (win && !win.isDestroyed()) win.setBounds(fit); } finally { fixing = false; } }, 0);
+  });
   win.on('move', later);
   // Block navigation away from the app and new windows (security).
   win.webContents.on('will-navigate', (e) => e.preventDefault());
