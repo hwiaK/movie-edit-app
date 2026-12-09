@@ -47,6 +47,38 @@ jobs:
         if: always()
         run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/caption-test.mjs /tmp/speech-ko.mp4 korean onnx-community/whisper-small 
 
+  ai-voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: npx playwright install-deps chromium || true
+      - name: AI voice (Supertonic 3)
+        run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/aivoice-test.mjs /tmp/aivoice
+      - name: Make videos from the AI voices
+        run: |
+          FF=$(node -e "console.log(require('ffmpeg-static'))")
+          for l in ko en; do
+            $FF -y -f lavfi -i color=c=navy:s=640x360:r=30 -i /tmp/aivoice/ai-$l.wav -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac /tmp/ai-$l.mp4
+          done
+      - name: Recognise the Korean AI voice (small)
+        run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/caption-test.mjs /tmp/ai-ko.mp4 korean onnx-community/whisper-small 바다
+      - name: Recognise the English AI voice (base)
+        if: always()
+        run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/caption-test.mjs /tmp/ai-en.mp4 english onnx-community/whisper-base beach
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ai-voice-samples
+          path: /tmp/aivoice/*.wav
+
   ffmpeg-filters:
     # checks that the bundled ffmpeg on each OS has the filters stabilization and speed curves use
     strategy:

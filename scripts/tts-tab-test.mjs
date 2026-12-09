@@ -16,6 +16,7 @@ const ok = (name, cond, extra = '') => { if (!cond) fails++; console.log(`${cond
 const st = (f) => win.evaluate(f);
 
 await win.evaluate(async (dir) => {
+  localStorage.removeItem('moa.ttsVoice');
   const { actions } = window.__moa;
   const ms = await actions.importMedia([dir + '/clip1.mp4', dir + '/clip2.mp4']);
   for (const m of ms) actions.addMediaToTimeline(m);
@@ -56,6 +57,10 @@ ok('box select from left column', during2 >= 2, `selected ${during2}`);
 await st(() => window.__moa.store.getState().select(null));
 await win.click('.left-tabs button:has-text("음성")');
 await win.waitForSelector('.voice-row', { timeout: 15000 });
+const nAi = await win.$$eval('.voice-row', (l) => l.length);
+ok('AI voices listed first', nAi === 10, `${nAi}`);
+await win.screenshot({ path: outDir + '/tts-ai.png' });
+await win.click('.tts-langs button:has-text("한국어")');
 const nVoices = await win.$$eval('.voice-row', (l) => l.length);
 ok('voice list shows', nVoices > 0, `${nVoices} voices`);
 await win.screenshot({ path: outDir + '/tts-tab.png' });

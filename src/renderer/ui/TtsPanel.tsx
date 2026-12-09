@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../model/store';
 import { Clip } from '../model/types';
-import { speakNewText, speakTextClips } from '../lib/actions';
+import { speakNewText, speakTextClips, synth } from '../lib/actions';
+import { AI_MODEL_SIZE, AI_VOICES, aiModelReady } from '../lib/aiVoice';
 import { mediaUrl, fmtTime } from '../lib/util';
 import { Icon } from './icons';
 
@@ -30,7 +31,8 @@ function tidy(list: Voice[]): Voice[] {
   return out;
 }
 
-const langOf = (v: Voice) => v.lang.split(/[_-]/)[0].toLowerCase();
+const langOf = (v: Voice) => (v.lang === 'ai' ? 'ai' : v.lang.split(/[_-]/)[0].toLowerCase());
+const AI_LIST: Voice[] = AI_VOICES.map((v) => ({ id: v.id, name: v.name + (v.note ? ' · ' + v.note : ''), lang: 'ai' }));
 let names: Intl.DisplayNames | null = null;
 try { names = new Intl.DisplayNames(['ko'], { type: 'language' }); } catch { /* old runtime */ }
 const langName = (l: string) => LANG_NAMES[l] ?? (() => { try { return names?.of(l) ?? l; } catch { return l; } })();
@@ -44,7 +46,8 @@ export function TtsTab() {
   const [loading, setLoading] = useState(!voiceCache);
   const [voice, setVoice] = useState(localStorage.getItem('moa.ttsVoice') ?? '');
   const [rate, setRate] = useState(+(localStorage.getItem('moa.ttsRate') ?? 1));
-  const [lang, setLang] = useState<string>('ko');
+  const [lang, setLang] = useState<string>(() => ((localStorage.getItem('moa.ttsVoice') ?? 'ai:').startsWith('ai:') ? 'ai' : 'ko'));
+  const [aiReady, setAiReady] = useState<boolean | null>(null);
   const [mode, setMode] = useState<'write' | 'existing'>('write');
   const [text, setText] = useState('');
   const [withCaption, setWithCaption] = useState(true);
@@ -54,6 +57,7 @@ export function TtsTab() {
 
   useEffect(() => {
     if (!voiceCache) window.moa.ttsVoices().then((v) => { voiceCache = tidy(v); setVoices(voiceCache); setLoading(false); }).catch(() => setLoading(false));
+    aiModelReady().then(setAiReady);
     return () => { audio.current?.pause(); };
   }, []);
 
@@ -62,8 +66,9 @@ export function TtsTab() {
     for (const v of voices) set.set(langOf(v), (set.get(langOf(v)) ?? 0) + 1);
     return [...set.entries()].sort((a, b) => (a[0] === 'ko' ? -1 : b[0] === 'ko' ? 1 : a[0] === 'en' ? -1 : b[0] === 'en' ? 1 : b[1] - a[1]));
   }, [voices]);
-  const shown = voices.filter((v) => lang === 'all' || langOf(v) === lang).sort((a, b) => a.name.localeCompare(b.name));
-  const chosen = voices.some((v) => v.id === voice) ? voice : (voices.find((v) => langOf(v) === 'ko') ?? voices[0])?.id ?? '';
+  const all = [...AI_LIST, ...voices];
+  const shown = lang === 'ai' ? AI_LIST : voices.filter((v) => lang === 'all' || langOf(v) === lang).sort((a, b) => a.name.localeCompare(b.name));
+  const chosen = all.some((v) => v.id === voice) ? voice : AI_LIST[0].id;
 
   const pick = (id: string) => { setVoice(id); localStorage.setItem('moa.ttsVoice', id); };
   const remember = () => { localStorage.setItem('moa.ttsVoice', chosen); localStorage.setItem('moa.ttsRate', String(rate)); };
@@ -72,14 +77,16 @@ export function TtsTab() {
   const preview = async (v: Voice, say?: string, tag = v.id) => {
     if (playing === tag) { audio.current?.pause(); setPlaying(null); return; }
     audio.current?.pause();
-    const sample = say?.trim() || SAMPLE[langOf(v)] || SAMPLE.en;
+    const sample = say?.trim() || SAMPLE[langOf(v) === 'ai' ? 'ko' : langOf(v)] || SAMPLE.en;
+    const firstAi = v.lang === 'ai' && !aiReady;
     const key = `${v.id}|${rate}|${sample}`;
     try {
       let file = previewCache.get(key);
       if (!file) {
         setMakingPreview(tag);
-        file = await window.moa.ttsSpeak(sample, v.id, rate);
+        file = await synth(sample, v.id, rate, firstAi ? (p, label) => useStore.getState().setBusy({ label, progress: p }) : undefined, 'preview');
         previewCache.set(key, file);
+        if (firstAi) setAiReady(true);
       }
       const a = new Audio(mediaUrl(file));
       audio.current = a;
@@ -92,6 +99,7 @@ export function TtsTab() {
       useStore.getState().showToast('이 목소리는 미리 듣지 못했어요');
     } finally {
       setMakingPreview(null);
+      if (firstAi) useStore.getState().setBusy(null);
     }
   };
 
@@ -113,7 +121,7 @@ export function TtsTab() {
   const live = checked.filter((id) => textClips.some((c) => c.id === id));
   const toggle = (id: string) => setChecked((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]));
 
-  const chosenVoice = voices.find((v) => v.id === chosen);
+  const chosenVoice = all.find((v) => v.id === chosen);
   const firstChecked = textClips.find((c) => live.includes(c.id))?.text?.content ?? '';
   const ownText = mode === 'write' ? text : firstChecked;
   const listenBtn = (say: string, tag: string, label: string) => (
@@ -122,18 +130,25 @@ export function TtsTab() {
     </button>
   );
 
-  if (loading) return <p className="muted">목소리 목록을 불러오는 중…</p>;
-  if (!voices.length) return <p className="muted">이 컴퓨터에서 쓸 수 있는 목소리를 찾지 못했어요.</p>;
 
   return (
     <div className="tts-tab">
       <h4>1. 목소리 고르기</h4>
       <div className="anim-chips tts-langs">
+        <button className={lang === 'ai' ? 'on' : ''} onClick={() => setLang('ai')}>✨ AI 목소리 {AI_LIST.length}</button>
         {langs.slice(0, 6).map(([l, n]) => (
           <button key={l} className={lang === l ? 'on' : ''} onClick={() => setLang(l)}>{langName(l)} {n}</button>
         ))}
-        <button className={lang === 'all' ? 'on' : ''} onClick={() => setLang('all')}>전체 {voices.length}</button>
+        {voices.length > 0 && <button className={lang === 'all' ? 'on' : ''} onClick={() => setLang('all')}>컴퓨터 목소리 전체 {voices.length}</button>}
       </div>
+      {lang === 'ai' ? (
+        <p className="hint tts-note">
+          사람처럼 자연스러운 목소리예요(Supertonic 3, 한국어·영어 등). 상업용으로 써도 되지만, 영상 설명에 'AI 음성 사용'이라고 적어 주세요.
+          {aiReady ? ' 준비 완료 ✓' : ` 처음 한 번 ${AI_MODEL_SIZE}를 받아요.`}
+        </p>
+      ) : (
+        <p className="hint tts-note">{loading ? '컴퓨터 목소리를 불러오는 중… ' : ''}컴퓨터에 들어 있는 목소리는 애플·MS 약관상 개인용(비상업)으로만 쓰는 게 안전해요.</p>
+      )}
       <div className="voice-list">
         {shown.map((v) => (
           <div key={v.id} className={`voice-row ${chosen === v.id ? 'on' : ''}`} onClick={() => pick(v.id)}>
@@ -145,7 +160,7 @@ export function TtsTab() {
               {makingPreview === v.id ? '…' : <Icon name={playing === v.id ? 'pause' : 'play'} size={14} />}
             </button>
             <span className="voice-name">{v.name}</span>
-            <span className="voice-lang">{v.lang.replace('_', '-')}</span>
+            <span className="voice-lang">{v.lang === 'ai' ? 'AI' : v.lang.replace('_', '-')}</span>
             {chosen === v.id && <Icon name="check" size={14} />}
           </div>
         ))}
@@ -204,7 +219,7 @@ export function TtsTab() {
           )}
         </div>
       )}
-      <p className="hint">컴퓨터에 들어 있는 목소리를 써서 돈이 들지 않아요. 맥은 "시스템 설정 → 손쉬운 사용 → 읽기 및 말하기 → 시스템 목소리"에서 한국어 목소리(예: 유나 고품질)를 더 받을 수 있어요.</p>
+      <p className="hint">모두 이 컴퓨터 안에서 만들어서 돈이 들지 않아요.</p>
     </div>
   );
 }

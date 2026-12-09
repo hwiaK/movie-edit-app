@@ -6,6 +6,7 @@ import {
 } from '../model/ops';
 import { uid } from './util';
 import { importFiles } from './mediaImport';
+import { aiSpeak, isAiVoice } from './aiVoice';
 import { propValue } from '../render/compositor';
 
 const S = () => useStore.getState();
@@ -917,7 +918,7 @@ export async function speakTextClips(clipIds: string[], voice: string, rate: num
     for (let i = 0; i < clips.length; i++) {
       S().setBusy({ label: `목소리 만드는 중… ${i + 1}/${clips.length}`, progress: i / clips.length });
       const c = clips[i];
-      const file = await window.moa.ttsSpeak(c.text!.content.replace(/\n/g, ' '), voice, rate);
+      const file = await synth(c.text!.content, voice, rate, (p, label) => S().setBusy({ label: clips.length > 1 ? `${label} (${i + 1}/${clips.length})` : label, progress: (i + p) / clips.length }));
       const [m] = await importFiles([file]);
       if (!m) continue;
       m.name = '읽어주기: ' + c.text!.content.slice(0, 12);
@@ -940,7 +941,7 @@ export async function speakNewText(text: string, voice: string, rate: number, wi
   const at = S().time;
   try {
     S().setBusy({ label: '목소리 만드는 중…', progress: 0.3 });
-    const file = await window.moa.ttsSpeak(content.replace(/\n/g, ' '), voice, rate);
+    const file = await synth(content, voice, rate, (p, label) => S().setBusy({ label, progress: p }));
     const [m] = await importFiles([file]);
     if (!m) throw new Error('만든 목소리를 불러오지 못했어요');
     m.name = '음성: ' + content.slice(0, 12);
@@ -963,4 +964,10 @@ export async function speakNewText(text: string, voice: string, rate: number, wi
   } finally {
     S().setBusy(null);
   }
+}
+
+/** one voice file from text: AI voices run the on-device model, the rest use the computer's own voices */
+export async function synth(text: string, voice: string, rate: number, onProgress: (p: number, label: string) => void = () => {}, quality: 'preview' | 'final' = 'final'): Promise<string> {
+  if (isAiVoice(voice)) return aiSpeak(text, voice, rate, onProgress, quality);
+  return window.moa.ttsSpeak(text.replace(/\n/g, ' '), voice, rate);
 }
