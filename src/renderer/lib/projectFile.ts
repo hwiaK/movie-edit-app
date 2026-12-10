@@ -4,6 +4,53 @@ import { useStore } from '../model/store';
 import { Project } from '../model/types';
 import { saveNow } from './persist';
 import { uid } from './util';
+import { defaultText, makeClip, makeTrack } from '../model/defaults';
+import { importFiles } from './mediaImport';
+import { Clip, Track } from '../model/types';
+
+/**
+ * fills in anything a .moa written by another program (e.g. the auto-edit tool) leaves out,
+ * so the editor never meets a clip without a filter, position, etc.
+ */
+export function normalizeProject(p: Partial<Project>): Project {
+  const base = makeClip();
+  const tracks = (p.tracks ?? []).map((t) => {
+    const nt: Track = { ...makeTrack(t.kind ?? 'video', t.name), ...t, clips: [] };
+    nt.clips = (t.clips ?? []).map((c) => {
+      const nc: Clip = { ...makeClip(), ...c, id: c.id || uid('c_') };
+      nc.transform = { ...base.transform, ...(c.transform ?? {}) };
+      nc.filter = { ...base.filter, ...(c.filter ?? {}) };
+      nc.crop = { ...base.crop, ...(c.crop ?? {}) };
+      nc.keyframes = c.keyframes ?? {};
+      if (c.text) nc.text = { ...defaultText(c.text.content ?? ''), ...c.text };
+      return nc;
+    });
+    return nt;
+  });
+  if (!tracks.some((t) => t.kind === 'video')) tracks.unshift(makeTrack('video', '메인'));
+  const now = Date.now();
+  return {
+    background: '#000000', fps: 30, width: 1920, height: 1080, createdAt: now, thumbnail: null,
+    ...p, format: 'moa-project', version: 1, id: p.id || uid('p_'), name: p.name || '열어 온 프로젝트',
+    tracks, media: (p.media ?? []).map((m) => ({ ...m, playPath: m.playPath || m.path })), updatedAt: now,
+  } as Project;
+}
+
+/** media from other programs has no preview picture or compatible copy yet: make them like a normal import does */
+async function prepareMedia(p: Project) {
+  const todo = p.media.filter((m) => !m.thumb && m.kind !== 'audio' && !m.path.startsWith('data:'));
+  for (const m of todo) {
+    try {
+      const [fresh] = await importFiles([m.path]);
+      if (fresh) {
+        m.playPath = fresh.playPath;
+        m.thumb = fresh.thumb;
+        if (!(m.width > 0)) { m.width = fresh.width; m.height = fresh.height; }
+        if (!(m.duration > 0)) m.duration = fresh.duration;
+      }
+    } catch (e) { console.error(e); }
+  }
+}
 
 const S = () => useStore.getState();
 
@@ -31,8 +78,11 @@ export async function openProjectFile(file?: string) {
     if (S().project) await saveNow();
     const r = await window.moa.openProjectFile(file);
     if (!r) return;
-    const p = JSON.parse(r.json) as Project & { savedFrom?: string };
-    delete p.savedFrom;
+    const raw = JSON.parse(r.json) as Project & { savedFrom?: string };
+    delete raw.savedFrom;
+    const p = normalizeProject(raw);
+    await prepareMedia(p);
+    S().setBusy(null);
     // already in the app's list? open as its own copy so nothing gets overwritten
     const list = (await window.moa.listProjects()) as { id: string }[];
     if (list.some((x) => x.id === p.id)) p.id = uid('p_');
