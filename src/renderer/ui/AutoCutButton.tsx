@@ -1,0 +1,49 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { useStore } from '../model/store';
+import { CUT_STRENGTHS, CutStrength, cutPauses } from '../lib/autocut';
+import { Icon } from './icons';
+
+/** timeline toolbar: "쉬는 구간 자르기" with strength and scope */
+export function AutoCutButton() {
+  const [open, setOpen] = useState(false);
+  const [strength, setStrength] = useState<CutStrength>(() => (localStorage.getItem('moa.cutStrength') as CutStrength) || 'normal');
+  const hasSel = useStore((s) => !!s.selectedId || s.multi.length > 0);
+  const [onlySel, setOnlySel] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const off = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener('pointerdown', off);
+    return () => window.removeEventListener('pointerdown', off);
+  }, [open]);
+  useEffect(() => { if (open) setOnlySel(hasSel); }, [open]);
+  return (
+    <div className="autocut" ref={ref}>
+      <button className={`tool-btn ${open ? 'on' : ''}`} title="말이나 소리가 없는 구간을 자동으로 잘라요" onClick={() => setOpen(!open)}>
+        <Icon name="sparkle" /> 쉬는 구간 자르기
+      </button>
+      {open && (
+        <div className="autocut-pop">
+          <h4>말 없는 구간 자동 자르기</h4>
+          <p className="hint">메인 트랙 영상의 소리를 듣고, 쉬는 곳을 잘라 붙여요. 자막·음악 같은 다른 트랙도 같이 당겨져요.</p>
+          <div className="autocut-strength">
+            {CUT_STRENGTHS.map((s) => (
+              <button key={s.id} className={strength === s.id ? 'on' : ''} onClick={() => { setStrength(s.id); localStorage.setItem('moa.cutStrength', s.id); }}>
+                <b>{s.name}{s.id === 'normal' ? ' (추천)' : ''}</b>
+                <small>{s.note}</small>
+              </button>
+            ))}
+          </div>
+          <div className="seg">
+            <button className={!onlySel ? 'on' : ''} onClick={() => setOnlySel(false)}>메인 트랙 전체</button>
+            <button className={onlySel ? 'on' : ''} disabled={!hasSel} onClick={() => setOnlySel(true)}>고른 클립만</button>
+          </div>
+          <button className="wide-btn primary" onClick={() => { setOpen(false); cutPauses(strength, onlySel); }}>
+            <Icon name="split" /> 자르기
+          </button>
+          <p className="hint">마음에 안 들면 ⌘Z로 되돌린 뒤 강도를 바꿔 보세요. 자막을 먼저 만들었어도 같이 맞춰져요.</p>
+        </div>
+      )}
+    </div>
+  );
+}

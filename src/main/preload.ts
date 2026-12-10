@@ -59,6 +59,7 @@ const api = {
     return () => { ipcRenderer.removeListener('update:progress', fn); };
   },
   peaks: (file: string): Promise<Uint8Array> => ipcRenderer.invoke('media:peaks', file),
+  levels: (file: string): Promise<Float32Array> => ipcRenderer.invoke('media:levels', file),
   beats: (file: string): Promise<{ bpm: number; beats: number[] }> => ipcRenderer.invoke('media:beats', file),
   onMenuCommand: (cb: (cmd: string) => void) => {
     const fn = (_: unknown, cmd: string) => cb(cmd);

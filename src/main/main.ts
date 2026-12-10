@@ -502,6 +502,40 @@ function registerIpc() {
   });
 
   // Audio waveform peaks (50 per second), computed with ffmpeg so any video/audio format works.
+  // loudness in dB every 20 ms (max of neighbours, like the auto-edit tool) for cutting pauses
+  ipcMain.handle('media:levels', async (_e, file: string) => {
+    const st = await fsp.stat(file);
+    const cacheFile = path.join(dirs.cache(), `levels-${hashKey(file, st.size, st.mtimeMs)}.bin`);
+    if (fs.existsSync(cacheFile)) {
+      const b = await fsp.readFile(cacheFile);
+      return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+    }
+    const RATE = 16000, HOPN = 320; // 20 ms
+    const out: number[] = [];
+    let carry: Buffer = Buffer.alloc(0);
+    let sum = 0, n = 0;
+    await new Promise<void>((resolve, reject) => {
+      const p = spawn(ffmpegPath(), ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', 'pipe:1'], { windowsHide: true });
+      p.stdout.on('data', (chunk: Buffer) => {
+        const buf = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+        const usable = buf.length - (buf.length % 2);
+        for (let i = 0; i < usable; i += 2) {
+          const v = buf.readInt16LE(i) / 32768;
+          sum += v * v;
+          if (++n === HOPN) { out.push(20 * Math.log10(Math.sqrt(sum / HOPN) + 1e-7)); sum = 0; n = 0; }
+        }
+        carry = buf.subarray(usable);
+      });
+      p.stderr.on('data', () => {});
+      p.on('close', (code) => (code === 0 || out.length ? resolve() : reject(new Error('소리를 읽지 못했어요'))));
+      p.on('error', reject);
+    });
+    const db = new Float32Array(out.length);
+    for (let i = 0; i < out.length; i++) db[i] = Math.max(out[i], out[i - 1] ?? -200, out[i + 1] ?? -200);
+    await fsp.writeFile(cacheFile, Buffer.from(db.buffer)).catch(() => {});
+    return db;
+  });
+
   ipcMain.handle('media:peaks', async (_e, file: string) => {
     const st = await fsp.stat(file);
     const cacheFile = path.join(dirs.cache(), `peaks-${hashKey(file, st.size, st.mtimeMs)}.bin`);
