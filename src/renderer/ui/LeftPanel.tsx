@@ -133,7 +133,7 @@ function TextTab() {
       <AutoCaptionBox />
       <button className="wide-btn" onClick={() => addText('caption', '자막을 입력하세요', true)}><Icon name="plus" /> 재생 위치에 자막 추가</button>
       <div className="row2">
-        <button className="wide-btn" onClick={importSrt}>SRT 불러오기</button>
+        <button className="wide-btn" onClick={importSrt} title="SRT·VTT 파일. 미디어 칸이나 타임라인에 끌어다 놓아도 돼요">자막 파일 불러오기</button>
         <button className="wide-btn" onClick={exportSrt}>SRT 내보내기</button>
       </div>
     </div>

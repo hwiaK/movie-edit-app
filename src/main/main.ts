@@ -285,7 +285,7 @@ function registerIpc() {
     const r = await dialog.showOpenDialog(win!, {
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Media', extensions: ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'png', 'jpg', 'jpeg', 'gif', 'webp'] },
+        { name: 'Media', extensions: ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'srt', 'vtt'] },
         { name: 'All files', extensions: ['*'] },
       ],
     });
@@ -806,9 +806,19 @@ function registerIpc() {
     return r.filePath;
   });
   ipcMain.handle('file:openText', async (_e, ext: string) => {
-    const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+    const exts = ext === 'srt' ? ['srt', 'vtt'] : [ext];
+    const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: exts.map((x) => x.toUpperCase()).join(', '), extensions: exts }] });
     if (r.canceled) return null;
     return fsp.readFile(r.filePaths[0], 'utf8');
+  });
+  // subtitle files picked or dropped by the user (only these text types are read)
+  ipcMain.handle('file:readCaptions', async (_e, p: string) => {
+    if (!/\.(srt|vtt)$/i.test(p)) throw new Error('not a subtitle file');
+    const buf = await fsp.readFile(p);
+    // UTF-8 first; Korean subtitle files are often saved as EUC-KR (CP949)
+    const utf = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+    if (!utf.includes('\uFFFD')) return utf;
+    try { return new TextDecoder('euc-kr').decode(buf); } catch { return utf; }
   });
 
   ipcMain.handle('shell:showItem', (_e, p: string) => shell.showItemInFolder(p));

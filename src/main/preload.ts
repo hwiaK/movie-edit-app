@@ -47,6 +47,7 @@ const api = {
   saveText: (name: string, ext: string, text: string): Promise<boolean> => ipcRenderer.invoke('file:saveText', name, ext, text),
   saveBinary: (name: string, ext: string, data: ArrayBuffer): Promise<string | null> => ipcRenderer.invoke('file:saveBinary', name, ext, data),
   openText: (ext: string): Promise<string | null> => ipcRenderer.invoke('file:openText', ext),
+  readCaptions: (p: string): Promise<string> => ipcRenderer.invoke('file:readCaptions', p),
   showItem: (p: string) => ipcRenderer.invoke('shell:showItem', p),
   appVersion: (): Promise<string> => ipcRenderer.invoke('app:version'),
   checkUpdate: (): Promise<{ version: string; notes: string; pageUrl: string; assetUrl: string | null; assetName: string | null } | null> =>

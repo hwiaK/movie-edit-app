@@ -12,7 +12,14 @@ import { propValue } from '../render/compositor';
 const S = () => useStore.getState();
 
 export async function importMedia(paths?: string[]) {
-  const list = paths ?? (await window.moa.openMedia());
+  const picked = paths ?? (await window.moa.openMedia());
+  if (!picked.length) return [];
+  // subtitle files (.srt/.vtt) become caption clips instead of media, like Final Cut
+  const subs = picked.filter((f) => /\.(srt|vtt)$/i.test(f));
+  for (const f of subs) {
+    try { importCaptionText(await window.moa.readCaptions(f), f.split(/[\\/]/).pop()); } catch (e) { console.error(e); S().showToast('자막 파일을 읽지 못했어요'); }
+  }
+  const list = picked.filter((f) => !subs.includes(f));
   if (!list.length) return [];
   const media = await importFiles(list);
   if (media.length) S().update((p) => { p.media.push(...media); });
@@ -350,34 +357,56 @@ function srtTime(t: number) {
   const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000), s = Math.floor((ms % 60000) / 1000);
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms % 1000).padStart(3, '0')}`;
 }
-function parseSrtTime(s: string) {
-  const m = /(\d+):(\d+):(\d+)[,.](\d+)/.exec(s);
-  return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] + +m[4] / 1000 : 0;
+function parseCueTime(s: string) {
+  // 01:02:03,456 · 01:02:03.456 · 02:03.456 (WebVTT may leave out hours)
+  const m = /(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[,.](\d{1,3}))?/.exec(s.trim());
+  if (!m) return NaN;
+  return (+(m[1] ?? 0)) * 3600 + +m[2] * 60 + +m[3] + (m[4] ? +m[4].padEnd(3, '0') / 1000 : 0);
 }
 
-export async function importSrt() {
-  const text = await window.moa.openText('srt');
-  if (!text) return;
-  const blocks = text.replace(/\r/g, '').split(/\n\n+/);
+const ENTITIES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ', '&lrm;': '', '&rlm;': '' };
+
+/** SRT or WebVTT text → cues (formatting tags removed) */
+export function parseCaptions(text: string): { start: number; end: number; text: string }[] {
+  const blocks = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n').split(/\n[ \t]*\n+/);
   const items: { start: number; end: number; text: string }[] = [];
   for (const b of blocks) {
-    const lines = b.trim().split('\n');
+    const lines = b.split('\n').filter((l) => l.trim() !== '');
     const ti = lines.findIndex((l) => l.includes('-->'));
-    if (ti < 0) continue;
+    if (ti < 0) continue; // WEBVTT header, NOTE, STYLE, REGION blocks
     const [a, z] = lines[ti].split('-->');
-    items.push({ start: parseSrtTime(a), end: parseSrtTime(z), text: lines.slice(ti + 1).join('\n') });
+    const start = parseCueTime(a), end = parseCueTime(z);
+    if (!isFinite(start) || !isFinite(end)) continue;
+    const body = lines.slice(ti + 1).join('\n')
+      .replace(/<[^>]*>/g, '') // <i>, <b>, <font>, <v Name>, <c.yellow>, timestamps
+      .replace(/\{\\[^}]*\}/g, '') // {\an8} style codes
+      .replace(/&[a-z#0-9]+;/gi, (e) => ENTITIES[e.toLowerCase()] ?? e)
+      .trim();
+    if (!body) continue;
+    items.push({ start, end: Math.max(end, start + 0.2), text: body });
   }
-  if (!items.length) return S().showToast('자막을 찾지 못했어요');
+  return items.sort((x, y) => x.start - y.start);
+}
+
+/** puts subtitle cues on a new caption track; times are kept as in the file (from the start of the video) */
+export function importCaptionText(text: string, fileName?: string) {
+  const items = parseCaptions(text);
+  if (!items.length) return S().showToast('자막을 찾지 못했어요 (SRT·VTT 파일인지 확인해 주세요)');
   S().update((p) => {
     const tr = addTrack(p, 'text', '자막');
     const preset = TEXT_PRESETS.find((x) => x.id === 'caption')!;
     for (const it of items) {
-      const c = makeClip({ start: it.start, duration: Math.max(0.2, it.end - it.start), text: { ...defaultText(it.text), ...preset.style, isCaption: true } });
+      const c = makeClip({ start: it.start, duration: it.end - it.start, text: { ...defaultText(it.text), ...preset.style, isCaption: true } });
       c.transform.y = 0.84;
       tr.clips.push(c);
     }
   });
-  S().showToast(`자막 ${items.length}개를 불러왔어요`);
+  S().showToast(`${fileName ? fileName + ': ' : ''}자막 ${items.length}개를 불러왔어요`);
+}
+
+export async function importSrt() {
+  const text = await window.moa.openText('srt');
+  if (text) importCaptionText(text);
 }
 
 export async function exportSrt() {
