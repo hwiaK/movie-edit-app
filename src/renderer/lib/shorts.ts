@@ -8,7 +8,7 @@ import { uid } from './util';
 
 const S = () => useStore.getState();
 
-export interface ShortPick { start: number; end: number; title: string; score: number }
+export interface ShortPick { start: number; end: number; title: string; score: number; reason?: string }
 
 const ENDS = /[.?!…~]$|[다요죠까네죠군]\s*$|[다요죠까네]\??$/;
 
@@ -56,6 +56,36 @@ export function suggestShorts(p: Project, min = 20, max = 60, count = 8): ShortP
     if (out.length >= count) break;
   }
   return out.sort((a, b) => a.start - b.start);
+}
+
+const CLAUDE_ERRORS: Record<string, string> = {
+  nokey: 'Claude API 키를 먼저 넣어 주세요.',
+  auth: 'API 키가 맞지 않아요. 키를 다시 확인해 주세요.',
+  rate: 'Claude가 지금 바빠요. 잠시 뒤 다시 눌러 주세요.',
+  network: '인터넷에 연결되지 않았어요.',
+  refusal: 'Claude가 이 영상의 구간을 고르지 못했어요. 무료 추천을 써 주세요.',
+  parse: 'Claude 답을 읽지 못했어요. 한 번 더 눌러 주세요.',
+};
+
+/** optional: ask Claude (user's own API key) to pick parts + titles. Picks are snapped to caption edges. */
+export async function claudeShorts(p: Project, min: number, max: number, count = 8): Promise<{ picks: ShortPick[]; error?: string }> {
+  const caps = captions(p);
+  if (!caps.length) return { picks: [] };
+  const r = await window.moa.claudePickShorts({ name: p.name, captions: caps, min, max, count });
+  if (r.error) return { picks: [], error: CLAUDE_ERRORS[r.error] ?? `Claude 오류: ${r.error}` };
+  const end = projectDuration(p);
+  const out: ShortPick[] = [];
+  for (const k of r.picks ?? []) {
+    if (!(k.end > k.start)) continue;
+    // snap to the nearest caption start / end so a short never cuts a word
+    const a = caps.reduce((best, c) => (Math.abs(c.s - k.start) < Math.abs(best.s - k.start) ? c : best), caps[0]).s;
+    const b = caps.reduce((best, c) => (Math.abs(c.e - k.end) < Math.abs(best.e - k.end) ? c : best), caps[0]).e;
+    if (b - a < 2) continue;
+    const pick = { start: Math.max(0, a - 0.15), end: Math.min(end, b + 0.3), title: (k.title || '').slice(0, 40), score: 0, reason: k.reason };
+    if (out.some((o) => pick.start < o.end && pick.end > o.start)) continue;
+    out.push(pick);
+  }
+  return { picks: out.sort((x, y) => x.start - y.start) };
 }
 
 /** first sentence, shortened: a starting point the user edits */

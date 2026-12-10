@@ -492,3 +492,8 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .shorts-title { flex: 1; min-width: 0; }
 .shorts-opts { display: flex; gap: 12px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
 .shorts-done p { margin: 6px 0; }
+
+.claude-key .btn-row { display: flex; gap: 6px; margin: 8px 0 4px; }
+.claude-key input { flex: 1; }
+.shorts-modal button.link { background: none; border: none; color: var(--accent, #8c6eff); padding: 0 6px 0 0; cursor: pointer; font-size: 12px; }
+.shorts-modal .hint.err { color: #ff7a7a; }

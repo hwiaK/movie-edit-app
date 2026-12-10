@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { atempoChain, buildAudioMixArgs, AudioSegment } from './audioMix';
 import { checkForUpdate, installUpdate, UpdateInfo } from './updater';
+import { keyStatus as claudeKeyStatus, pickShorts, setKey as claudeSetKey, ShortsAsk } from './claude';
 
 // ffmpeg binary that ships with the app. When packaged, it lives outside the asar archive.
 function ffmpegPath(): string {
@@ -503,6 +504,10 @@ function registerIpc() {
 
   // Audio waveform peaks (50 per second), computed with ffmpeg so any video/audio format works.
   // loudness in dB every 20 ms (max of neighbours, like the auto-edit tool) for cutting pauses
+  ipcMain.handle('claude:keyStatus', () => claudeKeyStatus());
+  ipcMain.handle('claude:setKey', (_e, key: string | null) => claudeSetKey(key));
+  ipcMain.handle('claude:openConsole', () => shell.openExternal('https://console.anthropic.com/settings/keys'));
+  ipcMain.handle('claude:pickShorts', (_e, ask: ShortsAsk) => pickShorts(ask));
   ipcMain.handle('media:levels', async (_e, file: string) => {
     const st = await fsp.stat(file);
     const cacheFile = path.join(dirs.cache(), `levels-${hashKey(file, st.size, st.mtimeMs)}.bin`);

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useStore } from '../model/store';
 import { Project } from '../model/types';
 import { fmtTime } from '../lib/util';
-import { hasCaptions, makeShorts, ShortPick, suggestShorts } from '../lib/shorts';
+import { claudeShorts, hasCaptions, makeShorts, ShortPick, suggestShorts } from '../lib/shorts';
 import { Icon } from './icons';
 
 const S = () => useStore.getState();
@@ -37,6 +37,37 @@ function ShortsDialog({ onClose }: { onClose: () => void }) {
     const picks = suggestShorts(project, min, Math.max(min + 5, max));
     setRows((old) => [...old.filter((r) => r.key.startsWith('m')), ...picks.map((p, i) => ({ ...p, on: i < 5, key: 'a' + i + '-' + p.start }))].sort((a, b) => a.start - b.start));
     setSearched(true);
+  };
+
+  // optional: Claude picks (user's own API key)
+  const [key, setKey] = useState<{ hasKey: boolean; hint: string } | null>(null);
+  const [keyBox, setKeyBox] = useState(false);
+  const [keyText, setKeyText] = useState('');
+  const [asking, setAsking] = useState(false);
+  const [claudeErr, setClaudeErr] = useState('');
+  useEffect(() => { window.moa.claudeKeyStatus().then(setKey); }, []);
+  const saveKey = async (k: string | null) => {
+    const st = await window.moa.claudeSetKey(k);
+    setKey(st);
+    setKeyText('');
+    setKeyBox(false);
+    return st;
+  };
+  const askClaude = async (haveKey = !!key?.hasKey) => {
+    if (!haveKey) { setKeyBox(true); return; }
+    localStorage.setItem('moa.shortsMin', String(min));
+    localStorage.setItem('moa.shortsMax', String(max));
+    setClaudeErr('');
+    setAsking(true);
+    try {
+      const r = await claudeShorts(project, min, Math.max(min + 5, max));
+      if (r.error) { setClaudeErr(r.error); if (/키/.test(r.error)) setKeyBox(true); return; }
+      if (!r.picks.length) { setClaudeErr('Claude가 조건에 맞는 구간을 찾지 못했어요. 길이 범위를 넓혀 보세요.'); return; }
+      setRows((old) => [...old.filter((x) => x.key.startsWith('m')), ...r.picks.map((p, i) => ({ ...p, on: i < 5, key: 'c' + i + '-' + p.start }))].sort((a, b) => a.start - b.start));
+      setSearched(true);
+    } finally {
+      setAsking(false);
+    }
   };
   useEffect(() => { if (capsReady) find(); }, []);
 
@@ -110,8 +141,24 @@ function ShortsDialog({ onClose }: { onClose: () => void }) {
             <div className="shorts-find">
               <label>길이 <input type="number" min={5} value={min} onChange={(e) => setMin(+e.target.value)} /> ~ <input type="number" min={10} value={max} onChange={(e) => setMax(+e.target.value)} /> 초</label>
               <button disabled={!capsReady} onClick={find}><Icon name="sparkle" /> 추천 구간 찾기</button>
+              <button className="claude-btn" disabled={!capsReady || asking} onClick={() => askClaude()} title="내 Claude API 키로 Claude가 자막을 읽고 구간과 제목을 골라요 (사용료는 키 주인에게 나와요)"><Icon name="sparkle" /> {asking ? 'Claude가 고르는 중…' : 'Claude로 고르기'}</button>
               <button onClick={addSelection} title="타임라인에서 고른 클립 구간 (없으면 재생 위치부터 30초)"><Icon name="plus" /> 직접 추가</button>
             </div>
+            {keyBox && (
+              <div className="shorts-note claude-key">
+                <b>Claude로 고르기</b>는 내 Claude API 키로 써요. 키는 이 컴퓨터에만 암호화해서 저장돼요.
+                <br />사용료는 키를 만든 계정에 나와요 (영상 길이에 따라 한 번에 보통 몇 백 원).
+                <div className="btn-row">
+                  <input type="password" placeholder="sk-ant-… 키 붙여넣기" value={keyText} onChange={(e) => setKeyText(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
+                  <button className="primary" disabled={keyText.trim().length < 10} onClick={async () => { const st = await saveKey(keyText); if (st.hasKey) askClaude(true); }}>저장하고 고르기</button>
+                  <button onClick={() => setKeyBox(false)}>닫기</button>
+                </div>
+                <button className="link" onClick={() => window.moa.claudeOpenConsole()}>키 만들러 가기 (Anthropic 콘솔)</button>
+                {key?.hasKey && <button className="link" onClick={() => saveKey(null)}>저장된 키 지우기 ({key.hint})</button>}
+              </div>
+            )}
+            {claudeErr && <p className="hint err">{claudeErr}</p>}
+            {key?.hasKey && !keyBox && <p className="hint">Claude 키 저장됨 ({key.hint}) · <button className="link" onClick={() => setKeyBox(true)}>바꾸기</button></p>}
             {!capsReady && (
               <div className="shorts-note">
                 추천은 자막을 보고 골라요. 먼저 텍스트 탭에서 <b>자동 자막</b>을 만들어 주세요.
@@ -125,8 +172,8 @@ function ShortsDialog({ onClose }: { onClose: () => void }) {
                 <div key={r.key} className={`shorts-row ${r.on ? 'on' : ''}`}>
                   <input type="checkbox" checked={r.on} onChange={() => set(r.key, (x) => ({ ...x, on: !x.on }))} />
                   <button className="voice-play" title="미리 보기" onClick={() => preview(r)}><Icon name={playing === r.key ? 'pause' : 'play'} size={13} /></button>
-                  <span className="shorts-time">{fmtTime(r.start)} ~ {fmtTime(r.end)}<small>{Math.round(r.end - r.start)}초</small></span>
-                  <input className="shorts-title" value={r.title} placeholder={`쇼츠 ${i + 1} 제목`} onChange={(e) => set(r.key, (x) => ({ ...x, title: e.target.value }))} onKeyDown={(e) => e.stopPropagation()} />
+                  <span className="shorts-time">{fmtTime(r.start)} ~ {fmtTime(r.end)}<small>{Math.round(r.end - r.start)}초{r.key.startsWith('c') ? ' · Claude' : ''}</small></span>
+                  <input className="shorts-title" title={r.reason ?? ''} value={r.title} placeholder={`쇼츠 ${i + 1} 제목`} onChange={(e) => set(r.key, (x) => ({ ...x, title: e.target.value }))} onKeyDown={(e) => e.stopPropagation()} />
                   <button className="mini" title="빼기" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}><Icon name="close" size={12} /></button>
                 </div>
               ))}

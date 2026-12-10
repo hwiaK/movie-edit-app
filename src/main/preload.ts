@@ -59,6 +59,10 @@ const api = {
     return () => { ipcRenderer.removeListener('update:progress', fn); };
   },
   peaks: (file: string): Promise<Uint8Array> => ipcRenderer.invoke('media:peaks', file),
+  claudeKeyStatus: (): Promise<{ hasKey: boolean; hint: string }> => ipcRenderer.invoke('claude:keyStatus'),
+  claudeSetKey: (key: string | null): Promise<{ hasKey: boolean; hint: string }> => ipcRenderer.invoke('claude:setKey', key),
+  claudeOpenConsole: () => ipcRenderer.invoke('claude:openConsole'),
+  claudePickShorts: (ask: unknown): Promise<{ picks?: { start: number; end: number; title: string; reason: string }[]; error?: string }> => ipcRenderer.invoke('claude:pickShorts', ask),
   levels: (file: string): Promise<Float32Array> => ipcRenderer.invoke('media:levels', file),
   beats: (file: string): Promise<{ bpm: number; beats: number[] }> => ipcRenderer.invoke('media:beats', file),
   onMenuCommand: (cb: (cmd: string) => void) => {
