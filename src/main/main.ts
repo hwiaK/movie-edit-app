@@ -112,7 +112,16 @@ function buildMenu() {
       submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }],
     });
   }
-  template.push(edit, {
+  const file: Electron.MenuItemConstructorOptions = {
+    label: '파일',
+    submenu: [
+      { label: '프로젝트 파일 열기…', accelerator: 'CmdOrCtrl+O', click: forward('openFile') },
+      { type: 'separator' },
+      { label: '프로젝트 파일로 저장… (.moa)', accelerator: 'Shift+CmdOrCtrl+S', click: forward('saveFile') },
+      { label: '보관함으로 저장… (영상까지 한 폴더에)', click: forward('saveArchive') },
+    ],
+  };
+  template.push(file, edit, {
     label: '창',
     submenu: [{ role: 'minimize' }, { role: 'togglefullscreen' }, ...(process.platform === 'darwin' ? [{ role: 'close' } as const] : [])],
   });
@@ -747,6 +756,11 @@ function registerIpc() {
     return true;
   });
 
+  // ---------- project files the user keeps (like a Final Cut library) ----------
+  ipcMain.handle('projectfile:save', (_e, json: string, name: string, archive: boolean) => saveProjectFile(json, name, archive));
+  ipcMain.handle('projectfile:open', (_e, file?: string) => openProjectFile(file));
+  ipcMain.handle('projectfile:pending', () => { const f = pendingOpen; pendingOpen = null; return f; });
+
   // ---------- templates ----------
   ipcMain.handle('template:list', async () => {
     const files = (await fsp.readdir(dirs.templates())).filter((f) => f.endsWith('.moatpl'));
@@ -832,6 +846,137 @@ function registerIpc() {
     }
   });
   ipcMain.handle('update:install', (_e, info: UpdateInfo) => installUpdate(info, win));
+}
+
+// a .moa double-clicked in Finder / Explorer: hand it to the page (or keep it until the page asks)
+let pendingOpen: string | null = process.argv.find((a) => /\.moa$/i.test(a)) ?? null;
+function openFromOs(file: string) {
+  if (win && !win.isDestroyed() && !win.webContents.isLoading()) {
+    win.webContents.send('projectfile:openRequest', file);
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  } else pendingOpen = file;
+}
+app.on('open-file', (e, file) => { e.preventDefault(); openFromOs(file); });
+if (!app.requestSingleInstanceLock()) app.quit();
+else app.on('second-instance', (_e, argv) => { const f = argv.find((a) => /\.moa$/i.test(a)); if (f) openFromOs(f); else if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+
+type PMedia = { id: string; path: string; playPath: string; name: string };
+type PFile = { id: string; name: string; media: PMedia[]; tracks: { clips: { sticker?: { kind: string; value: string } }[] }[]; savedFrom?: string };
+const exists = (p: string) => fsp.access(p).then(() => true, () => false);
+
+/** .moa = the project as JSON. Archive = a folder with the .moa and copies of every file it uses (paths stored relative). */
+async function saveProjectFile(json: string, name: string, archive: boolean): Promise<string | null> {
+  const clean = (name || '프로젝트').replace(/[\\/:*?"<>|]/g, '_').slice(0, 80);
+  const r = await dialog.showSaveDialog(win!, {
+    title: archive ? '보관함으로 저장 (영상까지 한 폴더에)' : '프로젝트 파일로 저장',
+    defaultPath: path.join(app.getPath('documents'), archive ? clean + ' 보관함' : clean + '.moa'),
+    filters: archive ? [] : [{ name: 'Movie Edit App 프로젝트', extensions: ['moa'] }],
+    buttonLabel: '저장',
+  });
+  if (r.canceled || !r.filePath) return null;
+  const p = JSON.parse(json) as PFile;
+  if (!archive) {
+    const out = /\.moa$/i.test(r.filePath) ? r.filePath : r.filePath + '.moa';
+    await fsp.writeFile(out, JSON.stringify(p), 'utf8');
+    return out;
+  }
+  const folder = r.filePath.replace(/\.moa$/i, '');
+  const mediaDir = path.join(folder, 'media');
+  await fsp.mkdir(mediaDir, { recursive: true });
+  const used = new Set<string>();
+  const copied = new Map<string, string>();
+  const copy = async (src: string): Promise<string> => {
+    if (!src || src.startsWith('data:') || src.startsWith('./')) return src;
+    const hit = copied.get(src);
+    if (hit) return hit;
+    if (!(await exists(src))) return src;
+    const ext = path.extname(src);
+    const base = path.basename(src, ext).replace(/[\\/:*?"<>|]/g, '_');
+    let nm = base + ext, i = 2;
+    while (used.has(nm.toLowerCase())) nm = `${base} ${i++}${ext}`;
+    used.add(nm.toLowerCase());
+    win?.webContents.send('projectfile:progress', `영상 모으는 중… ${path.basename(src)}`);
+    await fsp.copyFile(src, path.join(mediaDir, nm));
+    const rel = './media/' + nm;
+    copied.set(src, rel);
+    return rel;
+  };
+  for (const m of p.media) {
+    const orig = m.path;
+    m.path = await copy(m.path);
+    m.playPath = m.playPath === orig ? m.path : await copy(m.playPath);
+  }
+  for (const t of p.tracks) for (const c of t.clips) if (c.sticker?.kind === 'image') c.sticker.value = await copy(c.sticker.value);
+  const out = path.join(folder, path.basename(folder) + '.moa');
+  await fsp.writeFile(out, JSON.stringify(p), 'utf8');
+  return out;
+}
+
+/** finds a file by name in a folder (a few levels deep) */
+async function findByName(dir: string, names: Set<string>, found: Map<string, string>, depth = 0): Promise<void> {
+  if (depth > 4 || found.size >= names.size) return;
+  let entries: import('node:fs').Dirent[] = [];
+  try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    if (e.name.startsWith('.')) continue;
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) await findByName(full, names, found, depth + 1);
+    else if (names.has(e.name.toLowerCase()) && !found.has(e.name.toLowerCase())) found.set(e.name.toLowerCase(), full);
+  }
+}
+
+async function openProjectFile(file?: string): Promise<{ json: string; file: string; missing: number } | null> {
+  if (!file) {
+    const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'Movie Edit App 프로젝트', extensions: ['moa'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    file = r.filePaths[0];
+  }
+  const p = JSON.parse(await fsp.readFile(file, 'utf8')) as PFile;
+  if (!Array.isArray(p.media) || !Array.isArray(p.tracks)) throw new Error('Movie Edit App 프로젝트 파일이 아니에요');
+  const dir = path.dirname(file);
+  // where every referenced file is now: relative to the .moa, as saved, or next to the .moa
+  const resolve = async (src: string): Promise<string | null> => {
+    if (!src || src.startsWith('data:')) return src;
+    if (src.startsWith('./')) { const f = path.join(dir, src.slice(2)); return (await exists(f)) ? f : null; }
+    if (await exists(src)) return src;
+    for (const f of [path.join(dir, 'media', path.basename(src)), path.join(dir, path.basename(src))]) if (await exists(f)) return f;
+    return null;
+  };
+  const lost: { set: (v: string) => void; name: string }[] = [];
+  const fix = async (src: string, set: (v: string) => void) => {
+    const f = await resolve(src);
+    if (f) set(f); else lost.push({ set, name: path.basename(src.replace(/^\.\//, '')) });
+  };
+  for (const m of p.media) {
+    const same = m.playPath === m.path;
+    await fix(m.path, (v) => { m.path = v; if (same) m.playPath = v; });
+    if (!same) await fix(m.playPath, (v) => { m.playPath = v; });
+  }
+  for (const t of p.tracks) for (const c of t.clips) if (c.sticker?.kind === 'image') { const s = c.sticker; await fix(s.value, (v) => { s.value = v; }); }
+  if (lost.length) {
+    const ask = await dialog.showMessageBox(win!, {
+      type: 'question',
+      message: `영상·사진 ${lost.length}개를 찾지 못했어요`,
+      detail: '파일을 옮겼다면, 들어 있는 폴더를 고르면 이름으로 찾아서 다시 연결해요.\n\n' + [...new Set(lost.map((l) => l.name))].slice(0, 8).join('\n'),
+      buttons: ['폴더 고르기…', '그냥 열기'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (ask.response === 0) {
+      const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'], title: '영상이 들어 있는 폴더 고르기' });
+      if (!r.canceled && r.filePaths[0]) {
+        const found = new Map<string, string>();
+        await findByName(r.filePaths[0], new Set(lost.map((l) => l.name.toLowerCase())), found);
+        for (let i = lost.length - 1; i >= 0; i--) {
+          const f = found.get(lost[i].name.toLowerCase());
+          if (f) { lost[i].set(f); lost.splice(i, 1); }
+        }
+      }
+    }
+  }
+  p.savedFrom = file;
+  return { json: JSON.stringify(p), file, missing: lost.length };
 }
 
 app.whenReady().then(async () => {

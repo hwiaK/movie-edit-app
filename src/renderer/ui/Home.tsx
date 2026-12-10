@@ -4,6 +4,7 @@ import { ASPECTS, makeProject } from '../model/defaults';
 import { Project } from '../model/types';
 import { TemplateGallery } from './TemplatePanels';
 import { Icon, Logo } from './icons';
+import { openProjectFile } from '../lib/projectFile';
 
 interface ProjectInfo { id: string; name: string; updatedAt: number; thumbnail: string | null; aspect: number }
 
@@ -54,6 +55,7 @@ export function Home() {
               <div className="new-actions">
                 <button className="big-create" onClick={create}><Icon name="plus" size={28} /> 새 프로젝트</button>
                 <button className="ghost" onClick={() => setTab('templates')}><Icon name="template" /> 템플릿으로 빠르게 만들기</button>
+                <button className="ghost open-file-btn" onClick={() => openProjectFile()} title="저장해 둔 .moa 파일이나 보관함 폴더 안의 .moa를 열어요 (⌘O)"><Icon name="folder" /> 프로젝트 파일 열기…</button>
               </div>
             </section>
             <h3>최근 프로젝트</h3>

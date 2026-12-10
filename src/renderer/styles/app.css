@@ -469,3 +469,4 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .tts-clip.on { background: rgba(140,110,255,.16); }
 .tts-time { opacity: .55; font-variant-numeric: tabular-nums; flex: none; }
 .tts-text { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.topbar .save-file-btn { padding: 6px 12px; margin-right: 8px; display: flex; gap: 6px; align-items: center; font-size: 13px; }

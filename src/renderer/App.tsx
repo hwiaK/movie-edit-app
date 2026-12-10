@@ -7,9 +7,12 @@ import { startAutosave } from './lib/persist';
 import { UpdateBanner } from './ui/UpdateBanner';
 import { isTextEditing } from './lib/keys';
 import { copySelected, cutSelected, paste } from './lib/actions';
+import { openProjectFile, saveProjectFile } from './lib/projectFile';
 
 /** Edit-menu commands (Cmd/Ctrl+Z, C, X, V, A): text fields get normal editing, otherwise they act on the timeline. */
 function onMenuCommand(cmd: string) {
+  if (cmd === 'openFile') return void openProjectFile();
+  if (cmd === 'saveFile' || cmd === 'saveArchive') return void saveProjectFile(cmd === 'saveArchive');
   if (isTextEditing(document.activeElement)) {
     document.execCommand(cmd === 'pasteAttributes' ? 'paste' : cmd);
     return;
@@ -31,6 +34,11 @@ export function App() {
   const busy = useStore((s) => s.busy);
   useEffect(() => startAutosave(), []);
   useEffect(() => window.moa.onMenuCommand(onMenuCommand), []);
+  useEffect(() => {
+    // a .moa double-clicked in Finder (before or after the app started)
+    window.moa.pendingProjectFile().then((f) => { if (f) openProjectFile(f); });
+    return window.moa.onProjectFileOpen((f) => openProjectFile(f));
+  }, []);
   return (
     <>
       <div className="app-root">

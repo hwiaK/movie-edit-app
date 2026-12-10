@@ -66,6 +66,19 @@ const api = {
     return () => { ipcRenderer.removeListener('menu:command', fn); };
   },
   pathForFile: (f: File): string => webUtils.getPathForFile(f),
+  saveProjectFile: (json: string, name: string, archive: boolean): Promise<string | null> => ipcRenderer.invoke('projectfile:save', json, name, archive),
+  openProjectFile: (file?: string): Promise<{ json: string; file: string; missing: number } | null> => ipcRenderer.invoke('projectfile:open', file),
+  pendingProjectFile: (): Promise<string | null> => ipcRenderer.invoke('projectfile:pending'),
+  onProjectFileOpen: (cb: (file: string) => void) => {
+    const fn = (_: unknown, f: string) => cb(f);
+    ipcRenderer.on('projectfile:openRequest', fn);
+    return () => { ipcRenderer.removeListener('projectfile:openRequest', fn); };
+  },
+  onProjectFileProgress: (cb: (label: string) => void) => {
+    const fn = (_: unknown, l: string) => cb(l);
+    ipcRenderer.on('projectfile:progress', fn);
+    return () => { ipcRenderer.removeListener('projectfile:progress', fn); };
+  },
   platform: process.platform,
 };
 

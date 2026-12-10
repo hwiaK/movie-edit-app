@@ -15,6 +15,8 @@ import {
 import { previewCanvasRef } from './Preview';
 import { projectDuration } from '../model/defaults';
 import { saveNow } from '../lib/persist';
+import { openProjectFile, saveProjectFile } from '../lib/projectFile';
+import { ContextMenu } from './ContextMenu';
 import { isTextEditing } from '../lib/keys';
 
 export function Editor() {
@@ -23,6 +25,7 @@ export function Editor() {
   const exporting = useStore((s) => s.exportOpen);
   const setExporting = useStore((s) => s.setExportOpen);
   const [tlHeight, setTlHeight] = useState(() => Math.round(window.innerHeight * 0.4));
+  const [saveMenu, setSaveMenu] = useState<{ x: number; y: number } | null>(null);
   const startResize = (e: React.PointerEvent) => {
     const y0 = e.clientY, h0 = tlHeight;
     const move = (ev: PointerEvent) => setTlHeight(Math.max(180, Math.min(window.innerHeight - 260, h0 - (ev.clientY - y0))));
@@ -136,6 +139,20 @@ export function Editor() {
         />
         <span className="save-state">{dirty ? '저장 중…' : '저장됨'}</span>
         <span className="grow" />
+        <button className="ghost save-file-btn" title="프로젝트를 파일로 저장 (파이널컷 보관함처럼)" onClick={(ev) => { const r = (ev.currentTarget as HTMLElement).getBoundingClientRect(); setSaveMenu({ x: r.left, y: r.bottom + 4 }); }}><Icon name="folder" /> 파일로 저장</button>
+        {saveMenu && (
+          <ContextMenu
+            x={saveMenu.x}
+            y={saveMenu.y}
+            onClose={() => setSaveMenu(null)}
+            items={[
+              { label: '프로젝트 파일로 저장… (.moa)', hint: '⇧⌘S', onClick: () => saveProjectFile(false) },
+              { label: '보관함으로 저장… (영상까지 한 폴더에)', onClick: () => saveProjectFile(true) },
+              '-',
+              { label: '프로젝트 파일 열기…', hint: '⌘O', onClick: () => openProjectFile() },
+            ]}
+          />
+        )}
         <button className="export-btn" onClick={() => setExporting(true)}><Icon name="export" /> 내보내기</button>
       </header>
       <div className="workspace">
