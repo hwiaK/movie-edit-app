@@ -1,3 +1,4 @@
+import { ShortsButton } from './ShortsDialog';
 import { AutoCutButton } from './AutoCutButton';
 import { getFilmstrip, onFilmstripReady } from '../lib/filmstrip';
 import { addMarkerAtPlayhead, clearMarkers, cutAtBeats, findBeats, fitClipsToBeats } from '../lib/beats';
@@ -665,6 +666,7 @@ export function Timeline() {
         <button className="tool-btn" title="복제 (Ctrl+D)" disabled={!sel} onClick={duplicateSelected}><Icon name="copy" /> 복제</button>
         <span className="sep" />
         <AutoCutButton />
+        <ShortsButton />
         {selMedia?.kind === 'video' && sel?.track.kind === 'video' && (
           <>
             <button className="tool-btn" title="현재 화면 멈추기" onClick={() => freezeFrame(previewCanvasRef.current)}><Icon name="freeze" /> 정지 화면</button>

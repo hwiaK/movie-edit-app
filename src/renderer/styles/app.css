@@ -478,3 +478,17 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .autocut-strength button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; background: var(--panel-2); }
 .autocut-strength button.on { outline: 2px solid var(--accent); }
 .autocut-strength small { font-size: 10.5px; color: var(--muted); text-align: center; }
+/* shorts */
+.shorts-modal { width: 640px; }
+.shorts-find { display: flex; gap: 8px; align-items: center; margin: 10px 0; flex-wrap: wrap; }
+.shorts-find input { width: 56px; }
+.shorts-note { background: var(--panel-2); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; line-height: 1.6; margin: 6px 0; }
+.shorts-note button { margin-left: 8px; }
+.shorts-list { max-height: 320px; overflow-y: auto; margin: 6px 0; }
+.shorts-row { display: flex; gap: 8px; align-items: center; padding: 6px; border-radius: 8px; }
+.shorts-row.on { background: rgba(140,110,255,.12); }
+.shorts-time { width: 120px; flex: none; font-variant-numeric: tabular-nums; font-size: 12px; display: flex; flex-direction: column; }
+.shorts-time small { color: var(--muted); }
+.shorts-title { flex: 1; min-width: 0; }
+.shorts-opts { display: flex; gap: 12px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+.shorts-done p { margin: 6px 0; }
