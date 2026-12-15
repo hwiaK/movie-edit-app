@@ -1,5 +1,5 @@
 // Pause cutting: speech 0-2, 3-4.5, 4.9-6, 6.15-8 (s), quiet in between and after 8 s.
-// normal: the 1 s and 0.4 s pauses and the 2 s tail go, the 0.15 s pause stays; other tracks follow.
+// normal: the 1 s pause and the 2 s tail go, the 0.4 s and 0.15 s pauses stay; other tracks follow.
 import { _electron as electron } from 'playwright';
 const [file = '/tmp/ac/talk.mp4'] = process.argv.slice(2);
 const app = await electron.launch({ args: ['--no-sandbox', '--disable-gpu-sandbox', '--use-gl=swiftshader', '--disable-dev-shm-usage', '.'], env: { ...process.env, MOA_USER_DATA: '/tmp/moa-acdata' } });
@@ -32,8 +32,8 @@ const d = await desc();
 console.log(toast, '\n', d);
 const main = await win.evaluate(() => window.__moa.store.getState().project.tracks.find((t) => t.kind === 'video').clips.map((c) => [c.start, c.duration, c.in]));
 const total = main.reduce((s, c) => s + c[1], 0);
-ok('three pieces kept (0.15 s pause stays)', main.length === 3, String(main.length));
-ok('length about 6.8 s (from 10)', total > 6.4 && total < 7.2, total.toFixed(2));
+ok('two pieces kept (short pauses stay)', main.length === 2, String(main.length));
+ok('length about 7.6 s (from 10)', total > 7.3 && total < 7.9, total.toFixed(2));
 ok('no gaps on main', main.every((c, i) => i === 0 || Math.abs(c[0] - (main[i - 1][0] + main[i - 1][1])) < 0.01));
 const txt = await win.evaluate(() => window.__moa.store.getState().project.tracks.find((t) => t.kind === 'text').clips[0].start);
 const piece2 = main[1];

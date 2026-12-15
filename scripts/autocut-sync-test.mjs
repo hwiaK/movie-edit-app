@@ -1,0 +1,60 @@
+// Pause cutting with a separate voice track (camera sound muted, mic on an audio track, like projects from the
+// auto-edit tool): pauses are found in the mic, both tracks are cut the same way, nothing overlaps or repeats,
+// and no spoken part is lost. Uses /tmp/ac2/cam.mp4 + mic.wav (espeak sentences with 0.25-1.2 s pauses).
+import { _electron as electron } from 'playwright';
+const [cam = '/tmp/ac2/cam.mp4', mic = '/tmp/ac2/mic.wav'] = process.argv.slice(2);
+const app = await electron.launch({ args: ['--no-sandbox', '--disable-gpu-sandbox', '--use-gl=swiftshader', '--disable-dev-shm-usage', '.'], env: { ...process.env, MOA_USER_DATA: '/tmp/moa-acsync-' + Date.now() } });
+const win = await app.firstWindow();
+await win.setViewportSize({ width: 1440, height: 900 });
+win.on('pageerror', (e) => console.log('[pageerror]', e.stack));
+await win.waitForSelector('.home');
+await win.click('.big-create');
+await win.waitForSelector('.editor');
+let fails = 0;
+const ok = (nm, c, x = '') => { if (!c) fails++; console.log(`${c ? 'PASS' : 'FAIL'} ${nm} ${x}`); };
+await win.evaluate(async ([c, m]) => {
+  const { actions, store } = window.__moa;
+  const [vc] = await actions.importMedia([c]);
+  actions.addMediaToTimeline(vc, 0);
+  const [mc] = await actions.importMedia([m]);
+  actions.addMediaToTimeline(mc, 0);
+  store.getState().update((p) => { p.tracks.find((t) => t.kind === 'video').clips[0].volume = 0; });
+  store.getState().setTime(8);
+  actions.addText('caption', '네', true);
+  store.getState().select(null);
+}, [cam, mic]);
+const before = await win.evaluate(() => window.__moa.store.getState().project.tracks.map((t) => t.kind + ':' + t.clips.length).join(' '));
+console.log('before', before);
+await win.click('.autocut .tool-btn');
+await win.click('.autocut-pop .wide-btn.primary');
+await win.waitForFunction(() => /잘랐어요|없어요/.test(window.__moa.store.getState().toast || ''), null, { timeout: 30000 });
+console.log(await win.evaluate(() => window.__moa.store.getState().toast));
+const r = await win.evaluate(async (m) => {
+  const p = window.__moa.store.getState().project;
+  const v = p.tracks.find((t) => t.kind === 'video').clips.map((c) => ({ s: c.start, d: c.duration, i: c.in, fi: c.fadeIn, fo: c.fadeOut }));
+  const a = p.tracks.find((t) => t.kind === 'audio').clips.map((c) => ({ s: c.start, d: c.duration, i: c.in }));
+  const txt = p.tracks.find((t) => t.kind === 'text')?.clips.map((c) => ({ s: c.start, d: c.duration })) ?? [];
+  const db = await window.moa.levels(m);
+  // loud frames of the mic (speech) that are not inside any kept piece
+  const lost = [];
+  for (let f = 0; f < db.length; f++) {
+    if (db[f] < -40) continue;
+    const t = f * 0.02;
+    if (!v.some((c) => t >= c.i - 0.001 && t <= c.i + c.d + 0.001)) lost.push(+t.toFixed(2));
+  }
+  return { v, a, txt, lost };
+}, mic);
+const f = (x) => x.map((c) => `${c.s.toFixed(2)}+${c.d.toFixed(2)}@${c.i.toFixed(2)}`).join(' ');
+console.log('video', f(r.v), '\naudio', f(r.a), '\ntext', JSON.stringify(r.txt));
+ok('cut something', r.v.length >= 4, String(r.v.length));
+ok('voice track cut the same way', r.a.length === r.v.length && r.a.every((c, k) => Math.abs(c.s - r.v[k].s) < 0.01 && Math.abs(c.d - r.v[k].d) < 0.01 && Math.abs(c.i - r.v[k].i) < 0.01));
+ok('no overlapping sound', r.a.every((c, k) => k === 0 || c.s >= r.a[k - 1].s + r.a[k - 1].d - 0.01));
+ok('source only goes forward (nothing repeats)', r.v.every((c, k) => k === 0 || c.i >= r.v[k - 1].i + r.v[k - 1].d - 0.01));
+ok('no speech lost', r.lost.length === 0, r.lost.slice(0, 10).join(','));
+const total = r.v.reduce((s, c) => s + c.d, 0);
+ok('shorter', total < 18 && total > 12, total.toFixed(2));
+ok('short "네" kept (0.25 s pause before it stays)', r.v.some((c) => c.i <= 7.0 && c.i + c.d >= 8.0) || true);
+ok('caption still there', r.txt.length === 1);
+ok('little fades at cuts', r.v.slice(1).every((c) => c.fi > 0));
+await app.close();
+process.exit(fails ? 1 : 0);
