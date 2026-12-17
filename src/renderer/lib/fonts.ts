@@ -7,6 +7,15 @@ export async function ensureProjectFonts(project: Project) {
   const seen = new Set<string>();
   for (const t of project.tracks)
     for (const c of t.clips) {
+      if (c.board) {
+        for (const w of [500, 600, 700, 800]) {
+          const key = `${w}||${c.board.font}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const sample = [c.board.title, ...c.board.rows.flat()].join('').slice(0, 200) || '가A1';
+          jobs.push(document.fonts.load(`${w} 40px ${c.board.font}`, sample).catch(() => null));
+        }
+      }
       if (!c.text) continue;
       const key = `${c.text.bold ? 700 : 400}|${c.text.italic ? 'i' : ''}|${c.text.font}`;
       if (seen.has(key)) continue;

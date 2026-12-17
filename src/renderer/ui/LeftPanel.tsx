@@ -12,11 +12,13 @@ import { Icon } from './icons';
 import { ASR_LANGS, ASR_MODELS, autoCaptions } from '../lib/captions';
 import { SaveTemplatePanel } from './TemplatePanels';
 import { TtsTab } from './TtsPanel';
+import { BoardTab } from './BoardPanel';
 
 const TABS: { id: LeftTab; name: string; icon: string }[] = [
   { id: 'media', name: '미디어', icon: 'media' },
   { id: 'audio', name: '오디오', icon: 'audio' },
   { id: 'text', name: '텍스트', icon: 'text' },
+  { id: 'board', name: '표·자료', icon: 'board' },
   { id: 'sticker', name: '스티커', icon: 'sticker' },
   { id: 'effect', name: '효과', icon: 'effect' },
   { id: 'transition', name: '전환', icon: 'transition' },
@@ -255,6 +257,7 @@ export function LeftPanel() {
         {tab === 'media' && <MediaTab />}
         {tab === 'audio' && <AudioTab />}
         {tab === 'text' && <TextTab />}
+        {tab === 'board' && <BoardTab />}
         {tab === 'sticker' && <StickerTab />}
         {tab === 'effect' && <EffectTab />}
         {tab === 'transition' && <TransitionTab />}

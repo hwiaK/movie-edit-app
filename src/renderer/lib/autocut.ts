@@ -106,7 +106,7 @@ export function rippleDelete(p: Project, a: number, b: number) {
       if (ce <= a + 1e-6) continue;
       if (c.start >= b - 1e-6) { c.start -= len; continue; }
       const m = mediaOf(p, c);
-      const splittable = !!m && m.kind !== 'image' && !c.text && !c.sticker && !c.effect;
+      const splittable = !!m && m.kind !== 'image' && !c.text && !c.board && !c.sticker && !c.effect;
       if (!splittable) {
         // shorten by the part that is removed; gone if nothing is left
         const left = c.duration - (Math.min(ce, b) - Math.max(c.start, a));

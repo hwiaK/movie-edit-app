@@ -1,3 +1,4 @@
+import { boardLayout } from './board';
 import { mediaUrl } from '../lib/util';
 import { personMask } from '../lib/segment';
 import { AnimProp, Clip, FilterSettings, Project, TextStyle, Track } from '../model/types';
@@ -245,6 +246,10 @@ function drawTextAtOrigin(ctx: Ctx, style: TextStyle, px: number, chars: number)
 
 // ---------- one clip ----------
 function contentSize(ctx: Ctx, clip: Clip, W: number, H: number, d: Drawable | null) {
+  if (clip.board) {
+    const l = boardLayout(ctx, clip.board, W, H);
+    return { w: l.w, h: l.h };
+  }
   if (clip.text) {
     const px = textFontSize(clip.text, W, H);
     const m = measureText(ctx, clip.text, px);
@@ -276,8 +281,8 @@ function drawClip(
   const lt = t - clip.start;
   const m = combine(clipMods(clip, Math.min(lt, clip.duration)), extra);
   if (m.alpha <= 0.001) return;
-  const d = clip.text || clip.sticker?.kind === 'emoji' ? null : provider.visual(clip, t);
-  if (!clip.text && !clip.sticker && !d) return;
+  const d = clip.text || clip.board || clip.sticker?.kind === 'emoji' ? null : provider.visual(clip, t);
+  if (!clip.text && !clip.board && !clip.sticker && !d) return;
   if (clip.sticker && clip.sticker.kind !== 'emoji' && !d) return;
 
   const x = propValue(clip, 'x', lt) * W + m.dx * W;
@@ -291,7 +296,7 @@ function drawClip(
   const rf = resolveFilter(clip.filter);
   const blend = clip.blend && clip.blend !== 'source-over' ? (clip.blend as GlobalCompositeOperation) : null;
   const cut = clip.cutout && clip.mediaId && d ? clip.cutout : null;
-  const needsLayer = (!clip.text && (Math.abs(rf.temperature) > 0.01 || rf.vignette > 0.01)) || !!clip.mask || !!blend || !!cut;
+  const needsLayer = (!clip.text && !clip.board && (Math.abs(rf.temperature) > 0.01 || rf.vignette > 0.01)) || !!clip.mask || !!blend || !!cut;
   const blurPx = (m.blur * Math.min(W, H)) / 1080;
 
   let target: Ctx = ctx;
@@ -310,7 +315,10 @@ function drawClip(
   target.scale(scale * (clip.flipH ? -1 : 1), scale * (clip.flipV ? -1 : 1));
   if (!layer) target.globalAlpha = alpha;
 
-  if (clip.text) {
+  if (clip.board) {
+    if (blurPx > 0.05) target.filter = `blur(${blurPx.toFixed(2)}px)`;
+    boardLayout(target, clip.board, W, H).draw(target, lt);
+  } else if (clip.text) {
     if (blurPx > 0.05) target.filter = `blur(${blurPx.toFixed(2)}px)`;
     drawTextAtOrigin(target, clip.text, textFontSize(clip.text, W, H), m.chars);
   } else if (clip.sticker?.kind === 'emoji') {

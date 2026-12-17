@@ -497,3 +497,41 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .claude-key input { flex: 1; }
 .shorts-modal button.link { background: none; border: none; color: var(--accent, #8c6eff); padding: 0 6px 0 0; cursor: pointer; font-size: 12px; }
 .shorts-modal .hint.err { color: #ff7a7a; }
+
+/* ---------- info boards (표·자료) ---------- */
+.board-kinds { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.board-kind { flex-direction: column; gap: 3px; padding: 12px 6px; background: var(--panel-2); }
+.board-kind svg { color: var(--accent); margin-bottom: 2px; }
+.board-kind b { font-size: 12.5px; }
+.board-kind small { font-size: 10.5px; color: var(--muted); }
+.board-paste textarea { margin-top: 4px; font-size: 12px; }
+.board-tip { margin-top: 14px; padding: 10px; border-radius: 10px; background: var(--panel-2); font-size: 12px; line-height: 1.5; }
+.board-tip p { margin: 6px 0; }
+.board-tip .muted { color: var(--muted); font-size: 11.5px; }
+.board-tip button { font-size: 12px; padding: 4px 9px; }
+.board-kind-seg { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; background: var(--panel-2); padding: 3px; border-radius: 9px; margin-bottom: 8px; }
+.board-kind-seg button { flex-direction: column; gap: 2px; padding: 5px 2px; background: transparent; font-size: 10px; color: var(--muted); }
+.board-kind-seg button.on { background: var(--panel-3); color: var(--text); }
+.board-kind-seg button.on svg { color: var(--accent); }
+.board-cell { width: 100%; min-width: 0; font-size: 12px; padding: 4px 6px; }
+.board-grid-wrap { overflow-x: auto; }
+.board-grid { border-collapse: collapse; width: 100%; }
+.board-grid td { padding: 1px; min-width: 56px; }
+.board-grid tr.head .board-cell { font-weight: 700; background: rgba(255, 122, 89, 0.12); }
+.board-grid td.row-del, .board-grid .col-dels td { min-width: 0; text-align: center; }
+.board-grid td.row-del button, .board-grid .col-dels button { padding: 0 6px; background: transparent; color: var(--muted); }
+.board-items { display: flex; flex-direction: column; gap: 4px; }
+.board-item { display: flex; gap: 4px; align-items: center; }
+.board-item .num { width: 16px; text-align: center; color: var(--muted); font-size: 11px; flex: none; }
+.board-item .board-cell { flex: 1; }
+.board-item .board-cell.wide { flex: 3; }
+.board-item button { padding: 2px 6px; background: transparent; color: var(--muted); flex: none; }
+.board-themes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+.board-theme { flex-direction: column; gap: 3px; padding: 4px; background: var(--panel-2); }
+.board-theme span { width: 100%; height: 26px; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-weight: 800; }
+.board-theme small { font-size: 10px; color: var(--muted); }
+.board-theme.on { border-color: var(--accent); }
+.board-accents { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 4px 0 8px; }
+.board-accents > button:not(.color-swatch-btn) { width: 22px; height: 22px; border-radius: 50%; padding: 0; border: 2px solid transparent; }
+.board-accents > button.on { border-color: #fff; }
+.board-style h4 { margin: 10px 0 6px; }

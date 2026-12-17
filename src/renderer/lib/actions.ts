@@ -1,5 +1,5 @@
 import { useStore } from '../model/store';
-import { AnimProp, Clip, Media, Project } from '../model/types';
+import { AnimProp, BoardData, Clip, Media, Project } from '../model/types';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
 import {
   addTrack, clipForMedia, closeGaps, findClip, freeTrack, mediaOf, prevAdjacent, removeClip, resolveOverlaps, splitClip, trackEnd, trackFor,
@@ -80,6 +80,20 @@ export function addText(presetId = 'plain', content = '텍스트를 입력하세
     const tr = freeTrack(p, 'text', time, dur);
     const c = makeClip({ start: time, duration: dur, text: { ...defaultText(content), ...preset.style, isCaption: asCaption } });
     if (asCaption) c.transform.y = 0.84;
+    tr.clips.push(c);
+    id = c.id;
+  });
+  S().select(id);
+}
+
+export function addBoard(data: BoardData) {
+  const { time } = S();
+  let id = '';
+  S().update((p) => {
+    const tr = freeTrack(p, 'text', time, 5);
+    const c = makeClip({ start: time, duration: 5, board: data });
+    c.animIn = { type: 'fade', duration: 0.4 };
+    c.animOut = { type: 'fade', duration: 0.4 };
     tr.clips.push(c);
     id = c.id;
   });
@@ -192,7 +206,7 @@ export function paste() {
       c.id = uid('c_');
       c.start = time + (src.start - t0);
       c.transition = undefined;
-      const kind = c.text ? 'text' : c.sticker ? 'sticker' : c.effect ? 'effect' : mediaOf(p, c)?.kind === 'audio' ? 'audio' : 'video';
+      const kind = c.text || c.board ? 'text' : c.sticker ? 'sticker' : c.effect ? 'effect' : mediaOf(p, c)?.kind === 'audio' ? 'audio' : 'video';
       const tr = freeTrack(p, kind, c.start, c.duration);
       tr.clips.push(c);
       resolveOverlaps(tr, c.id);
