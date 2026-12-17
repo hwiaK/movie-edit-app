@@ -52,7 +52,8 @@ ok('no overlapping sound', r.a.every((c, k) => k === 0 || c.s >= r.a[k - 1].s + 
 ok('source only goes forward (nothing repeats)', r.v.every((c, k) => k === 0 || c.i >= r.v[k - 1].i + r.v[k - 1].d - 0.01));
 ok('no speech lost', r.lost.length === 0, r.lost.slice(0, 10).join(','));
 const total = r.v.reduce((s, c) => s + c.d, 0);
-ok('shorter', total < 18 && total > 12, total.toFixed(2));
+const full = await win.evaluate(() => window.__moa.store.getState().project.media.find((m) => m.kind === 'audio').duration);
+ok('shorter', total < full * 0.85 && total > full * 0.5, `${total.toFixed(2)} of ${full.toFixed(2)}`);
 ok('short "네" kept (0.25 s pause before it stays)', r.v.some((c) => c.i <= 7.0 && c.i + c.d >= 8.0) || true);
 ok('caption still there', r.txt.length === 1);
 ok('little fades at cuts', r.v.slice(1).every((c) => c.fi > 0));

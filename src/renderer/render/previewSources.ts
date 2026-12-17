@@ -46,6 +46,7 @@ export function stickerSrc(clip: Clip): string | null {
 }
 
 const LOOKAHEAD = 2.5; // seconds: preload clips starting soon
+const PREROLL = 0.25; // seconds: start upcoming clips this early, muted
 const RELEASE = 8; // seconds: release clips this far away
 
 /** Keeps <video>/<audio> elements in sync with the playhead for real-time preview. */
@@ -136,7 +137,26 @@ export class PreviewSources implements SourceProvider {
         const fxFile = c.voice?.file;
         const soundFile = isVideo ? fxFile : fxFile ?? m.playPath;
         const drive = (el: HTMLMediaElement, withSound: boolean) => {
-          const st = sourceTime(c, active ? t : Math.max(t, c.start), m.duration);
+          // pre-roll: a clip that starts soon already plays (silent, unseen) a moment before its start, so at the cut
+          // it is running and in sync instead of waking up late (cut pauses make many back-to-back clips)
+          const lead = Math.min(PREROLL, c.in / Math.max(0.01, c.speed));
+          if (playing && !active && !c.disabled && lead >= 0.05 && t < c.start && t >= c.start - LOOKAHEAD) {
+            const from = c.in - lead * c.speed;
+            const want = t >= c.start - lead ? c.in - (c.start - t) * c.speed : from;
+            el.volume = 0;
+            el.muted = true;
+            el.playbackRate = Math.min(16, Math.max(0.0625, c.speed * rate));
+            if (t >= c.start - lead) {
+              if (el.paused) { el.currentTime = want; el.play().catch(() => {}); }
+              else if (Math.abs(el.currentTime - want) > 0.25 * rate) el.currentTime = want;
+            } else {
+              if (!el.paused) el.pause();
+              if (el.readyState >= 1 && Math.abs(el.currentTime - want) > 0.02 && !el.seeking) el.currentTime = want;
+            }
+            return;
+          }
+          // a finished clip waits at its last frame (seeking it along with the playhead made every past clip decode)
+          const st = sourceTime(c, active ? t : Math.min(Math.max(t, c.start), c.start + c.duration), m.duration);
           el.volume = active && withSound ? this.volumeAt(c, track, Math.min(t, c.start + c.duration - 0.001)) : 0;
           el.muted = !active || !withSound || c === prev || el.volume === 0;
           el.playbackRate = Math.min(16, Math.max(0.0625, c.speed * rate));

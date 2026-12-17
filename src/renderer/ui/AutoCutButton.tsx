@@ -41,7 +41,7 @@ export function AutoCutButton() {
           <button className="wide-btn primary" onClick={() => { setOpen(false); cutPauses(strength, onlySel); }}>
             <Icon name="split" /> 자르기
           </button>
-          <p className="hint">마음에 안 들면 ⌘Z로 되돌린 뒤 강도를 바꿔 보세요. 자막을 먼저 만들었어도 같이 맞춰져요.</p>
+          <p className="hint">자동 자막을 먼저 만들어 두면 말이 아닌 소리(숨소리·잡음)를 더 정확히 골라 잘라요. 마음에 안 들면 ⌘Z로 되돌린 뒤 강도를 바꿔 보세요.</p>
         </div>
       )}
     </div>
