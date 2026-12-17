@@ -16,6 +16,8 @@ import {
 import { mediaUrl } from '../lib/util';
 import { Icon } from './icons';
 import { FontPicker } from './FontPicker';
+import { BoardDataEditor } from './BoardPanel';
+import { BOARD_ACCENTS, BOARD_THEMES } from '../render/board';
 import { photoDuration, savedTextStyles, setPhotoDuration, setSavedTextStyles } from '../lib/prefs';
 
 const S = () => useStore.getState();
@@ -444,6 +446,41 @@ function TextSection({ clip }: { clip: Clip }) {
   );
 }
 
+function BoardStyleSection({ clip }: { clip: Clip }) {
+  const b = clip.board!;
+  const set = (fn: (c: Clip) => void, live = false) => edit(clip.id, fn, live);
+  return (
+    <section className="board-style">
+      <h4>배경</h4>
+      <div className="board-themes">
+        {BOARD_THEMES.map((t) => (
+          <button key={t.id} className={`board-theme ${t.id === b.theme ? 'on' : ''}`} onClick={() => set((c) => { c.board!.theme = t.id; })}>
+            <span style={{ background: t.bgAlpha ? t.bg : 'repeating-conic-gradient(#555 0 25%, #333 0 50%) 0 0/10px 10px', opacity: t.bgAlpha ? Math.max(0.6, t.bgAlpha) : 1, color: t.text }}>가</span>
+            <small>{t.name}</small>
+          </button>
+        ))}
+      </div>
+      <h4>강조 색</h4>
+      <div className="board-accents">
+        {BOARD_ACCENTS.map((a) => (
+          <button key={a} className={a.toLowerCase() === b.accent.toLowerCase() ? 'on' : ''} style={{ background: a }} title={a} onClick={() => set((c) => { c.board!.accent = a; })} />
+        ))}
+        <ColorInput value={b.accent} title="다른 색 고르기" onStart={() => S().checkpoint()} onChange={(v) => set((c) => { c.board!.accent = v; }, true)} />
+      </div>
+      <div className="field font-field">
+        <span>글꼴</span>
+        <FontPicker value={b.font} onChange={(v) => set((c) => { c.board!.font = v; })} />
+      </div>
+      <Slider label="글자 크기" value={b.size} min={20} max={90} step={1} onChange={(v) => set((c) => { c.board!.size = v; }, true)} unit={U.int} />
+      <label className="check">
+        <input type="checkbox" checked={b.reveal} onChange={(e) => set((c) => { c.board!.reveal = e.target.checked; })} /> 한 줄씩 차례로 나타나기
+      </label>
+      {b.reveal && <Slider label="나타나는 간격" value={b.step} min={0.1} max={3} step={0.1} onChange={(v) => set((c) => { c.board!.step = v; }, true)} unit={U.sec} />}
+      <p className="hint">위치와 크기는 화면에서 끌어서 바꾸거나 "화면" 탭에서 조절하세요.</p>
+    </section>
+  );
+}
+
 function AudioSection({ clip, project }: { clip: Clip; project: Project }) {
   const m = mediaOf(project, clip);
   if (!m || !(m.hasAudio || m.kind === 'audio')) return <p className="muted">이 클립에는 소리가 없어요.</p>;
@@ -791,7 +828,7 @@ function ProjectSection({ project }: { project: Project }) {
   );
 }
 
-type Tab = 'basic' | 'text' | 'audio' | 'speed' | 'anim' | 'filter' | 'transition' | 'effect';
+type Tab = 'basic' | 'board' | 'boardStyle' | 'text' | 'audio' | 'speed' | 'anim' | 'filter' | 'transition' | 'effect';
 
 /** clip length, typed in seconds */
 function DurationBox({ clip, project }: { clip: Clip; project: Project }) {
@@ -815,6 +852,9 @@ export function Inspector() {
   // while playing, refresh the panel a few times per second only
   const time = useStore((s) => (s.playing ? Math.floor(s.time * 4) / 4 : s.time));
   const [tab, setTab] = useState<Tab>('basic');
+  // a newly selected info board opens on its content
+  const isBoard = !!findClip(project, selectedId)?.clip.board;
+  useEffect(() => { if (isBoard) setTab('board'); }, [selectedId, isBoard]);
   const attrSource = useStore((s) => s.attrSource);
   const f = findClip(project, selectedId);
   if (!f) return <div className="inspector"><ProjectSection project={project} /></div>;
@@ -824,6 +864,7 @@ export function Inspector() {
   if (c.effect) tabs.push({ id: 'effect', name: '효과' });
   else if (f.track.kind === 'audio') tabs.push({ id: 'audio', name: '오디오' }, { id: 'speed', name: '속도' });
   else {
+    if (c.board) tabs.push({ id: 'board', name: '내용' }, { id: 'boardStyle', name: '디자인' });
     if (c.text) tabs.push({ id: 'text', name: '텍스트' });
     tabs.push({ id: 'basic', name: '화면' });
     if (m && m.kind === 'video') tabs.push({ id: 'audio', name: '오디오' }, { id: 'speed', name: '속도' });
@@ -832,7 +873,7 @@ export function Inspector() {
     if (c.mediaId) tabs.push({ id: 'transition', name: '전환' });
   }
   const active = tabs.find((t) => t.id === tab) ? tab : tabs[0].id;
-  const title = c.text ? '텍스트' : c.sticker ? '스티커' : c.effect ? '효과' : m?.name ?? '클립';
+  const title = c.board ? '표·자료' : c.text ? '텍스트' : c.sticker ? '스티커' : c.effect ? '효과' : m?.name ?? '클립';
   return (
     <div className="inspector">
       <div className="insp-head">
@@ -851,6 +892,8 @@ export function Inspector() {
       <div className="insp-body">
         {active === 'basic' && <TransformSection clip={c} project={project} time={time} />}
         {active === 'text' && <TextSection clip={c} />}
+        {active === 'board' && <BoardDataEditor clip={c} />}
+        {active === 'boardStyle' && <BoardStyleSection clip={c} />}
         {active === 'audio' && <AudioSection clip={c} project={project} />}
         {active === 'speed' && <SpeedSection clip={c} project={project} />}
         {active === 'anim' && <AnimSection clip={c} />}

@@ -68,6 +68,24 @@ export interface StickerData {
   value: string;
 }
 
+/** an info board drawn by the app: table, key-point card, steps or a chart */
+export type BoardKind = 'table' | 'list' | 'steps' | 'bars' | 'pie';
+export interface BoardData {
+  kind: BoardKind;
+  title: string;
+  /** table: rows of cells (row 0 = header); list/steps: one text per row; bars/pie: [label, value] */
+  rows: string[][];
+  theme: string;
+  accent: string;
+  font: string;
+  /** text size in px at 1080p (the board shrinks to fit the screen if needed) */
+  size: number;
+  /** items appear one by one */
+  reveal: boolean;
+  /** seconds between items when revealing */
+  step: number;
+}
+
 export interface AnimSpec {
   type: string;
   duration: number;
@@ -141,6 +159,7 @@ export interface Clip {
   animOut?: AnimSpec;
   text?: TextStyle;
   sticker?: StickerData;
+  board?: BoardData;
   effect?: EffectSpec;
   /** template placeholder number (1-based) */
   slot?: number;

@@ -1,3 +1,4 @@
+import { BOARD_KINDS } from '../render/board';
 import { ShortsButton } from './ShortsDialog';
 import { AutoCutButton } from './AutoCutButton';
 import { getFilmstrip, onFilmstripReady } from '../lib/filmstrip';
@@ -36,7 +37,7 @@ function trackLabel(t: Track, isMain: boolean, p: Project) {
   if (t.label) return t.label;
   if (isMain) return '메인';
   if (t.kind === 'audio') return t.name;
-  const kinds = new Set(t.clips.map((c) => (c.text ? '텍스트' : c.sticker ? '스티커' : c.effect ? '효과' : p.media.find((m) => m.id === c.mediaId)?.kind === 'image' ? '사진' : '영상')));
+  const kinds = new Set(t.clips.map((c) => (c.board ? '자료' : c.text ? '텍스트' : c.sticker ? '스티커' : c.effect ? '효과' : p.media.find((m) => m.id === c.mediaId)?.kind === 'image' ? '사진' : '영상')));
   if (kinds.size === 1) return [...kinds][0];
   if (kinds.size === 2 && kinds.has('사진') && kinds.has('영상')) return '영상';
   return '레이어';
@@ -137,13 +138,15 @@ function ClipView({
   onPointerDown: (e: React.PointerEvent, mode: 'move' | 'left' | 'right') => void;
 }) {
   const m = project.media.find((x) => x.id === clip.mediaId);
-  const kind = clip.text ? 'text' : clip.sticker ? 'sticker' : clip.effect ? 'effect' : m?.kind === 'audio' || track.kind === 'audio' ? 'audio' : 'video';
+  const kind = clip.text || clip.board ? 'text' : clip.sticker ? 'sticker' : clip.effect ? 'effect' : m?.kind === 'audio' || track.kind === 'audio' ? 'audio' : 'video';
   const kfTimes = useMemo(() => {
     const s = new Set<number>();
     for (const list of Object.values(clip.keyframes)) list?.forEach((k) => s.add(Math.round(k.t * 100) / 100));
     return [...s];
   }, [clip.keyframes]);
-  const label = clip.text
+  const label = clip.board
+    ? '▦ ' + (clip.board.title || BOARD_KINDS.find((k) => k.id === clip.board!.kind)?.name || '자료')
+    : clip.text
     ? clip.text.content.replace(/\n/g, ' ')
     : clip.sticker
       ? clip.sticker.kind === 'emoji' ? clip.sticker.value : STICKER_NAME(clip.sticker.value)
