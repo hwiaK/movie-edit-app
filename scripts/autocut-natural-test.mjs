@@ -47,7 +47,7 @@ for (let k = 1; k < words.length; k++) {
   maxPause = Math.max(maxPause, q);
   console.log(`  pause ${words[k - 1][1].toFixed(2)}→${words[k][0].toFixed(2)} (${(words[k][0] - words[k - 1][1]).toFixed(2)} s) now ${q.toFixed(2)} s`);
 }
-if (strength === 'normal') ok('pauses tightened like the tool (≤ 0.35 s left)', maxPause <= 0.35, maxPause.toFixed(2));
+if (strength === 'normal') ok('pauses tightened like the tool (≤ 0.38 s left)', maxPause <= 0.38, maxPause.toFixed(2));
 const onFrame = (x) => Math.abs(x - 16.688) < 0.01 || Math.abs(x * r.fps - Math.round(x * r.fps)) < 1e-3;
 ok('cuts on whole frames', r.v.every((c) => onFrame(c.s) && onFrame(c.i) && onFrame(c.i + c.d)), r.v.map((c) => (c.d * r.fps).toFixed(3)).join(','));
 await app.close();

@@ -22,7 +22,7 @@ const MIN_BLIP = 0.12; // shorter sounds (lip smacks, clicks) are not speech
 const MIN_KEEP = 0.3; // shorter leftovers are dropped
 const EDGE_FADE = 0.02; // tiny sound fade at each cut, so cuts don't click
 const BREATH_LEN = 0.5; // a sound shorter than this that never gets loud is a breath, a sniff or a bump, not a word
-const BREATH_DB = 10; // "never gets loud": its peak stays within this many dB of the speech threshold
+const BREATH_DB = 20; // "never gets loud": its peak stays this many dB under the loud speech
 const NOWORD_LEN = 1; // with captions: a sound shorter than this with no caption over it is not speech (like the tool)
 
 const n = (sec: number) => Math.ceil(sec / HOP - 1e-9);
@@ -47,12 +47,17 @@ function closeRuns(rs: [number, number][], g: number) {
   return out;
 }
 
-/** loudness above which a frame counts as sound: follows the recording's own noise floor */
-function threshold(db: Float32Array, a: number, b: number) {
+/**
+ * loudness above which a frame counts as speech, from the recording itself: a third of the way from the room's
+ * background noise up to the loud speech. A clip-on mic in a quiet room gives about -50 dB (the auto-edit tool's
+ * fixed value); a camera mic in a noisy room gets a higher line so the hum between sentences counts as a pause.
+ */
+function levelsOf(db: Float32Array, a: number, b: number) {
   const v = Array.from(db.subarray(a, b)).sort((x, y) => x - y);
-  if (!v.length) return -50;
+  if (!v.length) return { thr: -50, loud: -20 };
   const floor = v[Math.floor(v.length * 0.1)], loud = v[Math.floor(v.length * 0.95)];
-  return Math.max(floor + 8, Math.min(loud - 22, -50));
+  const thr = Math.min(loud - 12, Math.max(floor + 6, floor + (loud - floor) * 0.35));
+  return { thr, loud };
 }
 
 /**
@@ -61,7 +66,7 @@ function threshold(db: Float32Array, a: number, b: number) {
  */
 export function keptRanges(db: Float32Array, a: number, b: number, strength: CutStrength, words?: Uint8Array | null): [number, number][] {
   const st = CUT_STRENGTHS.find((x) => x.id === strength)!;
-  const thr = threshold(db, a, b);
+  const { thr, loud } = levelsOf(db, a, b);
   const mask: boolean[] = [];
   for (let i = a; i < b; i++) mask.push((db[i] ?? -200) > thr);
   let raw = runs(mask);
@@ -77,7 +82,7 @@ export function keptRanges(db: Float32Array, a: number, b: number, strength: Cut
   const voiced = closeRuns(raw, n(closure))
     .filter(([s, e]) => e - s >= n(MIN_BLIP))
     // breaths, sniffs and mouth noises between sentences: short and never as loud as words
-    .filter(([s, e]) => e - s >= n(BREATH_LEN) || peak(s, e) > thr + BREATH_DB);
+    .filter(([s, e]) => e - s >= n(BREATH_LEN) || peak(s, e) > Math.max(thr + 6, loud - BREATH_DB));
   const len = b - a, pb = n(st.padBefore), pa = n(st.padAfter), mc = n(st.minCut);
   let merged: [number, number][] = [];
   for (const [s0, e0] of voiced) {
