@@ -2,7 +2,8 @@
 // auto-edit tool): pauses are found in the mic, both tracks are cut the same way, nothing overlaps or repeats,
 // and no spoken part is lost. Uses /tmp/ac2/cam.mp4 + mic.wav (espeak sentences with 0.25-1.2 s pauses).
 import { _electron as electron } from 'playwright';
-const [cam = '/tmp/ac2/cam.mp4', mic = '/tmp/ac2/mic.wav'] = process.argv.slice(2);
+const [cam = '/tmp/ac2/cam.mp4', mic = '/tmp/ac2/mic.wav', offArg = '0'] = process.argv.slice(2);
+const off = +offArg; // the mic recording placed this many seconds later than the camera (not lined up on a frame)
 const app = await electron.launch({ args: ['--no-sandbox', '--disable-gpu-sandbox', '--use-gl=swiftshader', '--disable-dev-shm-usage', '.'], env: { ...process.env, MOA_USER_DATA: '/tmp/moa-acsync-' + Date.now() } });
 const win = await app.firstWindow();
 await win.setViewportSize({ width: 1440, height: 900 });
@@ -12,17 +13,18 @@ await win.click('.big-create');
 await win.waitForSelector('.editor');
 let fails = 0;
 const ok = (nm, c, x = '') => { if (!c) fails++; console.log(`${c ? 'PASS' : 'FAIL'} ${nm} ${x}`); };
-await win.evaluate(async ([c, m]) => {
+await win.evaluate(async ([c, m, off]) => {
   const { actions, store } = window.__moa;
   const [vc] = await actions.importMedia([c]);
   actions.addMediaToTimeline(vc, 0);
   const [mc] = await actions.importMedia([m]);
   actions.addMediaToTimeline(mc, 0);
+  if (off) store.getState().update((p) => { p.tracks.find((t) => t.kind === 'audio').clips[0].start = off; });
   store.getState().update((p) => { p.tracks.find((t) => t.kind === 'video').clips[0].volume = 0; });
   store.getState().setTime(8);
   actions.addText('caption', '네', true);
   store.getState().select(null);
-}, [cam, mic]);
+}, [cam, mic, off]);
 const before = await win.evaluate(() => window.__moa.store.getState().project.tracks.map((t) => t.kind + ':' + t.clips.length).join(' '));
 console.log('before', before);
 await win.click('.autocut .tool-btn');
@@ -40,19 +42,28 @@ const r = await win.evaluate(async (m) => {
   for (let f = 0; f < db.length; f++) {
     if (db[f] < -40) continue;
     const t = f * 0.02;
-    if (!v.some((c) => t >= c.i - 0.001 && t <= c.i + c.d + 0.001)) lost.push(+t.toFixed(2));
+    if (!a.some((c) => t >= c.i - 0.001 && t <= c.i + c.d + 0.001)) lost.push(+t.toFixed(2));
   }
   return { v, a, txt, lost };
 }, mic);
 const f = (x) => x.map((c) => `${c.s.toFixed(2)}+${c.d.toFixed(2)}@${c.i.toFixed(2)}`).join(' ');
 console.log('video', f(r.v), '\naudio', f(r.a), '\ntext', JSON.stringify(r.txt));
 ok('cut something', r.v.length >= 4, String(r.v.length));
-ok('voice track cut the same way', r.a.length === r.v.length && r.a.every((c, k) => Math.abs(c.s - r.v[k].s) < 0.01 && Math.abs(c.d - r.v[k].d) < 0.01 && Math.abs(c.i - r.v[k].i) < 0.01));
+// everywhere on the cut timeline, camera and mic still play the same moment (mic source = camera source - off)
+let worst = 0;
+const end = r.v.reduce((m, c) => Math.max(m, c.s + c.d), 0);
+for (let t = 0.005; t < end; t += 0.01) {
+  const v = r.v.find((c) => t >= c.s && t < c.s + c.d), a = r.a.find((c) => t >= c.s && t < c.s + c.d);
+  if (!v || !a) continue;
+  worst = Math.max(worst, Math.abs(v.i + (t - v.s) - off - (a.i + (t - a.s))));
+}
+ok('voice track cut the same way (in sync everywhere)', worst < 0.02, worst.toFixed(3));
 ok('no overlapping sound', r.a.every((c, k) => k === 0 || c.s >= r.a[k - 1].s + r.a[k - 1].d - 0.01));
-ok('source only goes forward (nothing repeats)', r.v.every((c, k) => k === 0 || c.i >= r.v[k - 1].i + r.v[k - 1].d - 0.01));
+ok('source only goes forward (nothing repeats)', r.a.every((c, k) => k === 0 || c.i >= r.a[k - 1].i + r.a[k - 1].d - 0.01) && r.v.every((c, k) => k === 0 || c.i >= r.v[k - 1].i + r.v[k - 1].d - 0.01));
 ok('no speech lost', r.lost.length === 0, r.lost.slice(0, 10).join(','));
 const total = r.v.reduce((s, c) => s + c.d, 0);
-ok('shorter', total < 18 && total > 12, total.toFixed(2));
+const full = await win.evaluate(() => window.__moa.store.getState().project.media.find((m) => m.kind === 'audio').duration);
+ok('shorter', total < full * 0.85 && total > full * 0.5, `${total.toFixed(2)} of ${full.toFixed(2)}`);
 ok('short "네" kept (0.25 s pause before it stays)', r.v.some((c) => c.i <= 7.0 && c.i + c.d >= 8.0) || true);
 ok('caption still there', r.txt.length === 1);
 ok('little fades at cuts', r.v.slice(1).every((c) => c.fi > 0));
