@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flatten } from '../model/compound';
 import { useStore } from '../model/store';
 import { Box, renderFrame } from '../render/compositor';
 import { ensureProjectFonts } from '../lib/fonts';
@@ -25,7 +26,7 @@ export async function captureFrame(): Promise<ArrayBuffer | null> {
   const s = useStore.getState();
   const src = previewSourcesRef.current;
   if (!s.project || !src) return null;
-  await ensureProjectFonts(s.project);
+  await ensureProjectFonts(flatten(s.project));
   const c = new OffscreenCanvas(s.project.width, s.project.height);
   renderFrame(c.getContext('2d')!, s.project, s.time, src);
   const blob = await c.convertToBlob({ type: 'image/png' });
@@ -82,7 +83,7 @@ export function Preview() {
       const c = canvasRef.current;
       if (!s.project || !c) return;
       const ctx = c.getContext('2d')!;
-      src.sync(s.project, s.time, s.playing, s.playRate);
+      src.sync(flatten(s.project), s.time, s.playing, s.playRate);
       boxesRef.current.clear();
       renderFrame(ctx, s.project, s.time, src, { boxes: boxesRef.current });
       const b = s.selectedId ? boxesRef.current.get(s.selectedId) ?? null : null;
@@ -109,7 +110,7 @@ export function Preview() {
     const onFonts = () => request();
     document.fonts?.addEventListener?.('loadingdone', onFonts);
     const s0 = useStore.getState();
-    if (s0.project) ensureProjectFonts(s0.project).then(request);
+    if (s0.project) ensureProjectFonts(flatten(s0.project)).then(request);
     // the person-segmentation model loads on demand; redraw once it is ready
     const offSeg = onSegmenterReady(request);
     const needSeg = (p: typeof s0.project) => !!p && p.tracks.some((t) => t.clips.some((c) => c.cutout));

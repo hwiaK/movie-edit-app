@@ -1,4 +1,5 @@
 import { BOARD_KINDS } from '../render/board';
+import { breakApart, closeCompound, makeCompound, openCompound } from '../lib/compound';
 import { applyClipFx } from '../lib/clipFx';
 import { applyTextStyle } from '../lib/textStyles';
 import { ShortsButton } from './ShortsDialog';
@@ -146,7 +147,11 @@ function ClipView({
     for (const list of Object.values(clip.keyframes)) list?.forEach((k) => s.add(Math.round(k.t * 100) / 100));
     return [...s];
   }, [clip.keyframes]);
-  const label = clip.board
+  const def = clip.compound ? project.compounds?.[clip.compound.ref] : undefined;
+  const inner = def ? def.tracks.flatMap((t) => t.clips).map((c) => project.media.find((x) => x.id === c.mediaId)).find((x) => x?.thumb) : undefined;
+  const label = clip.compound
+    ? '⧉ ' + (def?.name ?? '묶음')
+    : clip.board
     ? '▦ ' + (clip.board.title || BOARD_KINDS.find((k) => k.id === clip.board!.kind)?.name || '자료')
     : clip.text
     ? clip.text.content.replace(/\n/g, ' ')
@@ -157,13 +162,15 @@ function ClipView({
         : m?.name ?? '';
   return (
     <div
-      className={`clip clip-${kind} ${clip.disabled ? 'disabled-clip' : ''} ${kind === 'video' && m?.hasAudio ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
+      className={`clip clip-${kind} ${clip.compound ? 'clip-compound' : ''} ${clip.disabled ? 'disabled-clip' : ''} ${kind === 'video' && m?.hasAudio ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
       style={{
         left: HEAD_W + clip.start * zoom,
         width: Math.max(4, clip.duration * zoom),
-        backgroundImage: kind === 'video' && m?.thumb && !(m.kind === 'video' && getFilmstrip(m)) ? `url(${m.thumb})` : undefined,
+        backgroundImage: kind === 'video' && m?.thumb && !(m.kind === 'video' && getFilmstrip(m)) ? `url(${m.thumb})` : inner?.thumb ? `url(${inner.thumb})` : undefined,
       }}
       onPointerDown={(e) => onPointerDown(e, 'move')}
+      onDoubleClick={clip.compound ? (e) => { e.stopPropagation(); openCompound(clip.id); } : undefined}
+      title={clip.compound ? '묶음 클립: 더블클릭하면 안을 고칠 수 있어요' : undefined}
       data-clip={clip.id}
     >
       {kind === 'video' && m?.kind === 'video' && <Filmstrip media={m} clip={clip} zoom={zoom} height={Math.max(10, rowH(track) - (m.hasAudio ? 22 : 0))} />}
@@ -230,6 +237,8 @@ export function Timeline() {
   const zoom = useStore((s) => s.zoom);
   const selectedId = useStore((s) => s.selectedId);
   const multi = useStore((s) => s.multi);
+  const nest = useStore((s) => s.nest);
+  const rootName = '프로젝트';
   const [menu, setMenu] = useState<{ x: number; y: number; clipId: string | null } | null>(null);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const { update, select, setTime, setZoom, checkpoint, undo, redo, setLeftTab } = useStore.getState();
@@ -446,7 +455,7 @@ export function Timeline() {
         } else if (mode === 'left') {
           let ns = orig.start + dt;
           if (snapOn) { const sn = snap(ns, pts, thr); if (sn !== ns) guide = sn; ns = sn; }
-          const media = !!c.mediaId && p.media.find((m) => m.id === c.mediaId)?.kind !== 'image';
+          const media = !!c.compound || (!!c.mediaId && p.media.find((m) => m.id === c.mediaId)?.kind !== 'image');
           const minStart = media ? orig.start - orig.in / c.speed : 0;
           ns = Math.max(Math.max(0, minStart), Math.min(ns, orig.start + orig.dur - MIN_CLIP));
           c.start = ns;
@@ -654,6 +663,12 @@ export function Timeline() {
       { label: '정지 화면 만들기', hint: '⌥F', onClick: () => freezeFrame(previewCanvasRef.current), disabled: many || !isVideo },
       { label: f.clip.disabled ? '클립 켜기' : '클립 끄기', hint: 'V', onClick: toggleDisabled },
       '-',
+      { label: many ? `${selectedIds().length}개 클립 묶기` : '클립 묶기', hint: '⌥G', onClick: makeCompound },
+      ...(f.clip.compound ? [
+        { label: '묶음 열어서 고치기', onClick: () => openCompound(clipId) },
+        { label: '묶음 풀기', hint: '⇧⌘G', onClick: () => breakApart() },
+      ] : []),
+      '-',
       { label: '지금 화면을 사진으로 저장', onClick: saveFrameAsPhoto },
       { label: '지금 화면을 커버로 쓰기', onClick: setCoverFromFrame },
       '-',
@@ -666,6 +681,14 @@ export function Timeline() {
 
   return (
     <div className="timeline">
+      {nest.length > 0 && (
+        <div className="tl-path">
+          <button className="tool-btn" title="묶음 밖으로 (⌘[)" onClick={closeCompound}>← 돌아가기</button>
+          <span>{rootName}</span>
+          {nest.map((n, i) => <span key={i}> › <b>{n}</b></span>)}
+          <small className="muted">묶음 클립 안을 고치는 중이에요. 돌아가면 바뀐 내용이 묶음에 들어가요.</small>
+        </div>
+      )}
       <div className="tl-toolbar">
         <button className="icon-btn" title="실행 취소 (Ctrl+Z)" disabled={!past} onClick={undo}><Icon name="undo" /></button>
         <button className="icon-btn" title="다시 실행 (Ctrl+Shift+Z)" disabled={!future} onClick={redo}><Icon name="redo" /></button>

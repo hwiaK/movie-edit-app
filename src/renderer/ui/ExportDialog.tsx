@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { closeAllCompounds } from '../lib/compound';
 import { useStore } from '../model/store';
 import { collectAudio, runExport, ExportHandle } from '../render/exporter';
 import { projectDuration } from '../model/defaults';
@@ -14,6 +15,8 @@ const RES = [
 
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const project = useStore((s) => s.project!);
+  // the export is always the whole project, also when a compound clip is open
+  useEffect(() => { if (useStore.getState().nest.length) closeAllCompounds(); }, []);
   const [format, setFormat] = useState<'mp4' | 'gif' | 'mp3'>('mp4');
   const [res, setRes] = useState(1080);
   const [fps, setFps] = useState(project.fps);

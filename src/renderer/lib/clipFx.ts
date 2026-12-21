@@ -52,7 +52,7 @@ export const CLIP_FX_GROUPS = [...new Set(CLIP_FX.map((f) => f.group))];
 /** clips the effect can go on: pictures and videos (also stickers and boards), not sound or titles */
 function visual(p: Project, c: Clip) {
   const m = mediaOf(p, c);
-  return !!(c.sticker || c.board || (m && m.kind !== 'audio'));
+  return !!(c.sticker || c.board || c.compound || (m && m.kind !== 'audio'));
 }
 
 /** the selected clips that can take a clip effect */

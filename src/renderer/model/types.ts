@@ -158,6 +158,9 @@ export interface Clip {
   animIn?: AnimSpec;
   animOut?: AnimSpec;
   text?: TextStyle;
+  /** compound clip (Final Cut ⌥G): shows part of a compound (project.compounds[ref]) from `in` for `duration`
+   *  seconds (speed is always 1). Several clips can show the same compound, like Final Cut. */
+  compound?: { ref: string };
   sticker?: StickerData;
   board?: BoardData;
   effect?: EffectSpec;
@@ -203,6 +206,15 @@ export interface Project {
   markers?: Marker[];
   /** cover picture (an image media id): saved as the video's thumbnail on export */
   cover?: string;
+  /** compound clips' contents, by id: their own tracks on a timeline from 0 to `length` */
+  compounds?: Record<string, CompoundDef>;
+}
+
+export interface CompoundDef {
+  id: string;
+  name: string;
+  tracks: Track[];
+  length: number;
 }
 
 export interface TemplateSlot {

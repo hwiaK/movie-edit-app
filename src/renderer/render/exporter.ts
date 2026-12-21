@@ -6,6 +6,7 @@ import { Drawable, SourceProvider, clipsNeedingSource, renderFrame } from './com
 import { ImageCache, stickerSrc } from './previewSources';
 import { mediaUrl } from '../lib/util';
 import { findClip, nextAdjacent } from '../model/ops';
+import { flatten } from '../model/compound';
 
 export interface ExportOptions {
   outPath: string;
@@ -90,7 +91,8 @@ class ExportSources implements SourceProvider {
   }
 }
 
-export function collectAudio(project: Project) {
+export function collectAudio(project0: Project) {
+  const project = flatten(project0);
   const segs = [];
   for (const track of project.tracks) {
     if (track.muted) continue;
@@ -117,10 +119,12 @@ export function runExport(project: Project, opts: ExportOptions, onProgress: (p:
     const duration = projectDuration(project);
     if (duration <= 0) throw new Error('타임라인이 비어 있어요');
     const W = even(opts.width), H = even(opts.height);
-    const src = new ExportSources(project, opts.fps, W, H);
+    // compound clips: their inner clips need decoders, pictures, fonts and sound too
+    const flat = flatten(project);
+    const src = new ExportSources(flat, opts.fps, W, H);
     // preload all still images
     const imgs: string[] = [];
-    for (const t of project.tracks)
+    for (const t of flat.tracks)
       for (const c of t.clips) {
         const ss = stickerSrc(c);
         if (ss) imgs.push(ss);
@@ -132,11 +136,11 @@ export function runExport(project: Project, opts: ExportOptions, onProgress: (p:
       if (bm) imgs.push(mediaUrl(bm.playPath));
     }
     await src.images.preload(imgs);
-    await ensureProjectFonts(project);
-    if (project.tracks.some((t) => t.clips.some((c) => c.cutout))) await loadSegmenter();
+    await ensureProjectFonts(flat);
+    if (flat.tracks.some((t) => t.clips.some((c) => c.cutout))) await loadSegmenter();
 
     await window.moa.exportStart({
-      outPath: opts.outPath, width: W, height: H, fps: opts.fps, duration, quality: opts.quality, audio: collectAudio(project),
+      outPath: opts.outPath, width: W, height: H, fps: opts.fps, duration, quality: opts.quality, audio: collectAudio(flat),
       cover: project.media.find((m) => m.id === project.cover)?.path,
       format: opts.format ?? 'mp4',
     });

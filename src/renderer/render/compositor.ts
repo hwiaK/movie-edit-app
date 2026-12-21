@@ -3,6 +3,7 @@ import { mediaUrl } from '../lib/util';
 import { personMask } from '../lib/segment';
 import { AnimProp, Clip, FilterSettings, Project, TextStyle, Track } from '../model/types';
 import { FILTER_PRESETS } from '../model/defaults';
+import { innerView } from '../model/compound';
 import { clamp, easeInOut, easeOut, easeOutBack, lerp } from '../lib/util';
 
 export interface Drawable {
@@ -281,7 +282,7 @@ function drawClip(
   const lt = t - clip.start;
   const m = combine(clipMods(clip, Math.min(lt, clip.duration)), extra);
   if (m.alpha <= 0.001) return;
-  const d = clip.text || clip.board || clip.sticker?.kind === 'emoji' ? null : provider.visual(clip, t);
+  const d = clip.compound ? compoundPicture(clip, t, W, H, provider) : clip.text || clip.board || clip.sticker?.kind === 'emoji' ? null : provider.visual(clip, t);
   if (!clip.text && !clip.board && !clip.sticker && !d) return;
   if (clip.sticker && clip.sticker.kind !== 'emoji' && !d) return;
 
@@ -942,6 +943,29 @@ function applyEffect(ctx: Ctx, clip: Clip, t: number, W: number, H: number) {
   }
 }
 
+// ---------- compound clips ----------
+// the project being rendered, so a compound clip can build its inner timeline (media list, fps…)
+let renderingProject: Project | null = null;
+const compoundCanvases = new Map<string, OffscreenCanvas>();
+function compoundPicture(clip: Clip, t: number, W: number, H: number, provider: SourceProvider): Drawable | null {
+  if (!renderingProject) return null;
+  let cv = compoundCanvases.get(clip.id);
+  if (!cv || cv.width !== W || cv.height !== H) {
+    cv = new OffscreenCanvas(W, H);
+    compoundCanvases.set(clip.id, cv);
+    // keep only a few (each is a full frame)
+    while (compoundCanvases.size > 6) compoundCanvases.delete(compoundCanvases.keys().next().value!);
+  }
+  const ctx = cv.getContext('2d')!;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const lt = Math.min(clip.duration, Math.max(0, t - clip.start));
+  const parent = renderingProject;
+  renderFrame(ctx, innerView(parent, clip), clip.in + lt, provider);
+  renderingProject = parent;
+  return { img: cv, w: W, h: H };
+}
+
 // ---------- frame ----------
 export function renderFrame(
   ctx: Ctx,
@@ -951,6 +975,7 @@ export function renderFrame(
   opts: { boxes?: Map<string, Box> } = {},
 ) {
   const W = ctx.canvas.width, H = ctx.canvas.height;
+  renderingProject = project;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;

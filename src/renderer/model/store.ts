@@ -21,6 +21,8 @@ interface State {
   leftTab: LeftTab;
   past: Project[];
   future: Project[];
+  /** open compound clips, outermost first (names, for the timeline path bar) */
+  nest: string[];
   clipboard: Clip[] | null;
   /** clip whose settings were copied (속성 복사) */
   attrSource: Clip | null;
@@ -80,6 +82,7 @@ export const useStore = create<State>((set, get) => ({
   leftTab: 'media',
   past: [],
   future: [],
+  nest: [],
   clipboard: null,
   attrSource: null,
   attrDialog: false,
@@ -110,8 +113,8 @@ export const useStore = create<State>((set, get) => ({
   requestFit: () => set({ fitTick: get().fitTick + 1 }),
   setExportOpen: (b) => set({ exportOpen: b }),
 
-  open: (p) => set({ project: p, screen: 'editor', selectedId: null, multi: [], time: 0, playing: false, past: [], future: [], dirty: false }),
-  close: () => set({ project: null, screen: 'home', playing: false, selectedId: null, multi: [], past: [], future: [] }),
+  open: (p) => set({ nest: [], project: p, screen: 'editor', selectedId: null, multi: [], time: 0, playing: false, past: [], future: [], dirty: false }),
+  close: () => set({ nest: [], project: null, screen: 'home', playing: false, selectedId: null, multi: [], past: [], future: [] }),
 
   update: (fn, record = true) => {
     const cur = get().project;

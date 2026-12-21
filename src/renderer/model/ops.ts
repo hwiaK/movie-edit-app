@@ -19,6 +19,7 @@ export const mediaOf = (p: Project, c: Clip | undefined | null): Media | undefin
 
 /** longest timeline duration a media clip may have from its current in-point */
 export function maxDuration(p: Project, c: Clip) {
+  if (c.compound) return (p.compounds?.[c.compound.ref]?.length ?? c.in + c.duration) - c.in;
   const m = mediaOf(p, c);
   if (!m || m.kind === 'image') return Infinity;
   return (m.duration - c.in) / c.speed;

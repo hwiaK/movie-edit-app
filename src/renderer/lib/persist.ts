@@ -1,4 +1,5 @@
 import { useStore } from '../model/store';
+import { rootProject } from './compound';
 import { previewCanvasRef } from '../ui/Preview';
 
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -22,7 +23,10 @@ export async function saveNow() {
   clearTimeout(timer);
   const s = useStore.getState();
   if (!s.project) return;
-  const p = { ...s.project, thumbnail: thumbnail() ?? s.project.thumbnail ?? null };
+  // inside an open compound clip: save the whole project with the compound's edits merged in
+  const nested = s.nest.length > 0;
+  const root = nested ? rootProject(s.project) : s.project;
+  const p = { ...root, thumbnail: (nested ? null : thumbnail()) ?? root.thumbnail ?? null };
   await window.moa.saveProject(p.id, JSON.stringify(p));
   if (useStore.getState().project?.updatedAt === s.project.updatedAt) useStore.setState({ dirty: false });
 }

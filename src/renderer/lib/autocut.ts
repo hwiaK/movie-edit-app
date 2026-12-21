@@ -3,6 +3,7 @@
 // Same rules as the tool's compute_kept: loudness every 20 ms, short gaps inside words kept,
 // tiny blips dropped, a little padding around speech, very short pauses left alone.
 import { useStore } from '../model/store';
+import { flatten, SEP } from '../model/compound';
 import { Clip, Media, Project, Track } from '../model/types';
 import { closeGaps, mediaOf, MIN_CLIP, removeClip } from '../model/ops';
 import { uid } from './util';
@@ -102,6 +103,21 @@ export function keptRanges(db: Float32Array, a: number, b: number, strength: Cut
 /** the sound we listen to for a main clip: its own sound, or (when it is muted) the recording under it */
 function soundFor(p: Project, c: Clip): { clip: Clip; media: Media; track: Track } | null {
   const mainTrack = p.tracks.find((t) => t.kind === 'video')!;
+  if (c.compound) {
+    // a compound clip (e.g. original video + its mic): listen to the loudest-overlapping sound inside it
+    const prefix = c.id + SEP;
+    let best: { clip: Clip; media: Media; track: Track } | null = null, bestOv = 0;
+    for (const t of flatten(p).tracks) {
+      if (t.muted) continue;
+      for (const o of t.clips) {
+        const om = mediaOf(p, o);
+        if (!o.id.startsWith(prefix) || !om || o.disabled || o.volume <= 0.05 || !(om.hasAudio || om.kind === 'audio') || o.reversedPath || o.curve) continue;
+        const ov = Math.min(c.start + c.duration, o.start + o.duration) - Math.max(c.start, o.start);
+        if (ov > bestOv) { bestOv = ov; best = { clip: o, media: om, track: t }; }
+      }
+    }
+    return best;
+  }
   const m = mediaOf(p, c);
   if (m?.hasAudio && c.volume > 0.05 && !mainTrack.muted) return { clip: c, media: m, track: mainTrack };
   // detached sound (separate mic, or a project from the auto-edit tool): the audible clip that overlaps it most
@@ -155,7 +171,7 @@ export function rippleDelete(p: Project, a: number, b: number) {
       if (ce <= a + 1e-6) continue;
       if (c.start >= b - 1e-6) { c.start -= len; continue; }
       const m = mediaOf(p, c);
-      const splittable = !!m && m.kind !== 'image' && !c.text && !c.board && !c.sticker && !c.effect;
+      const splittable = (!!c.compound || (!!m && m.kind !== 'image')) && !c.text && !c.board && !c.sticker && !c.effect;
       if (!splittable) {
         // shorten by the part that is removed; gone if nothing is left
         const left = c.duration - (Math.min(ce, b) - Math.max(c.start, a));
@@ -232,11 +248,17 @@ export async function cutPauses(strength: CutStrength, onlySelected: boolean) {
       }
       const kept = keptRanges(db, a, b, strength, words);
       let pos = a;
+      const mine: [number, number][] = [];
       for (const [s, e] of [...kept, [b, b] as [number, number]]) {
-        if (s > pos) gapsAll.push([toT(pos), toT(s)]);
-        edges.add(t0).add(t1);
+        if (s > pos) mine.push([toT(pos), toT(s)]);
         pos = Math.max(pos, e);
       }
+      // the sound ends a moment before the picture (or starts a moment after): take that sliver too
+      const cs = c.start, ce = c.start + c.duration;
+      if (mine.length && Math.abs(mine[mine.length - 1][1] - t1) < 1e-6 && ce - t1 < 0.3) mine[mine.length - 1][1] = ce;
+      if (mine.length && Math.abs(mine[0][0] - t0) < 1e-6 && t0 - cs < 0.3) mine[0][0] = cs;
+      gapsAll.push(...mine);
+      edges.add(t0).add(t1).add(cs).add(ce);
     }
   } catch (e) {
     console.error(e);

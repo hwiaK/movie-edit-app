@@ -43,8 +43,11 @@ export function buildAudioMixArgs(segs: AudioSegment[], duration: number, outFil
     filters.push(`[${i}:a]${chain.join(',')}[a${i}]`);
     labels.push(`[a${i}]`);
   });
+  // a silent base from 0: without it amix starts at the earliest sound, so a mix whose first input
+  // starts later (music at 3 s, clips listed out of order) would be shifted to 0
+  filters.push(`anullsrc=r=48000:cl=stereo,atrim=0:${duration.toFixed(3)}[base]`);
   filters.push(
-    `${labels.join('')}amix=inputs=${segs.length}:normalize=0:dropout_transition=0,apad,atrim=0:${duration.toFixed(3)}[out]`,
+    `[base]${labels.join('')}amix=inputs=${segs.length + 1}:normalize=0:dropout_transition=0,apad,atrim=0:${duration.toFixed(3)}[out]`,
   );
   args.push('-filter_complex', filters.join(';'), '-map', '[out]', '-ar', '48000', '-ac', '2', outFile);
   return args;

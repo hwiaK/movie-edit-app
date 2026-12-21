@@ -1,4 +1,5 @@
 import { addMarkerAtPlayhead } from '../lib/beats';
+import { breakApart, closeAllCompounds, closeCompound, makeCompound } from '../lib/compound';
 import React, { useEffect, useState } from 'react';
 import { useStore } from '../model/store';
 import { LeftPanel } from './LeftPanel';
@@ -53,7 +54,9 @@ export function Editor() {
 
       // --- with Command ---
       if (cmd && !opt) {
-        if (code === 'KeyB' && shift) { stop(); bladeAll(); }
+        if (code === 'KeyG' && shift) { stop(); breakApart(); }
+        else if (code === 'BracketLeft' && s.nest.length) { stop(); closeCompound(); }
+        else if (code === 'KeyB' && shift) { stop(); bladeAll(); }
         else if (code === 'KeyB') { stop(); splitAtPlayhead(); }
         else if (code === 'KeyD') { stop(); duplicateSelected(); }
         else if (code === 'KeyS') { stop(); saveNow(); }
@@ -78,6 +81,7 @@ export function Editor() {
         if (code === 'BracketLeft') { stop(); trimToPlayhead('left'); }
         else if (code === 'BracketRight') { stop(); trimToPlayhead('right'); }
         else if (code === 'KeyF') { stop(); freezeFrame(previewCanvasRef.current); }
+        else if (code === 'KeyG') { stop(); makeCompound(); }
         else if (code === 'KeyT' && !isMac) { stop(); addTitle(shift); }
         else if (code === 'Equal' && !isMac) { stop(); changeVolumeDb(1); }
         else if (code === 'Minus' && !isMac) { stop(); changeVolumeDb(-1); }
@@ -120,6 +124,7 @@ export function Editor() {
   }, []);
 
   const goHome = async () => {
+    closeAllCompounds();
     await saveNow();
     useStore.getState().close();
   };

@@ -1,10 +1,11 @@
 // Project files the user keeps outside the app, like a Final Cut library:
 // .moa = the edit itself (points to the original videos), archive = a folder with the .moa and copies of all media.
 import { useStore } from '../model/store';
+import { closeAllCompounds } from './compound';
 import { Project } from '../model/types';
 import { saveNow } from './persist';
 import { uid } from './util';
-import { defaultText, makeClip, makeTrack } from '../model/defaults';
+import { defaultText, makeClip, makeTrack, projectDuration } from '../model/defaults';
 import { importFiles } from './mediaImport';
 import { Clip, Track } from '../model/types';
 
@@ -14,7 +15,7 @@ import { Clip, Track } from '../model/types';
  */
 export function normalizeProject(p: Partial<Project>): Project {
   const base = makeClip();
-  const tracks = (p.tracks ?? []).map((t) => {
+  const normTracks = (list: Track[]) => list.map((t) => {
     const nt: Track = { ...makeTrack(t.kind ?? 'video', t.name), ...t, clips: [] };
     nt.clips = (t.clips ?? []).map((c) => {
       const nc: Clip = { ...makeClip(), ...c, id: c.id || uid('c_') };
@@ -27,12 +28,20 @@ export function normalizeProject(p: Partial<Project>): Project {
     });
     return nt;
   });
+  const tracks = normTracks(p.tracks ?? []);
   if (!tracks.some((t) => t.kind === 'video')) tracks.unshift(makeTrack('video', '메인'));
+  // compound clips' contents (also written by other tools, e.g. the original video + its sound)
+  const compounds: NonNullable<Project['compounds']> = {};
+  for (const [id, d] of Object.entries(p.compounds ?? {})) {
+    const ts = normTracks(d.tracks ?? []);
+    if (!ts.some((t) => t.kind === 'video')) ts.unshift(makeTrack('video', '메인'));
+    compounds[id] = { id, name: d.name || '묶음', tracks: ts, length: d.length > 0 ? d.length : projectDuration({ tracks: ts }) };
+  }
   const now = Date.now();
   return {
     background: '#000000', fps: 30, width: 1920, height: 1080, createdAt: now, thumbnail: null,
     ...p, format: 'moa-project', version: 1, id: p.id || uid('p_'), name: p.name || '열어 온 프로젝트',
-    tracks, media: (p.media ?? []).map((m) => ({ ...m, playPath: m.playPath || m.path })), updatedAt: now,
+    tracks, compounds, media: (p.media ?? []).map((m) => ({ ...m, playPath: m.playPath || m.path })), updatedAt: now,
   } as Project;
 }
 
@@ -57,6 +66,7 @@ const S = () => useStore.getState();
 export async function saveProjectFile(archive: boolean) {
   const p = S().project;
   if (!p) return S().showToast('먼저 프로젝트를 열어 주세요');
+  closeAllCompounds();
   await saveNow();
   const off = window.moa.onProjectFileProgress((label) => S().setBusy({ label, progress: 0.5 }));
   try {

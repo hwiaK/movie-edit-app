@@ -545,3 +545,9 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .clipfx-item.active { border-color: var(--accent) !important; }
 .my-styles-browser .row2 { margin-top: 6px; }
 .my-style-tile input { width: 100%; font-size: 11px; }
+
+/* compound clips */
+.clip.clip-compound { outline: 2px solid rgba(255,255,255,.35); outline-offset: -2px; background-color: #3d4a7a; }
+.clip.clip-compound .clip-label span { font-weight: 700; }
+.tl-path { display: flex; align-items: center; gap: 6px; padding: 4px 10px; background: rgba(140,110,255,.18); border-bottom: 1px solid var(--line, #333); font-size: 12.5px; }
+.tl-path small { margin-left: 10px; }
