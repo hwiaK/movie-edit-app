@@ -1,5 +1,6 @@
 import { BOARD_KINDS } from '../render/board';
 import { breakApart, closeCompound, makeCompound, openCompound } from '../lib/compound';
+import { flatten, SEP } from '../model/compound';
 import { applyClipFx } from '../lib/clipFx';
 import { applyTextStyle } from '../lib/textStyles';
 import { ShortsButton } from './ShortsDialog';
@@ -54,7 +55,7 @@ function displayOrder(p: Project) {
 }
 
 // ---------- waveform ----------
-function Waveform({ media, clip, zoom, height = 40 }: { media: Media; clip: Clip; zoom: number; height?: number }) {
+function Waveform({ media, clip, zoom, height = 40, left = 0 }: { media: Media; clip: Clip; zoom: number; height?: number; left?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [, force] = useState(0);
   useEffect(() => { const off = onWaveformReady(() => force((x) => x + 1)); return () => { off(); }; }, []);
@@ -77,11 +78,11 @@ function Waveform({ media, clip, zoom, height = 40 }: { media: Media; clip: Clip
       ctx.fillRect(x, height / 2 - h / 2, 1, h);
     }
   });
-  return <canvas ref={ref} className="wave" style={{ width, height }} />;
+  return <canvas ref={ref} className="wave" style={{ width, height, left }} />;
 }
 
 // ---------- filmstrip (frames along a video clip) ----------
-function Filmstrip({ media, clip, zoom, height }: { media: Media; clip: Clip; zoom: number; height: number }) {
+function Filmstrip({ media, clip, zoom, height, left = 0 }: { media: Media; clip: Clip; zoom: number; height: number; left?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [, force] = useState(0);
   useEffect(() => { const off = onFilmstripReady(() => force((x) => x + 1)); return off; }, []);
@@ -103,7 +104,7 @@ function Filmstrip({ media, clip, zoom, height }: { media: Media; clip: Clip; zo
     }
   });
   if (!strip) return null;
-  return <canvas ref={ref} className="filmstrip" style={{ width, height }} />;
+  return <canvas ref={ref} className="filmstrip" style={{ width, height, left }} />;
 }
 
 // ---------- clip ----------
@@ -148,6 +149,16 @@ function ClipView({
     return [...s];
   }, [clip.keyframes]);
   const def = clip.compound ? project.compounds?.[clip.compound.ref] : undefined;
+  // a compound clip shows the picture and the sound inside it (like Final Cut)
+  const parts = useMemo(() => {
+    if (!clip.compound) return null;
+    const pre = clip.id + SEP;
+    const flat = flatten(project).tracks.flatMap((t) => t.clips.filter((c) => c.id.startsWith(pre)).map((c) => ({ c, t, m: project.media.find((x) => x.id === c.mediaId) })));
+    const pic = flat.find((x) => x.t.kind === 'video' && x.m?.kind === 'video');
+    const snd = flat.filter((x) => !x.t.muted && !x.c.disabled && x.c.volume > 0.05 && (x.m?.hasAudio || x.m?.kind === 'audio'))
+      .sort((a, b) => b.c.duration - a.c.duration)[0];
+    return { pic, snd };
+  }, [project, clip]);
   const inner = def ? def.tracks.flatMap((t) => t.clips).map((c) => project.media.find((x) => x.id === c.mediaId)).find((x) => x?.thumb) : undefined;
   const label = clip.compound
     ? '⧉ ' + (def?.name ?? '묶음')
@@ -162,7 +173,7 @@ function ClipView({
         : m?.name ?? '';
   return (
     <div
-      className={`clip clip-${kind} ${clip.compound ? 'clip-compound' : ''} ${clip.disabled ? 'disabled-clip' : ''} ${kind === 'video' && m?.hasAudio ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
+      className={`clip clip-${kind} ${clip.compound ? 'clip-compound' : ''} ${clip.disabled ? 'disabled-clip' : ''} ${kind === 'video' && (m?.hasAudio || parts?.snd) ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
       style={{
         left: HEAD_W + clip.start * zoom,
         width: Math.max(4, clip.duration * zoom),
@@ -176,6 +187,8 @@ function ClipView({
       {kind === 'video' && m?.kind === 'video' && <Filmstrip media={m} clip={clip} zoom={zoom} height={Math.max(10, rowH(track) - (m.hasAudio ? 22 : 0))} />}
       {kind === 'audio' && m && <Waveform media={m} clip={clip} zoom={zoom} />}
       {kind === 'video' && m?.hasAudio && <div className="clip-wave"><Waveform media={m} clip={clip} zoom={zoom} height={20} /></div>}
+      {parts?.pic?.m && <Filmstrip media={parts.pic.m} clip={parts.pic.c} zoom={zoom} left={(parts.pic.c.start - clip.start) * zoom} height={Math.max(10, rowH(track) - (parts.snd ? 22 : 0))} />}
+      {parts?.snd?.m && <div className="clip-wave"><Waveform media={parts.snd.m} clip={parts.snd.c} zoom={zoom} height={20} left={(parts.snd.c.start - clip.start) * zoom} /></div>}
       <div className="clip-label">
         {kind === 'text' && <Icon name="text" size={12} />}
         {kind === 'effect' && <Icon name="effect" size={12} />}
