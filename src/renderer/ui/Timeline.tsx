@@ -628,12 +628,35 @@ export function Timeline() {
       });
       useStore.getState().setMulti([...new Set([...before, ...hit])]);
     };
+    // near the edge the timeline scrolls on by itself, so the box can reach clips that are out of view (like Final Cut)
+    let last: PointerEvent | null = null;
+    let raf = 0;
+    const edge = () => {
+      raf = requestAnimationFrame(edge);
+      const el = scrollRef.current;
+      if (!el || !last || !dragging) return;
+      const b = el.getBoundingClientRect();
+      const Z = 40;
+      const sp = (d: number) => Math.min(30, Math.max(2, d * 0.6));
+      let dx = 0, dy = 0;
+      if (last.clientX > b.right - Z) dx = sp(last.clientX - (b.right - Z));
+      else if (last.clientX < b.left + HEAD_W + Z) dx = -sp(b.left + HEAD_W + Z - last.clientX);
+      if (last.clientY > b.bottom - Z) dy = sp(last.clientY - (b.bottom - Z));
+      else if (last.clientY < b.top + RULER_H + Z && el.scrollTop > 0) dy = -sp(b.top + RULER_H + Z - last.clientY);
+      const sl = el.scrollLeft, st = el.scrollTop;
+      if (dx) el.scrollLeft = sl + dx;
+      if (dy) el.scrollTop = st + dy;
+      if (el.scrollLeft !== sl || el.scrollTop !== st) move(last);
+    };
+    raf = requestAnimationFrame(edge);
+    const track = (ev: PointerEvent) => { last = ev; move(ev); };
     const up = () => {
-      window.removeEventListener('pointermove', move);
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pointermove', track);
       window.removeEventListener('pointerup', up);
       setMarquee(null);
     };
-    window.addEventListener('pointermove', move);
+    window.addEventListener('pointermove', track);
     window.addEventListener('pointerup', up);
   };
 
