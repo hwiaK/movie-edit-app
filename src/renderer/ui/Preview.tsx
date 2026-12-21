@@ -41,6 +41,11 @@ export function Preview() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState<Box | null>(null);
   const [css, setCss] = useState({ w: 0, h: 0, k: 1 });
+  /** centre guide lines while moving something (like Final Cut / CapCut) */
+  const [guide, setGuide] = useState<{ v: boolean; h: boolean } | null>(null);
+  /** grid lines over the picture, kept on this computer */
+  const [grid, setGrid] = useState(() => localStorage.getItem('moa.previewGrid') === '1');
+  const toggleGrid = () => setGrid((g) => { localStorage.setItem('moa.previewGrid', g ? '0' : '1'); return !g; });
   const project = useStore((s) => s.project!);
   const selectedId = useStore((s) => s.selectedId);
   const playing = useStore((s) => s.playing);
@@ -196,6 +201,7 @@ export function Preview() {
         // snap to centre lines
         if (Math.abs(nx - 0.5) < 0.012) nx = 0.5;
         if (Math.abs(ny - 0.5) < 0.012) ny = 0.5;
+        setGuide({ v: nx === 0.5, h: ny === 0.5 });
         setAnimProp(id, 'x', nx, false);
         setAnimProp(id, 'y', ny, false);
       } else if (mode === 'scale') {
@@ -209,7 +215,9 @@ export function Preview() {
         setAnimProp(id, 'rotation', Math.round(r * 10) / 10, false);
       }
     };
+    if (mode === 'move') setGuide({ v: Math.abs(x0 - 0.5) < 1e-4, h: Math.abs(y0 - 0.5) < 1e-4 });
     const up = () => {
+      setGuide(null);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
     };
@@ -234,6 +242,22 @@ export function Preview() {
       <div className="preview-stage" ref={wrapRef}>
         <div className="preview-canvas-wrap" style={{ width: css.w, height: css.h }}>
           <canvas ref={canvasRef} style={{ width: css.w, height: css.h }} onPointerDown={onCanvasDown} onDoubleClick={() => document.getElementById('text-content-input')?.focus()} />
+          {grid && (
+            <div className="pv-grid" aria-hidden>
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => <i key={'v' + i} className={`gv ${i === 5 ? 'mid' : ''}`} style={{ left: `${i * 10}%` }} />)}
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => <i key={'h' + i} className={`gh ${i === 5 ? 'mid' : ''}`} style={{ top: `${i * 10}%` }} />)}
+              {[1, 2].map((i) => <i key={'tv' + i} className="gv third" style={{ left: `${(i * 100) / 3}%` }} />)}
+              {[1, 2].map((i) => <i key={'th' + i} className="gh third" style={{ top: `${(i * 100) / 3}%` }} />)}
+              {Array.from({ length: 21 }, (_, i) => <b key={'rx' + i} className="tick tx" style={{ left: `${i * 5}%` }} data-n={i % 2 === 0 ? i * 5 : undefined} />)}
+              {Array.from({ length: 21 }, (_, i) => <b key={'ry' + i} className="tick ty" style={{ top: `${i * 5}%` }} data-n={i % 2 === 0 && i > 0 && i < 20 ? i * 5 : undefined} />)}
+            </div>
+          )}
+          {guide && (
+            <div className="pv-guides" aria-hidden>
+              <i className={`gv ${guide.v ? 'on' : ''}`} style={{ left: '50%' }} />
+              <i className={`gh ${guide.h ? 'on' : ''}`} style={{ top: '50%' }} />
+            </div>
+          )}
           {box && selectedId && (
             <div
               className="sel-box"
@@ -261,6 +285,7 @@ export function Preview() {
           <button className="icon-btn" title="다음 프레임 (→)" onClick={() => setTime(time + 1 / project.fps)}><Icon name="nextFrame" /></button>
         </div>
         <span className="tc-right">
+          <button className={`icon-btn grid-btn ${grid ? 'on' : ''}`} title="눈금 보기 (격자·가운데선)" onClick={toggleGrid}>#</button>
           <label className="ratio-pick" title="화면 비율 (언제든 바꿀 수 있어요)">
             <Icon name="ratio" size={15} />
             <select

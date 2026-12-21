@@ -1,0 +1,43 @@
+// Preview: centre guide lines appear while moving a title (yellow when it snaps to the centre) and the 눈금 grid toggles.
+import { _electron as electron } from 'playwright';
+const app = await electron.launch({ args: ['--no-sandbox', '--disable-gpu-sandbox', '--use-gl=swiftshader', '.'], env: { ...process.env, MOA_USER_DATA: '/tmp/moa-pg-' + Date.now() } });
+const win = await app.firstWindow();
+await win.setViewportSize({ width: 1440, height: 900 });
+await win.waitForSelector('.home'); await win.click('.big-create'); await win.waitForSelector('.editor');
+let fails = 0;
+const ok = (nm, c, x = '') => { if (!c) fails++; console.log(`${c ? 'PASS' : 'FAIL'} ${nm} ${x}`); };
+await win.evaluate(async () => {
+  const { actions, store } = window.__moa;
+  const [m] = await actions.importMedia(['/tmp/look/v.mp4']);
+  actions.addMediaToTimeline(m, 0);
+  store.getState().setTime(1); actions.addText('plain', '가운데 제목');
+});
+await win.waitForSelector('.sel-box');
+const cv = await win.locator('.preview-canvas-wrap canvas').boundingBox();
+const sb = await win.locator('.sel-box').boundingBox();
+const sx = sb.x + sb.width / 2, sy = sb.y + sb.height / 2;
+await win.mouse.move(sx, sy);
+await win.mouse.down();
+await win.mouse.move(sx + 60, sy + 40, { steps: 5 });
+ok('guides show while moving', await win.locator('.pv-guides').count() === 1);
+ok('not yellow away from centre', await win.locator('.pv-guides .on').count() === 0);
+// move so the title centre lands on the picture centre
+const cx = cv.x + cv.width / 2, cy = cv.y + cv.height / 2;
+await win.mouse.move(cx + 2, cy - 1, { steps: 8 });
+const on = await win.locator('.pv-guides .on').count();
+ok('both centre lines turn yellow at the centre', on === 2, on);
+await win.mouse.up();
+ok('guides hide after letting go', await win.locator('.pv-guides').count() === 0);
+await win.waitForTimeout(200);
+const b2 = await win.locator('.sel-box').boundingBox();
+const off = [b2.x + b2.width / 2 - cx, b2.y + b2.height / 2 - cy];
+ok('title sits in the middle', Math.abs(off[0]) < 1.5 && Math.abs(off[1]) < 1.5, JSON.stringify(off));
+await win.click('.grid-btn');
+ok('눈금 shows', await win.locator('.pv-grid').count() === 1);
+await win.screenshot({ path: '/tmp/look/grid.png', clip: { x: cv.x - 10, y: cv.y - 10, width: cv.width + 20, height: cv.height + 20 } });
+ok('remembered', await win.evaluate(() => localStorage.getItem('moa.previewGrid')) === '1');
+await win.click('.grid-btn');
+ok('눈금 hides', await win.locator('.pv-grid').count() === 0);
+await app.close();
+console.log(fails ? `${fails} FAILED` : 'ALL PASS');
+process.exit(fails ? 1 : 0);

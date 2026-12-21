@@ -552,3 +552,21 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .tl-path { display: flex; align-items: center; gap: 6px; padding: 4px 10px; background: rgba(140,110,255,.18); border-bottom: 1px solid var(--line, #333); font-size: 12.5px; }
 .tl-path small { margin-left: 10px; }
 .tl-toolbar select.clip-look { font-size: 12px; padding: 2px 4px; margin-right: 6px; background: var(--panel2, #222); color: inherit; border: 1px solid rgba(255,255,255,.15); border-radius: 5px; }
+
+/* preview grid (눈금) and centre guides */
+.pv-grid, .pv-guides { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.pv-grid i, .pv-guides i { position: absolute; display: block; }
+.pv-grid .gv, .pv-guides .gv { top: 0; bottom: 0; width: 0; border-left: 1px solid rgba(255,255,255,.18); }
+.pv-grid .gh, .pv-guides .gh { left: 0; right: 0; height: 0; border-top: 1px solid rgba(255,255,255,.18); }
+.pv-grid .mid { border-color: rgba(255,255,255,.55) !important; border-style: dashed !important; }
+.pv-grid .third { border-color: rgba(255,214,64,.35) !important; }
+.pv-grid .tick { position: absolute; background: rgba(255,255,255,.8); }
+.pv-grid .tx { top: 0; width: 1px; height: 6px; }
+.pv-grid .ty { left: 0; height: 1px; width: 6px; }
+.pv-grid .tick[data-n]::after { content: attr(data-n); position: absolute; font: 9px/1 system-ui, sans-serif; color: rgba(255,255,255,.85); text-shadow: 0 0 2px #000; }
+.pv-grid .tx[data-n]::after { top: 7px; left: 2px; }
+.pv-grid .ty[data-n]::after { left: 7px; top: -4px; }
+.pv-guides .gv, .pv-guides .gh { border-color: rgba(255,255,255,.35); border-style: dashed; }
+.pv-guides .on { border-color: #ffd43b !important; border-style: solid !important; box-shadow: 0 0 3px rgba(0,0,0,.6); }
+.grid-btn { font-weight: 700; margin-right: 6px; }
+.grid-btn.on { color: var(--accent, #ff6b4a); }
