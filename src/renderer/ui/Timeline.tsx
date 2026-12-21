@@ -445,6 +445,24 @@ export function Timeline() {
     return Math.round(t * s.project!.fps) / s.project!.fps;
   };
 
+  /** Shift-click like Final Cut: everything from the last picked clip to this one (on the tracks in between) */
+  const selectRange = (id: string) => {
+    const s = useStore.getState();
+    const p = s.project!;
+    const anchorId = s.selectedId && s.selectedId !== id ? s.selectedId : null;
+    const a = anchorId ? findClip(p, anchorId) : null;
+    const b = findClip(p, id);
+    if (!b) return;
+    if (!a) return s.toggleMulti(id);
+    const ti = (t: Track) => p.tracks.indexOf(t);
+    const t0 = Math.min(ti(a.track), ti(b.track)), t1 = Math.max(ti(a.track), ti(b.track));
+    const from = Math.min(a.clip.start, b.clip.start), to = Math.max(a.clip.start + a.clip.duration, b.clip.start + b.clip.duration);
+    const ids = p.tracks.slice(t0, t1 + 1).flatMap((t) => t.clips.filter((c) => c.start >= from - 1e-6 && c.start + c.duration <= to + 1e-6).map((c) => c.id));
+    const keep = s.multi.filter((x) => !ids.includes(x));
+    s.setMulti([...keep, ...ids.filter((x) => x !== id), id]);
+    s.showToast(`클립 ${new Set([...keep, ...ids]).size}개 선택`);
+  };
+
   const onClipDown = (e: React.PointerEvent, clip: Clip, track: Track, mode: 'move' | 'left' | 'right') => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -459,7 +477,8 @@ export function Timeline() {
       if (newId) select(newId);
       return;
     }
-    if (e.shiftKey || e.metaKey || e.ctrlKey) { useStore.getState().toggleMulti(clip.id); return; }
+    if (e.metaKey || e.ctrlKey) { useStore.getState().toggleMulti(clip.id); return; }
+    if (e.shiftKey) { selectRange(clip.id); return; }
     select(clip.id);
     if (track.locked) return;
     // dragging one clip of a multi-selection moves the whole group in time
