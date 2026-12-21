@@ -24,7 +24,8 @@ import {
 import { ContextMenu, MenuEntry } from './ContextMenu';
 import { copyAttributes, openPasteAttributes } from '../lib/attributes';
 import { Icon } from './icons';
-import { photoDuration } from '../lib/prefs';
+import { photoDuration, clipLook, setClipLook, ClipLook } from '../lib/prefs';
+import { cssFilter, resolveFilter } from '../render/compositor';
 import { previewCanvasRef } from './Preview';
 
 const HEAD_W = 150;
@@ -82,7 +83,26 @@ function Waveform({ media, clip, zoom, height = 40, left = 0 }: { media: Media; 
 }
 
 // ---------- filmstrip (frames along a video clip) ----------
-function Filmstrip({ media, clip, zoom, height, left = 0 }: { media: Media; clip: Clip; zoom: number; height: number; left?: number }) {
+/** how the clip's own effects change its picture (flip, turn, colour), so the strip looks like the result */
+interface StripLook { flipH: boolean; flipV: boolean; rot: number; filter: string }
+function lookOf(clips: Clip[], height: number): StripLook {
+  let flipH = false, flipV = false, rot = 0;
+  const fs: string[] = [];
+  for (const c of clips) {
+    if (c.flipH) flipH = !flipH;
+    if (c.flipV) flipV = !flipV;
+    rot += c.transform?.rotation ?? 0;
+    if (c.filter) {
+      const r = resolveFilter(c.filter);
+      r.blur *= height / 1080;
+      const css = cssFilter(r, 0);
+      if (css !== 'none') fs.push(css);
+    }
+  }
+  return { flipH, flipV, rot: ((Math.round(rot) % 360) + 360) % 360, filter: fs.join(' ') || 'none' };
+}
+
+function Filmstrip({ media, clip, zoom, height, left = 0, look }: { media: Media; clip: Clip; zoom: number; height: number; left?: number; look?: StripLook }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [, force] = useState(0);
   useEffect(() => { const off = onFilmstripReady(() => force((x) => x + 1)); return off; }, []);
@@ -100,7 +120,24 @@ function Filmstrip({ media, clip, zoom, height, left = 0 }: { media: Media; clip
     for (let x = 0; x < width; x += tw) {
       const st = clip.in + ((x + tw / 2) / zoom) * clip.speed;
       const i = Math.max(0, Math.min(strip.count - 1, Math.floor(st / strip.interval)));
-      ctx.drawImage(strip.img, (i % strip.cols) * strip.tileW, Math.floor(i / strip.cols) * strip.tileH, strip.tileW, strip.tileH, x, 0, tw, height);
+      const sx = (i % strip.cols) * strip.tileW, sy = Math.floor(i / strip.cols) * strip.tileH;
+      if (!look || (!look.flipH && !look.flipV && !look.rot && look.filter === 'none')) {
+        ctx.drawImage(strip.img, sx, sy, strip.tileW, strip.tileH, x, 0, tw, height);
+        continue;
+      }
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, 0, tw, height);
+      ctx.clip();
+      ctx.filter = look.filter;
+      ctx.translate(x + tw / 2, height / 2);
+      if (look.rot) ctx.rotate((look.rot * Math.PI) / 180);
+      ctx.scale(look.flipH ? -1 : 1, look.flipV ? -1 : 1);
+      // a quarter turn shows the picture standing up inside the tile
+      const side = look.rot % 180 !== 0;
+      const w = side ? height : tw, h = side ? (height * height) / tw : height;
+      ctx.drawImage(strip.img, sx, sy, strip.tileW, strip.tileH, -w / 2, -h / 2, w, h);
+      ctx.restore();
     }
   });
   if (!strip) return null;
@@ -136,9 +173,9 @@ function dragFade(e: React.PointerEvent, clip: Clip, which: 'in' | 'out', zoom: 
 }
 
 function ClipView({
-  clip, track, project, zoom, selected, onPointerDown,
+  clip, track, project, zoom, selected, onPointerDown, look = 'half',
 }: {
-  clip: Clip; track: Track; project: Project; zoom: number; selected: boolean;
+  clip: Clip; track: Track; project: Project; zoom: number; selected: boolean; look?: ClipLook;
   onPointerDown: (e: React.PointerEvent, mode: 'move' | 'left' | 'right') => void;
 }) {
   const m = project.media.find((x) => x.id === clip.mediaId);
@@ -159,6 +196,11 @@ function ClipView({
       .sort((a, b) => b.c.duration - a.c.duration)[0];
     return { pic, snd };
   }, [project, clip]);
+  const rh = rowH(track);
+  // clip appearance: wave height under the picture
+  const waveH = look === 'video' ? 12 : look === 'audio' ? Math.max(22, Math.round(rh * 0.65)) : 22;
+  const hasWave = kind === 'video' && !!(m?.hasAudio || parts?.snd);
+  const picH = Math.max(10, rh - (hasWave ? waveH : 0));
   const inner = def ? def.tracks.flatMap((t) => t.clips).map((c) => project.media.find((x) => x.id === c.mediaId)).find((x) => x?.thumb) : undefined;
   const label = clip.compound
     ? '⧉ ' + (def?.name ?? '묶음')
@@ -173,10 +215,11 @@ function ClipView({
         : m?.name ?? '';
   return (
     <div
-      className={`clip clip-${kind} ${clip.compound ? 'clip-compound' : ''} ${clip.disabled ? 'disabled-clip' : ''} ${kind === 'video' && (m?.hasAudio || parts?.snd) ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
+      className={`clip clip-${kind} ${clip.compound ? 'clip-compound' : ''} ${clip.disabled ? 'disabled-clip' : ''} ${hasWave ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
       style={{
         left: HEAD_W + clip.start * zoom,
         width: Math.max(4, clip.duration * zoom),
+        ['--wave-h' as string]: waveH + 'px',
         backgroundImage: kind === 'video' && m?.thumb && !(m.kind === 'video' && getFilmstrip(m)) ? `url(${m.thumb})` : inner?.thumb ? `url(${inner.thumb})` : undefined,
       }}
       onPointerDown={(e) => onPointerDown(e, 'move')}
@@ -184,11 +227,11 @@ function ClipView({
       title={clip.compound ? '묶음 클립: 더블클릭하면 안을 고칠 수 있어요' : undefined}
       data-clip={clip.id}
     >
-      {kind === 'video' && m?.kind === 'video' && <Filmstrip media={m} clip={clip} zoom={zoom} height={Math.max(10, rowH(track) - (m.hasAudio ? 22 : 0))} />}
+      {kind === 'video' && m?.kind === 'video' && <Filmstrip media={m} clip={clip} zoom={zoom} height={picH} look={lookOf([clip], picH)} />}
       {kind === 'audio' && m && <Waveform media={m} clip={clip} zoom={zoom} />}
-      {kind === 'video' && m?.hasAudio && <div className="clip-wave"><Waveform media={m} clip={clip} zoom={zoom} height={20} /></div>}
-      {parts?.pic?.m && <Filmstrip media={parts.pic.m} clip={parts.pic.c} zoom={zoom} left={(parts.pic.c.start - clip.start) * zoom} height={Math.max(10, rowH(track) - (parts.snd ? 22 : 0))} />}
-      {parts?.snd?.m && <div className="clip-wave"><Waveform media={parts.snd.m} clip={parts.snd.c} zoom={zoom} height={20} left={(parts.snd.c.start - clip.start) * zoom} /></div>}
+      {kind === 'video' && m?.hasAudio && <div className="clip-wave" style={{ height: waveH }}><Waveform media={m} clip={clip} zoom={zoom} height={waveH - 2} /></div>}
+      {parts?.pic?.m && <Filmstrip media={parts.pic.m} clip={parts.pic.c} zoom={zoom} left={(parts.pic.c.start - clip.start) * zoom} height={picH} look={lookOf([parts.pic.c, clip], picH)} />}
+      {parts?.snd?.m && <div className="clip-wave" style={{ height: waveH }}><Waveform media={parts.snd.m} clip={parts.snd.c} zoom={zoom} height={waveH - 2} left={(parts.snd.c.start - clip.start) * zoom} /></div>}
       <div className="clip-label">
         {kind === 'text' && <Icon name="text" size={12} />}
         {kind === 'effect' && <Icon name="effect" size={12} />}
@@ -262,6 +305,8 @@ export function Timeline() {
   const setSnapOn = useStore((s) => s.setSnap);
   const fitTick = useStore((s) => s.fitTick);
   const tool = useStore((s) => s.tool);
+  const [look, setLook] = useState<ClipLook>(clipLook());
+  useEffect(() => { const on = () => setLook(clipLook()); window.addEventListener('moa-clip-look', on); return () => window.removeEventListener('moa-clip-look', on); }, []);
   const setTool = useStore((s) => s.setTool);
   const [bladeX, setBladeX] = useState<number | null>(null);
   // Option/Alt held: the zoom tool zooms out (cursor shows a minus)
@@ -728,6 +773,11 @@ export function Timeline() {
           </>
         )}
         <span className="grow" />
+        <select className="clip-look" title="클립 모양: 영상을 크게 볼지, 소리 파형을 크게 볼지" value={look} onChange={(e) => setClipLook(e.target.value as ClipLook)}>
+          <option value="video">영상 크게</option>
+          <option value="half">반반</option>
+          <option value="audio">소리 파형 크게</option>
+        </select>
         <button className={`icon-btn ${snapOn ? 'on' : ''}`} title="자석 (N)" onClick={() => setSnapOn(!snapOn)}><Icon name="magnet" /></button>
         <button className="icon-btn" title="축소 (Ctrl/⌘ -)" onClick={() => setZoom(zoom / 1.4)}><Icon name="zoomOut" /></button>
         <input className="zoom" type="range" min={Math.log(4)} max={Math.log(600)} step={0.01} value={Math.log(zoom)} onChange={(e) => setZoom(Math.exp(+e.target.value))} />
@@ -812,7 +862,7 @@ export function Timeline() {
                 <span className="track-resize" title="끌어서 트랙 높이 조절 (두 번 누르면 원래대로)" onPointerDown={(e) => onResizeDown(e, track)} onDoubleClick={() => update((p) => { const t = p.tracks.find((x) => x.id === track.id); if (t) t.height = undefined; })} />
               </div>
               {track.clips.map((c) => (
-                <ClipView key={c.id} clip={c} track={track} project={project} zoom={zoom} selected={c.id === selectedId || multi.includes(c.id)} onPointerDown={(e, mode) => onClipDown(e, c, track, mode)} />
+                <ClipView key={c.id} look={look} clip={c} track={track} project={project} zoom={zoom} selected={c.id === selectedId || multi.includes(c.id)} onPointerDown={(e, mode) => onClipDown(e, c, track, mode)} />
               ))}
               {track.kind === 'video' &&
                 track.clips.map((c) =>

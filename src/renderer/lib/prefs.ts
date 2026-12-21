@@ -24,3 +24,8 @@ export interface SavedTextStyle {
 }
 export const savedTextStyles = () => get<SavedTextStyle[]>('textStyles', []);
 export const setSavedTextStyles = (list: SavedTextStyle[]) => put('textStyles', list);
+
+/** timeline clip look, like Final Cut's clip appearance: bigger picture, half and half, or bigger sound wave */
+export type ClipLook = 'video' | 'half' | 'audio';
+export const clipLook = () => get<ClipLook>('clipLook', 'half');
+export const setClipLook = (v: ClipLook) => { put('clipLook', v); window.dispatchEvent(new Event('moa-clip-look')); };

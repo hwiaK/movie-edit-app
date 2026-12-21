@@ -77,7 +77,7 @@ export function resolveFilter(f: FilterSettings) {
   };
 }
 
-function cssFilter(f: ReturnType<typeof resolveFilter>, extraBlurPx: number) {
+export function cssFilter(f: ReturnType<typeof resolveFilter>, extraBlurPx: number) {
   const parts: string[] = [];
   if (f.brightness) parts.push(`brightness(${(1 + f.brightness).toFixed(3)})`);
   if (f.contrast) parts.push(`contrast(${(1 + f.contrast).toFixed(3)})`);
