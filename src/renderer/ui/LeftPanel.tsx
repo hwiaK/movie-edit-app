@@ -13,6 +13,8 @@ import { ASR_LANGS, ASR_MODELS, autoCaptions } from '../lib/captions';
 import { SaveTemplatePanel } from './TemplatePanels';
 import { TtsTab } from './TtsPanel';
 import { BoardTab } from './BoardPanel';
+import { applyClipFx, clearClipFx, CLIP_FX, CLIP_FX_GROUPS } from '../lib/clipFx';
+import { applyTextStyle, applyTextStyleToCaptions, removeTextStyle, renameTextStyle, saveTextStyle, useSavedTextStyles } from '../lib/textStyles';
 
 const TABS: { id: LeftTab; name: string; icon: string }[] = [
   { id: 'media', name: '미디어', icon: 'media' },
@@ -131,6 +133,7 @@ function TextTab() {
           </button>
         ))}
       </div>
+      <MyStylesBrowser />
       <h4>자막</h4>
       <AutoCaptionBox />
       <button className="wide-btn" onClick={() => addText('caption', '자막을 입력하세요', true)}><Icon name="plus" /> 재생 위치에 자막 추가</button>
@@ -138,6 +141,52 @@ function TextTab() {
         <button className="wide-btn" onClick={importSrt} title="SRT·VTT 파일. 미디어 칸이나 타임라인에 끌어다 놓아도 돼요">자막 파일 불러오기</button>
         <button className="wide-btn" onClick={exportSrt}>SRT 내보내기</button>
       </div>
+    </div>
+  );
+}
+
+/** saved title / caption looks: double-click = apply to the selected text clips (or add a new text) */
+function MyStylesBrowser() {
+  const list = useSavedTextStyles();
+  const project = useStore((s) => s.project);
+  const selectedId = useStore((s) => s.selectedId);
+  const selText = project ? findClip(project, selectedId)?.clip : null;
+  const [picked, setPicked] = useState<string | null>(null);
+  const [naming, setNaming] = useState<string | null>(null);
+  const cur = list.find((x) => x.id === picked);
+  return (
+    <div className="my-styles-browser">
+      <h4>내 자막·타이틀 스타일</h4>
+      {!list.length && <p className="hint">자막이나 글자를 원하는 모양·위치로 만든 뒤 아래 "지금 모양 저장"을 누르세요. 다음부터는 여기서 더블클릭만 하면 그 모양으로 바뀌어요.</p>}
+      <div className="preset-grid text-presets">
+        {list.map((st) => (
+          <button key={st.id} className={`text-preset my-style-tile ${picked === st.id ? 'active' : ''}`} draggable title="더블클릭: 고른 글자에 적용 (없으면 새로 넣기) · 타임라인 글자 위로 끌어다 놓기"
+            onDragStart={(e) => e.dataTransfer.setData('application/x-moa-textstyle', st.id)}
+            onClick={() => setPicked(st.id)} onDoubleClick={() => applyTextStyle(st.id)}>
+            <span style={{
+              color: st.style.color, fontFamily: st.style.font, fontWeight: st.style.bold ? 800 : 400,
+              background: st.style.bgOpacity > 0.05 ? st.style.bgColor : undefined,
+              WebkitTextStroke: st.style.strokeWidth ? `${Math.min(3, st.style.strokeWidth / 4)}px ${st.style.strokeColor}` : undefined,
+              textShadow: st.style.shadow ? '0 2px 6px rgba(0,0,0,.6)' : undefined,
+            }}>가Aa</span>
+            {naming === st.id ? (
+              <input autoFocus defaultValue={st.name} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') { renameTextStyle(st.id, e.currentTarget.value); setNaming(null); } if (e.key === 'Escape') setNaming(null); }}
+                onBlur={(e) => { renameTextStyle(st.id, e.currentTarget.value); setNaming(null); }} />
+            ) : <small>{st.name}</small>}
+          </button>
+        ))}
+      </div>
+      <div className="row2">
+        <button className="wide-btn" disabled={!selText?.text} title={selText?.text ? '고른 글자의 모양과 위치를 저장해요' : '타임라인에서 글자나 자막을 먼저 고르세요'}
+          onClick={() => { if (selText) { const st = saveTextStyle(selText); if (st) { setPicked(st.id); setNaming(st.id); } } }}>+ 지금 모양 저장</button>
+        <button className="wide-btn" disabled={!cur} onClick={() => cur && applyTextStyleToCaptions(cur.id)}>모든 자막에 적용</button>
+      </div>
+      {cur && (
+        <div className="row2">
+          <button className="wide-btn" onClick={() => setNaming(cur.id)}>이름 바꾸기</button>
+          <button className="wide-btn" onClick={() => { removeTextStyle(cur.id); setPicked(null); }}>지우기</button>
+        </div>
+      )}
     </div>
   );
 }
@@ -172,10 +221,46 @@ function StickerTab() {
   );
 }
 
+/** "transform: scaleX(-1)" → { transform: 'scaleX(-1)' } */
+const cssOf = (decl: string): React.CSSProperties => {
+  const [k, v] = decl.split(/:(.+)/);
+  return { [k.trim().replace(/-([a-z])/g, (_, c) => c.toUpperCase())]: v.trim() } as React.CSSProperties;
+};
+
+function ClipFxTiles() {
+  const project = useStore((s) => s.project);
+  const selectedId = useStore((s) => s.selectedId);
+  const sel = project ? findClip(project, selectedId)?.clip : null;
+  return (
+    <>
+      <h4>클립 효과 <small className="muted">영상·사진에 바로</small></h4>
+      <p className="hint">클립을 고르고 효과를 누르거나 더블클릭하세요. 타임라인의 클립 위로 끌어다 놓아도 돼요. 한 번 더 누르면 꺼져요.</p>
+      {CLIP_FX_GROUPS.map((g) => (
+        <div key={g}>
+          <h5 className="fx-group">{g}</h5>
+          <div className="preset-grid">
+            {CLIP_FX.filter((f) => f.group === g).map((f) => (
+              <button key={f.id} className={`clipfx-item ${sel && f.on(sel) ? 'active' : ''}`} draggable
+                onDragStart={(e) => e.dataTransfer.setData('application/x-moa-clipfx', f.id)}
+                onClick={(e) => { if (e.detail === 1) applyClipFx(f.id); }}>
+                <span className="clipfx-swatch"><i style={cssOf(f.sample)}>가</i></span>
+                <small>{f.name}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <button className="wide-btn" onClick={clearClipFx}>고른 클립의 기본 효과 모두 지우기</button>
+    </>
+  );
+}
+
 function EffectTab() {
   return (
     <div>
-      <p className="hint">효과는 재생 위치에 2초 길이로 들어가고, 그 아래 모든 화면에 적용돼요.</p>
+      <ClipFxTiles />
+      <h4>화면 효과 <small className="muted">따로 한 겹 올리기</small></h4>
+      <p className="hint">재생 위치에 2초 길이로 들어가고, 그 아래 모든 화면에 적용돼요.</p>
       <div className="preset-grid">
         {EFFECTS.map((e) => (
           <button key={e.id} className={`fx-item fx-${e.id}`} onClick={() => addEffect(e.id)}>

@@ -15,6 +15,12 @@ const put = (k: string, v: unknown) => localStorage.setItem('moa.' + k, JSON.str
 export const photoDuration = () => Math.min(60, Math.max(0.5, get('photoDuration', 4)));
 export const setPhotoDuration = (s: number) => put('photoDuration', s);
 
-export interface SavedTextStyle { id: string; name: string; style: Omit<TextStyle, 'content' | 'isCaption'> }
+export interface SavedTextStyle {
+  id: string;
+  name: string;
+  style: Omit<TextStyle, 'content' | 'isCaption'>;
+  /** where it sits on screen (saved from v0.1.29 on) */
+  pos?: { x: number; y: number; scale: number };
+}
 export const savedTextStyles = () => get<SavedTextStyle[]>('textStyles', []);
 export const setSavedTextStyles = (list: SavedTextStyle[]) => put('textStyles', list);

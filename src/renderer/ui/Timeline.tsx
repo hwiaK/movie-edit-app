@@ -1,4 +1,6 @@
 import { BOARD_KINDS } from '../render/board';
+import { applyClipFx } from '../lib/clipFx';
+import { applyTextStyle } from '../lib/textStyles';
 import { ShortsButton } from './ShortsDialog';
 import { AutoCutButton } from './AutoCutButton';
 import { getFilmstrip, onFilmstripReady } from '../lib/filmstrip';
@@ -572,6 +574,18 @@ export function Timeline() {
     e.preventDefault();
     setDropRow(null);
     const t = timeAt(e.clientX);
+    // a clip effect or a saved text look dropped on a clip
+    const fxId = e.dataTransfer.getData('application/x-moa-clipfx');
+    const styleId = e.dataTransfer.getData('application/x-moa-textstyle');
+    if (fxId || styleId) {
+      const hit = track?.clips.find((c) => t >= c.start && t < c.start + c.duration);
+      if (!hit) return useStore.getState().showToast('클립 위에 놓아 주세요');
+      if (fxId) applyClipFx(fxId, [hit.id]);
+      else if (hit.text) applyTextStyle(styleId, [hit.id]);
+      else useStore.getState().showToast('글자 스타일은 글자·자막 클립 위에 놓아 주세요');
+      useStore.getState().select(hit.id);
+      return;
+    }
     const mediaId = e.dataTransfer.getData('application/x-moa-media');
     let list: Media[] = [];
     if (mediaId) {

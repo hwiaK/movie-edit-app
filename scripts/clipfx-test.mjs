@@ -1,0 +1,86 @@
+// Clip effects (flip, black & white…) from the effects tab: click, toggle off, drag onto a clip.
+// Saved caption/title looks: save from a caption, double-click to apply to another, drag onto a clip, apply to all captions.
+import { _electron as electron } from 'playwright';
+const [file = '/tmp/ac/long.mp4'] = process.argv.slice(2);
+const app = await electron.launch({ args: ['--no-sandbox', '--disable-gpu-sandbox', '--use-gl=swiftshader', '--disable-dev-shm-usage', '.'], env: { ...process.env, MOA_USER_DATA: '/tmp/moa-clipfx-' + Date.now() } });
+const win = await app.firstWindow();
+await win.setViewportSize({ width: 1440, height: 900 });
+win.on('pageerror', (e) => console.log('[pageerror]', e.stack));
+await win.waitForSelector('.home');
+await win.click('.big-create');
+await win.waitForSelector('.editor');
+let fails = 0;
+const ok = (nm, c, x = '') => { if (!c) fails++; console.log(`${c ? 'PASS' : 'FAIL'} ${nm} ${x}`); };
+const ids = await win.evaluate(async (f) => {
+  const { actions, store } = window.__moa;
+  const [m] = await actions.importMedia([f]);
+  actions.addMediaToTimeline(m, 0);
+  const vid = store.getState().selectedId;
+  store.getState().setTime(1);
+  actions.addText('caption', '첫 자막', true);
+  const c1 = store.getState().selectedId;
+  store.getState().setTime(5);
+  actions.addText('caption', '두 번째 자막', true);
+  const c2 = store.getState().selectedId;
+  store.getState().setTime(10);
+  actions.addText('caption', '세 번째 자막', true);
+  const c3 = store.getState().selectedId;
+  return { vid, c1, c2, c3 };
+}, file);
+const clip = (id) => win.evaluate((i) => { const p = window.__moa.store.getState().project; for (const t of p.tracks) for (const c of t.clips) if (c.id === i) return c; }, id);
+// --- clip effects
+await win.evaluate((i) => { const s = window.__moa.store.getState(); s.select(i); s.setLeftTab('effect'); }, ids.vid);
+await win.waitForSelector('.clipfx-item');
+await win.screenshot({ path: '/tmp/ac/clipfx.png' });
+await win.click('.clipfx-item:has-text("좌우 뒤집기")');
+ok('flip on', (await clip(ids.vid)).flipH === true);
+ok('tile shows on', await win.isVisible('.clipfx-item.active:has-text("좌우 뒤집기")'));
+await win.click('.clipfx-item:has-text("좌우 뒤집기")');
+ok('flip off again', (await clip(ids.vid)).flipH === false);
+await win.click('.clipfx-item:has-text("흑백")');
+ok('black & white', (await clip(ids.vid)).filter.saturation === -1);
+await win.click('.clipfx-item:has-text("90° 돌리기")');
+ok('rotate 90', (await clip(ids.vid)).transform.rotation === 90);
+// drag onto the clip in the timeline with nothing selected
+await win.evaluate(() => window.__moa.store.getState().select(null));
+const box = await win.locator(`[data-clip-id="${ids.vid}"]`).first().boundingBox().catch(() => null);
+const target = box ? `[data-clip-id="${ids.vid}"]` : '.clip.clip-video >> nth=0';
+await win.dragAndDrop('.clipfx-item:has-text("상하 뒤집기")', target);
+ok('drag onto clip → flip vertical', (await clip(ids.vid)).flipV === true);
+await win.evaluate((i) => window.__moa.store.getState().select(i), ids.vid);
+await win.click('.wide-btn:has-text("기본 효과 모두 지우기")');
+const cl = await clip(ids.vid);
+ok('clear all', !cl.flipV && cl.filter.saturation === 0 && cl.transform.rotation === 0);
+// --- saved text looks
+await win.evaluate((i) => {
+  const s = window.__moa.store.getState();
+  s.update((p) => { for (const t of p.tracks) for (const c of t.clips) if (c.id === i) { c.text.color = '#ffe14d'; c.text.strokeWidth = 10; c.text.strokeColor = '#000000'; c.text.size = 70; c.transform.y = 0.9; } });
+  s.select(i);
+  s.setLeftTab('text');
+}, ids.c1);
+await win.waitForSelector('.my-styles-browser');
+await win.click('.my-styles-browser .wide-btn:has-text("지금 모양 저장")');
+await win.fill('.my-style-tile input', '기타 자막');
+await win.press('.my-style-tile input', 'Enter');
+ok('saved with name', await win.isVisible('.my-style-tile:has-text("기타 자막")'));
+await win.evaluate((i) => window.__moa.store.getState().select(i), ids.c2);
+await win.dblclick('.my-style-tile:has-text("기타 자막")');
+const c2 = await clip(ids.c2);
+ok('double-click applies look + place', c2.text.color === '#ffe14d' && c2.text.size === 70 && Math.abs(c2.transform.y - 0.9) < 1e-6 && c2.text.content === '두 번째 자막', JSON.stringify([c2.text.color, c2.text.size, c2.transform.y, c2.text.content]));
+await win.evaluate(() => window.__moa.store.getState().select(null));
+const tb = `[data-clip-id="${ids.c3}"]`;
+await win.dragAndDrop('.my-style-tile:has-text("기타 자막")', (await win.$(tb)) ? tb : '.clip.clip-text >> nth=2');
+ok('drag onto caption', (await clip(ids.c3)).text.color === '#ffe14d');
+await win.evaluate(() => { const s = window.__moa.store.getState(); s.update((p) => { for (const t of p.tracks) for (const c of t.clips) if (c.text) c.text.color = '#ffffff'; }); s.select(null); });
+await win.click('.my-style-tile:has-text("기타 자막")');
+await win.click('.my-styles-browser .wide-btn:has-text("모든 자막에 적용")');
+const cols = await win.evaluate(() => window.__moa.store.getState().project.tracks.flatMap((t) => t.clips).filter((c) => c.text).map((c) => c.text.color));
+ok('all captions', cols.length === 3 && cols.every((c) => c === '#ffe14d'), cols.join(','));
+await win.evaluate(() => window.__moa.store.getState().select(null));
+const before = await win.evaluate(() => window.__moa.store.getState().project.tracks.flatMap((t) => t.clips).filter((c) => c.text).length);
+await win.dblclick('.my-style-tile:has-text("기타 자막")');
+const after = await win.evaluate(() => window.__moa.store.getState().project.tracks.flatMap((t) => t.clips).filter((c) => c.text).length);
+ok('nothing selected → new text in that look', after === before + 1);
+await win.screenshot({ path: '/tmp/ac/textstyles.png' });
+await app.close();
+process.exit(fails ? 1 : 0);

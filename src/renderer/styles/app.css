@@ -535,3 +535,13 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .board-accents > button:not(.color-swatch-btn) { width: 22px; height: 22px; border-radius: 50%; padding: 0; border: 2px solid transparent; }
 .board-accents > button.on { border-color: #fff; }
 .board-style h4 { margin: 10px 0 6px; }
+
+/* clip effects (Final Cut style) + saved text looks */
+.fx-group { margin: 8px 0 4px; font-size: 11px; color: var(--muted); font-weight: 600; }
+.clipfx-swatch { width: 100%; aspect-ratio: 1.3; border-radius: 6px; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, #2a3f6b, #4a2d6b); }
+.clipfx-swatch i { font-style: normal; font-weight: 800; font-size: 20px; width: 70%; height: 70%; display: flex; align-items: center; justify-content: center;
+  border-radius: 4px; color: #fff; background: linear-gradient(120deg, #ffb35c 0 35%, #4fc3f7 35% 70%, #8bd36b 70%); }
+.clipfx-item.active { border-color: var(--accent) !important; }
+.my-styles-browser .row2 { margin-top: 6px; }
+.my-style-tile input { width: 100%; font-size: 11px; }

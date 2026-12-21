@@ -1,4 +1,5 @@
 import { ColorInput } from './ColorPicker';
+import { applyTextStyle, removeTextStyle, saveTextStyle, useSavedTextStyles } from '../lib/textStyles';
 import { clearMarkers, cutAtBeats, findBeats, fitClipsToBeats } from '../lib/beats';
 import React, { useEffect, useRef, useState } from 'react';
 import { loadSegmenter, onSegmenterReady, segmenterReady } from '../lib/segment';
@@ -18,7 +19,7 @@ import { Icon } from './icons';
 import { FontPicker } from './FontPicker';
 import { BoardDataEditor } from './BoardPanel';
 import { BOARD_ACCENTS, BOARD_THEMES } from '../render/board';
-import { photoDuration, savedTextStyles, setPhotoDuration, setSavedTextStyles } from '../lib/prefs';
+import { photoDuration, setPhotoDuration } from '../lib/prefs';
 
 const S = () => useStore.getState();
 
@@ -363,28 +364,19 @@ function ChromaSection({ clip }: { clip: Clip }) {
 }
 
 function MyTextStyles({ clip }: { clip: Clip }) {
-  const [list, setList] = useState(savedTextStyles);
-  const save = () => {
-    const name = `내 스타일 ${list.length + 1}`;
-    const { content: _c, isCaption: _i, ...style } = clip.text!;
-    const next = [...list, { id: 's' + Date.now().toString(36), name, style }];
-    setSavedTextStyles(next);
-    setList(next);
-    S().showToast('지금 글자 모양을 "내 스타일"에 저장했어요');
-  };
-  const remove = (id: string) => { const next = list.filter((x) => x.id !== id); setSavedTextStyles(next); setList(next); };
+  const list = useSavedTextStyles();
   return (
     <div className="my-styles">
-      <h4>내 스타일</h4>
+      <h4>내 스타일 <small className="muted">텍스트 탭에서 더블클릭해도 돼요</small></h4>
       <div className="preset-chips">
         {list.map((st) => (
           <span key={st.id} className="my-style">
             <button style={{ fontFamily: st.style.font, color: st.style.color, WebkitTextStroke: st.style.strokeWidth ? `0.5px ${st.style.strokeColor}` : undefined, background: st.style.bgOpacity > 0.05 ? st.style.bgColor : undefined }}
-              onClick={() => edit(clip.id, (c) => { c.text = { ...c.text!, ...st.style }; }, false)}>{st.name}</button>
-            <button className="x" title="지우기" onClick={() => remove(st.id)}>×</button>
+              onClick={() => applyTextStyle(st.id, [clip.id])}>{st.name}</button>
+            <button className="x" title="지우기" onClick={() => removeTextStyle(st.id)}>×</button>
           </span>
         ))}
-        <button className="add-style" onClick={save}>+ 지금 모양 저장</button>
+        <button className="add-style" onClick={() => { saveTextStyle(clip); S().showToast('지금 글자 모양과 위치를 "내 스타일"에 저장했어요'); }}>+ 지금 모양 저장</button>
       </div>
     </div>
   );
