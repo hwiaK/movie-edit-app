@@ -33,6 +33,9 @@ interface State {
   toast: string | null;
   busy: { label: string; progress: number } | null;
   snapOn: boolean;
+  /** range selection on the timeline (Final Cut I / O / X) */
+  range: { a: number; b: number } | null;
+  setRange: (r: { a: number; b: number } | null) => void;
   tool: Tool;
   selectedMediaId: string | null;
   playRate: number;
@@ -92,6 +95,8 @@ export const useStore = create<State>((set, get) => ({
   toast: null,
   busy: null,
   snapOn: true,
+  range: null,
+  setRange: (r) => set({ range: r && r.b - r.a > 0.01 ? r : null }),
   tool: 'select',
   selectedMediaId: null,
   playRate: 1,

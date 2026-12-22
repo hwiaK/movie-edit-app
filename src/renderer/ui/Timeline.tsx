@@ -257,6 +257,17 @@ function ClipView({
   );
 }
 
+/** range selection (I / O / X), drawn over every track like Final Cut's yellow range */
+function RangeBox({ zoom, height }: { zoom: number; height: number }) {
+  const r = useStore((s) => s.range);
+  if (!r) return null;
+  return (
+    <div className="tl-range" style={{ left: HEAD_W + r.a * zoom, width: (r.b - r.a) * zoom, height }} title="⌫ 로 이 구간을 잘라내요 (⌥X 로 해제)">
+      <span>{(r.b - r.a).toFixed(1)}초</span>
+    </div>
+  );
+}
+
 function Playhead({ zoom, height }: { zoom: number; height: number }) {
   const time = useStore((s) => s.time);
   return <div className="playhead" style={{ left: HEAD_W + time * zoom, height }} />;
@@ -481,10 +492,23 @@ export function Timeline() {
     if (e.shiftKey) { selectRange(clip.id); return; }
     select(clip.id);
     if (track.locked) return;
+    // trim tool (T) like Final Cut: an edge between two main clips rolls the cut, the clip body slips its content
+    if (tool === 'trim') {
+      const mainT = useStore.getState().project!.tracks.find((t) => t.kind === 'video');
+      if (mode !== 'move' && track === mainT) {
+        const i = track.clips.findIndex((c) => c.id === clip.id);
+        const L = mode === 'right' ? clip : track.clips[i - 1];
+        const R = mode === 'right' ? track.clips[i + 1] : clip;
+        if (L && R && Math.abs(L.start + L.duration - R.start) < 1e-3) return rollEdit(e, L.id, R.id);
+      }
+      if (mode === 'move' && (clip.mediaId || clip.compound)) return slipClip(e, clip.id);
+    }
     // dragging one clip of a multi-selection moves the whole group in time
     const group = mode === 'move' ? useStore.getState().multi.filter((id) => id !== clip.id) : [];
     if (group.length) return moveGroup(e, clip.id, group);
     const x0 = e.clientX;
+    const copyDrag = mode === 'move' && e.altKey;
+    const copyId = 'c_' + Math.random().toString(36).slice(2, 12);
     const origTrack = track.id;
     const orig = { start: clip.start, dur: clip.duration, in: clip.in };
     const s = useStore.getState();
@@ -498,7 +522,20 @@ export function Timeline() {
     const move = (ev: PointerEvent) => {
       const dt = (ev.clientX - x0) / zoom;
       if (!moved && Math.abs(ev.clientX - x0) < 3 && mode === 'move' && Math.abs(ev.movementY) < 3) return;
-      if (!moved) { checkpoint(); moved = true; }
+      if (!moved) {
+        checkpoint();
+        moved = true;
+        // ⌥-drag copies the clip, like Final Cut: a copy stays where it was
+        if (copyDrag) {
+          update((p) => {
+            const f = findClip(p, clip.id);
+            if (!f) return;
+            const cp: Clip = structuredClone(f.clip);
+            cp.id = copyId;
+            f.track.clips.splice(f.index, 0, cp);
+          }, false);
+        }
+      }
       // which row is under the pointer (for moving between tracks)
       let targetId = trackId;
       if (mode === 'move') {
@@ -555,9 +592,15 @@ export function Timeline() {
       const before = useStore.getState().past.at(-1);
       update((p) => {
         place(p);
+        if (copyDrag) {
+          // the copy that stayed keeps the original's identity (its captions stay with it); the moved one is new
+          const a = findClip(p, clip.id)?.clip, b = findClip(p, copyId)?.clip;
+          if (a && b) { a.id = copyId; b.id = clip.id; }
+        }
         // titles and captions over the main track move with their picture (Final Cut connected clips)
-        if (before) followMain(before, p, new Set([clip.id]));
+        if (before) followMain(before, p, new Set([clip.id, copyId]));
       }, false);
+      if (copyDrag) { select(copyId); useStore.getState().showToast('복사했어요 (⌥ 끌기)'); }
     };
     const place = (p: Project) => {
           const f = findClip(p, clip.id);
@@ -589,6 +632,66 @@ export function Timeline() {
             sortTrack(nt);
             cleanupTracks(p);
           } else resolveOverlaps(f.track, clip.id);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  /** roll: moves the cut between two neighbouring main clips; the total length (and captions) stay put */
+  const rollEdit = (e: React.PointerEvent, leftId: string, rightId: string) => {
+    const s0 = useStore.getState();
+    const p0 = s0.project!;
+    const L0 = findClip(p0, leftId)!.clip, R0 = findClip(p0, rightId)!.clip;
+    const lo = -(L0.duration - MIN_CLIP), hiR = R0.duration - MIN_CLIP;
+    const maxL = maxDuration(p0, L0) - L0.duration;
+    const loR = R0.mediaId || R0.compound ? -R0.in / R0.speed : -Infinity;
+    const dMin = Math.max(lo, loR), dMax = Math.min(hiR, maxL);
+    const x0 = e.clientX;
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+      if (!moved) { checkpoint(); moved = true; }
+      let d = Math.max(dMin, Math.min(dMax, (ev.clientX - x0) / zoom));
+      if (snapOn) { const sn = snap(L0.start + L0.duration + d, snapPoints(p0, null, s0.time).filter((x) => Math.abs(x - (L0.start + L0.duration)) > 1e-3), SNAP_PX / zoom); d = Math.max(dMin, Math.min(dMax, sn - L0.start - L0.duration)); }
+      update((p) => {
+        const L = findClip(p, leftId)?.clip, R = findClip(p, rightId)?.clip;
+        if (!L || !R) return;
+        L.duration = L0.duration + d;
+        R.start = R0.start + d;
+        R.duration = R0.duration - d;
+        if (R.mediaId || R.compound) R.in = R0.in + d * R.speed;
+      }, false);
+      setSnapLine(L0.start + L0.duration + d);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setSnapLine(null);
+      if (moved) useStore.getState().showToast('롤 편집: 두 클립 사이 컷을 옮겼어요');
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  /** slip: shows an earlier/later part of the clip's video without moving or resizing it */
+  const slipClip = (e: React.PointerEvent, id: string) => {
+    const p0 = useStore.getState().project!;
+    const c0 = findClip(p0, id)!.clip;
+    const m = p0.media.find((x) => x.id === c0.mediaId);
+    const total = c0.compound ? p0.compounds?.[c0.compound.ref]?.length ?? 0 : m?.duration ?? 0;
+    const maxIn = Math.max(0, total - c0.duration * c0.speed);
+    const x0 = e.clientX;
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+      if (!moved) { checkpoint(); moved = true; }
+      const v = Math.max(0, Math.min(maxIn, c0.in - ((ev.clientX - x0) / zoom) * c0.speed));
+      update((p) => { const c = findClip(p, id)?.clip; if (c) c.in = v; }, false);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      if (moved) useStore.getState().showToast('슬립: 클립 안의 보이는 부분을 옮겼어요');
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -639,7 +742,7 @@ export function Timeline() {
     const additive = e.shiftKey || e.metaKey || e.ctrlKey;
     const before = additive ? useStore.getState().multi : [];
     let dragging = false;
-    if (!additive) { select(null); onScrub(e); }
+    if (!additive) { select(null); useStore.getState().setRange(null); onScrub(e); }
     const move = (ev: PointerEvent) => {
       const r = rect();
       const x1 = ev.clientX - r.left, y1 = ev.clientY - r.top;
@@ -803,7 +906,7 @@ export function Timeline() {
         <span className="sep" />
         <div className="tool-pick">
           <button className={tool === 'select' ? 'on' : ''} title="선택 도구 (A)" onClick={() => setTool('select')}>↖ 선택</button>
-          <button className={tool === 'trim' ? 'on' : ''} title="트리밍 도구 (T): 클립 끝을 끌어 길이 조절" onClick={() => setTool('trim')}>][ 트리밍</button>
+          <button className={tool === 'trim' ? 'on' : ''} title="트리밍 도구 (T): 두 클립 사이 컷을 끌면 롤 편집, 클립 가운데를 끌면 슬립 (보이는 부분만 바뀜)" onClick={() => setTool('trim')}>][ 트리밍</button>
           <button className={tool === 'blade' ? 'on' : ''} title="자르기 도구 (B): 클립을 누른 곳에서 잘라요" onClick={() => setTool('blade')}><Icon name="blade" size={15} /> 자르기</button>
           <button className={tool === 'zoom' ? 'on' : ''} title="확대 도구 (Z), ⌥ 누르고 클릭하면 축소" onClick={() => setTool('zoom')}><Icon name="zoomIn" size={14} /></button>
           <button className={tool === 'hand' ? 'on' : ''} title="손 도구 (H)" onClick={() => setTool('hand')}>✋</button>
@@ -945,6 +1048,7 @@ export function Timeline() {
             <div className="track-head" style={{ width: HEAD_W }} />
             <div className="row-hint" style={{ left: HEAD_W + 12 }}>여기에 놓으면 새 트랙이 생겨요</div>
           </div>
+          <RangeBox zoom={zoom} height={totalH} />
           <Playhead zoom={zoom} height={totalH} />
           {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.clipId)} onClose={() => setMenu(null)} />}
           {marquee && (

@@ -3,7 +3,7 @@ import { useStore } from '../model/store';
 import { AnimProp, BoardData, Clip, Media, Project } from '../model/types';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
 import {
-  addTrack, clipForMedia, closeGaps, findClip, followMain, freeTrack, mediaOf, prevAdjacent, removeClip, resolveOverlaps, splitClip, trackEnd, trackFor,
+  addTrack, cleanupTracks, clipForMedia, closeGaps, findClip, followMain, freeTrack, mediaOf, prevAdjacent, removeClip, resolveOverlaps, splitClip, trackEnd, trackFor,
 } from '../model/ops';
 import { uid } from './util';
 import { importFiles } from './mediaImport';
@@ -1028,4 +1028,47 @@ export async function speakNewText(text: string, voice: string, rate: number, wi
 export async function synth(text: string, voice: string, rate: number, onProgress: (p: number, label: string) => void = () => {}, quality: 'preview' | 'final' = 'final'): Promise<string> {
   if (isAiVoice(voice)) return aiSpeak(text, voice, rate, onProgress, quality);
   return window.moa.ttsSpeak(text.replace(/\n/g, ' '), voice, rate);
+}
+
+// ---------- range selection (Final Cut I / O / X) ----------
+function mainClipAt(p: Project, t: number) {
+  return p.tracks.find((x) => x.kind === 'video')?.clips.find((c) => t >= c.start - 1e-6 && t < c.start + c.duration - 1e-6);
+}
+/** I: range starts at the playhead (to the end of the clip there, or the old end) */
+export function markIn() {
+  const { project, time, range } = S();
+  if (!project) return;
+  const c = mainClipAt(project, time);
+  const b = range && range.b > time ? range.b : c ? c.start + c.duration : projectDuration(project);
+  S().setRange({ a: time, b });
+}
+/** O: range ends at the playhead */
+export function markOut() {
+  const { project, time, range } = S();
+  if (!project) return;
+  const c = mainClipAt(project, Math.max(0, time - 1e-3));
+  const a = range && range.a < time ? range.a : c ? c.start : 0;
+  S().setRange({ a, b: time });
+}
+/** X: the main-track clip under the playhead */
+export function markClip() {
+  const { project, time } = S();
+  if (!project) return;
+  const c = mainClipAt(project, time);
+  if (c) S().setRange({ a: c.start, b: c.start + c.duration });
+}
+/** ⌫ with a range: cut that part out of every track and pull the rest left (sound and captions stay in sync) */
+export function deleteRange() {
+  const { range } = S();
+  if (!range) return false;
+  S().update((p) => {
+    rippleDelete(p, range.a, range.b);
+    const main = p.tracks.find((t) => t.kind === 'video');
+    if (main) closeGaps(main);
+    cleanupTracks(p);
+  });
+  S().setRange(null);
+  S().setTime(range.a);
+  S().select(null);
+  return true;
 }

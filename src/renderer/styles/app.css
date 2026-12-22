@@ -572,3 +572,7 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .pv-guides .on { border-color: #ffd43b !important; border-style: solid !important; box-shadow: 0 0 3px rgba(0,0,0,.6); }
 .grid-btn { font-weight: 700; margin-right: 6px; }
 .grid-btn.on { color: var(--accent, #ff6b4a); }
+
+/* range selection (I / O / X) */
+.tl-range { position: absolute; top: 0; z-index: 5; pointer-events: none; border: 2px solid #ffd43b; border-radius: 4px; background: rgba(255, 212, 59, 0.12); box-sizing: border-box; }
+.tl-range span { position: absolute; top: 2px; left: 4px; font-size: 10px; color: #111; background: #ffd43b; border-radius: 3px; padding: 0 4px; }

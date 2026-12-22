@@ -10,7 +10,7 @@ import { ExportDialog } from './ExportDialog';
 import { AttrPasteDialog } from './AttrPasteDialog';
 import { Icon, Logo } from './icons';
 import {
-  addTitle, applyTransition, bladeAll, changeVolumeDb, deleteLeaveGap, deleteSelected, duplicateSelected, editSelectedMedia, freezeFrame,
+  addTitle, applyTransition, bladeAll, changeVolumeDb, deleteLeaveGap, deleteRange, deleteSelected, markClip, markIn, markOut, duplicateSelected, editSelectedMedia, freezeFrame,
   importMedia, jumpToEdit, nudgeSelected, playSelection, shuttle, splitAtPlayhead, toggleDisabled, trimToPlayhead,
 } from '../lib/actions';
 import { previewCanvasRef } from './Preview';
@@ -82,6 +82,7 @@ export function Editor() {
         else if (code === 'BracketRight') { stop(); trimToPlayhead('right'); }
         else if (code === 'KeyF') { stop(); freezeFrame(previewCanvasRef.current); }
         else if (code === 'KeyG') { stop(); makeCompound(); }
+        else if (code === 'KeyX') { stop(); s.setRange(null); }
         else if (code === 'KeyT' && !isMac) { stop(); addTitle(shift); }
         else if (code === 'Equal' && !isMac) { stop(); changeVolumeDb(1); }
         else if (code === 'Minus' && !isMac) { stop(); changeVolumeDb(-1); }
@@ -99,6 +100,9 @@ export function Editor() {
       else if (code === 'KeyH') s.setTool('hand');
       else if (code === 'KeyV') toggleDisabled();
       else if (code === 'KeyM') { stop(); addMarkerAtPlayhead(); }
+      else if (code === 'KeyI') { stop(); markIn(); }
+      else if (code === 'KeyO') { stop(); markOut(); }
+      else if (code === 'KeyX') { stop(); markClip(); }
       else if (code === 'KeyE') editSelectedMedia('append');
       else if (code === 'KeyW') editSelectedMedia('insert');
       else if (code === 'KeyQ') editSelectedMedia('connect');
@@ -110,14 +114,14 @@ export function Editor() {
       else if (code === 'Slash') { stop(); playSelection(); }
       else if (code === 'Comma') { stop(); nudgeSelected(shift ? -10 : -1); }
       else if (code === 'Period') { stop(); nudgeSelected(shift ? 10 : 1); }
-      else if (k === 'delete' || k === 'backspace') { stop(); if (shift) deleteLeaveGap(); else deleteSelected(); }
+      else if (k === 'delete' || k === 'backspace') { stop(); if (!shift && deleteRange()) return; if (shift) deleteLeaveGap(); else deleteSelected(); }
       else if (k === 'arrowleft') { stop(); s.setTime(Math.max(0, s.time - (shift ? 10 : 1) / fps)); }
       else if (k === 'arrowright') { stop(); s.setTime(s.time + (shift ? 10 : 1) / fps); }
       else if (k === 'arrowup') { stop(); jumpToEdit(-1); }
       else if (k === 'arrowdown') { stop(); jumpToEdit(1); }
       else if (k === 'home') s.setTime(0);
       else if (k === 'end') s.setTime(projectDuration(s.project!));
-      else if (k === 'escape') { if (s.viewerFull) s.setViewerFull(false); else s.select(null); }
+      else if (k === 'escape') { if (s.viewerFull) s.setViewerFull(false); else { s.select(null); s.setRange(null); } }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
