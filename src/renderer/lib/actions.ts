@@ -1,3 +1,4 @@
+import { rippleDelete } from './autocut';
 import { useStore } from '../model/store';
 import { AnimProp, BoardData, Clip, Media, Project } from '../model/types';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
@@ -152,8 +153,14 @@ export function deleteSelected(ripple = false) {
   if (!ids.length) return;
   S().update((p) => {
     // remove later clips first so ripple shifts stay correct
+    const main = p.tracks.find((t) => t.kind === 'video');
     const found = ids.map((id) => findClip(p, id)).filter(Boolean).sort((a, b) => b!.clip.start - a!.clip.start);
-    for (const f of found) removeClip(p, f!.clip.id, ripple || (f!.track === p.tracks.find((t) => t.kind === 'video')));
+    // other tracks first; then main-track clips take what sits on them along (titles, captions, stickers…) and
+    // everything after moves left together, like Final Cut's connected clips: captions stay with their sound
+    for (const f of found) if (f!.track !== main) removeClip(p, f!.clip.id, ripple);
+    const spans = found.filter((f) => f!.track === main).map((f) => [f!.clip.start, f!.clip.start + f!.clip.duration]);
+    for (const [a, b] of spans) rippleDelete(p, a, b);
+    if (main) closeGaps(main);
   });
   S().select(null);
 }

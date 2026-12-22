@@ -34,9 +34,9 @@ ok('photo length 2.5s', d.includes('+2.5'), d);
 // shift-click multi select + delete
 const clips = await win.$$('.main-row .clip');
 await clips[0].click();
-await clips[2].click({ modifiers: ['Shift'] });
+await clips[2].click({ modifiers: ['Control'] });
 let multi = await win.evaluate(() => window.__moa.store.getState().multi.length);
-ok('shift-click selects 2', multi === 2);
+ok('⌘-click selects 2', multi === 2);
 const sel = await win.$$('.clip.selected');
 ok('both highlighted', sel.length === 2);
 // group move: drag first selected clip on the main track (magnetic: order changes, stays gapless)
