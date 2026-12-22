@@ -305,9 +305,11 @@ body.num-dragging, body.num-dragging * { cursor: ew-resize !important; user-sele
 .clip.selected .trim-l { border-radius: 6px 0 0 6px; }
 .clip.selected .trim-r { border-radius: 0 6px 6px 0; }
 .tr-btn {
-  position: absolute; top: 50%; transform: translate(-50%, -50%); width: 20px; height: 20px; padding: 0; z-index: 4;
-  background: #fff; color: #333; border-radius: 5px; opacity: 0.85;
+  /* small, at the top of the cut, so the middle of a clip edge stays free for trimming (like Final Cut) */
+  position: absolute; top: 1px; transform: translateX(-50%); width: 14px; height: 14px; padding: 0; z-index: 4;
+  background: #fff; color: #333; border-radius: 4px; opacity: 0; display: grid; place-items: center;
 }
+.tl-row:hover .tr-btn, .tr-btn.has { opacity: 0.85; }
 .tr-btn.has { background: var(--accent); color: #fff; }
 .tr-btn:hover { opacity: 1; background: #fff; }
 .playhead { position: absolute; top: 0; width: 2px; background: #fff; z-index: 6; pointer-events: none; transform: translateX(-1px); }

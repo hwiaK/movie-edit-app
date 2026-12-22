@@ -8,7 +8,7 @@ import { AnimProp, Clip, MaskSpec, Project } from '../model/types';
 import {
   ANIMATIONS_IN, ANIMATIONS_OUT, ASPECTS, EFFECTS, FILTER_PRESETS, TEXT_PRESETS, TRANSITIONS, defaultFilter,
 } from '../model/defaults';
-import { closeGaps, findClip, maxDuration, mediaOf, prevAdjacent, resolveOverlaps, setSpeed } from '../model/ops';
+import { closeGaps, findClip, maxDuration, mediaOf, prevAdjacent, resolveOverlaps, setSpeed, followMain } from '../model/ops';
 import { copyAttributes, openPasteAttributes } from '../lib/attributes';
 import { propValue, transitionDefaultDir } from '../render/compositor';
 import {
@@ -561,7 +561,7 @@ function SpeedCurves({ clip, project }: { clip: Clip; project: Project }) {
 }
 
 function SpeedSection({ clip, project }: { clip: Clip; project: Project }) {
-  const setTo = (v: number) => S().update((p) => { const f = findClip(p, clip.id); if (f) setSpeed(p, f.clip, v); });
+  const setTo = (v: number) => S().update((p) => { const f = findClip(p, clip.id); if (f) { setSpeed(p, f.clip, v); followMain(S().project!, p); } });
   if (clip.curve) return <section><SpeedCurves clip={clip} project={project} /></section>;
   return (
     <section>

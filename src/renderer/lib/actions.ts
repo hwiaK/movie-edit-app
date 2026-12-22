@@ -3,7 +3,7 @@ import { useStore } from '../model/store';
 import { AnimProp, BoardData, Clip, Media, Project } from '../model/types';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
 import {
-  addTrack, clipForMedia, closeGaps, findClip, freeTrack, mediaOf, prevAdjacent, removeClip, resolveOverlaps, splitClip, trackEnd, trackFor,
+  addTrack, clipForMedia, closeGaps, findClip, followMain, freeTrack, mediaOf, prevAdjacent, removeClip, resolveOverlaps, splitClip, trackEnd, trackFor,
 } from '../model/ops';
 import { uid } from './util';
 import { importFiles } from './mediaImport';
@@ -59,9 +59,12 @@ export function addMediaToTimeline(m: Media, at?: number, trackId?: string, newO
       } else if (hit) start = want - hit.start < hit.duration / 2 ? hit.start : hit.start + hit.duration;
       else start = Math.min(want, trackEnd(main));
       c.start = start;
-      main.clips.push(c);
+      // before a clip that starts at the same spot (the right half of a split), like Final Cut's insert
+      const at0 = main.clips.findIndex((x) => x.start >= c.start - 1e-6);
+      main.clips.splice(at0 < 0 ? main.clips.length : at0, 0, c);
       resolveOverlaps(main, c.id);
       closeGaps(main);
+      followMain(S().project!, p); // titles over the main track move with their picture
     } else {
       c.start = at ?? time;
       target.clips.push(c);
@@ -513,13 +516,14 @@ export function trimToPlayhead(side: 'left' | 'right') {
   }
   if (!f) return S().showToast('재생 위치에 자를 클립이 없어요');
   const id = f.clip.id;
+  const before = project;
   S().update((p) => {
     const ff = findClip(p, id)!;
     const c = ff.clip;
     const isMain = ff.track === p.tracks.find((t) => t.kind === 'video');
     const lt = time - c.start;
     if (side === 'left') {
-      if (c.mediaId) c.in += lt * c.speed;
+      if (c.mediaId || c.compound) c.in += lt * c.speed;
       c.duration -= lt;
       for (const k of Object.keys(c.keyframes) as (keyof Clip['keyframes'])[]) {
         c.keyframes[k] = c.keyframes[k]!.map((x) => ({ ...x, t: x.t - lt })).filter((x) => x.t >= 0);
@@ -534,6 +538,7 @@ export function trimToPlayhead(side: 'left' | 'right') {
       c.duration = lt;
       if (isMain) for (const o of ff.track.clips) if (o !== c && o.start > c.start) o.start -= removed;
     }
+    if (isMain) followMain(before, p);
   });
   if (side === 'left') S().setTime(findClip(S().project!, id)!.clip.start);
 }
@@ -638,9 +643,12 @@ export function editSelectedMedia(mode: 'append' | 'insert' | 'connect' | 'overw
       id = c.id;
       return;
     }
-    main.clips.push(c);
+    // before a clip that starts at the same spot (the right half of a split), like Final Cut's insert
+    const at0 = main.clips.findIndex((x) => x.start >= c.start - 1e-6);
+    main.clips.splice(at0 < 0 ? main.clips.length : at0, 0, c);
     resolveOverlaps(main, c.id);
     closeGaps(main);
+    followMain(S().project!, p); // titles over the main track move with their picture
     id = c.id;
   });
   S().select(id);

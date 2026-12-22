@@ -256,3 +256,78 @@ export function separateOverlaps(tracks: Track[]): Track[] {
   }
   return out;
 }
+
+/**
+ * Final Cut-style connected clips: after the main track changed (trim, move, insert, speed…), clips on the other
+ * tracks follow the main-track picture they sat on. A title over a part that was cut away is shortened or removed;
+ * everything after moves with its clip. `before` is the project before the change; `skip` = clips moved by hand.
+ */
+export function followMain(before: Project, p: Project, skip: Set<string> = new Set()) {
+  const ob = before.tracks.find((t) => t.kind === 'video');
+  const nb = p.tracks.find((t) => t.kind === 'video');
+  if (!ob || !nb || !ob.clips.length) return;
+  const sig = (cs: Clip[]) => cs.map((c) => `${c.id}:${c.start.toFixed(5)}:${c.duration.toFixed(5)}:${c.in.toFixed(5)}:${c.speed}`).join('|');
+  if (sig(ob.clips) === sig(nb.clips)) return;
+  const key = (c: Clip) => (c.compound ? 'c:' + c.compound.ref : c.mediaId ? 'm:' + c.mediaId : 'x:' + c.id);
+  const oldEnd = Math.max(...ob.clips.map((c) => c.start + c.duration));
+  const newEnd = nb.clips.length ? Math.max(...nb.clips.map((c) => c.start + c.duration)) : 0;
+  const E = 1e-6;
+  /** where the old timeline range [a, b) (inside main clip oc) went: new ranges */
+  const mapPart = (oc: Clip, a: number, b: number): [number, number][] => {
+    const s1 = oc.in + (a - oc.start) * oc.speed, s2 = oc.in + (b - oc.start) * oc.speed;
+    // the same clip, also if it was moved off the main track
+    const same = nb.clips.find((c) => c.id === oc.id) ?? p.tracks.flatMap((t) => t.clips).find((c) => c.id === oc.id);
+    const cands = nb.clips.filter((c) => key(c) === key(oc));
+    if (same && !cands.includes(same)) cands.push(same);
+    const out: [number, number][] = [];
+    const used: [number, number][] = [];
+    // the clip itself first; a copy showing the same picture (duplicate) doesn't count twice
+    cands.sort((a, b) => (a.id === oc.id ? -1 : b.id === oc.id ? 1 : a.start - b.start));
+    for (const nc of cands) {
+      const lo = Math.max(s1, nc.in), hi = Math.min(s2, nc.in + nc.duration * nc.speed);
+      if (hi - lo <= E) continue;
+      if (used.some(([u, v]) => Math.min(v, hi) - Math.max(u, lo) > E)) continue;
+      used.push([lo, hi]);
+      out.push([nc.start + (lo - nc.in) / nc.speed, nc.start + (hi - nc.in) / nc.speed]);
+    }
+    return out;
+  };
+  const isMedia = (c: Clip) => !!c.mediaId && !c.text && !c.sticker && !c.board && !c.effect;
+  for (const t of p.tracks) {
+    if (t === nb || t.locked) continue;
+    for (const c of [...t.clips]) {
+      if (skip.has(c.id)) continue;
+      const cs = c.start, ce = c.start + c.duration;
+      const parts: [number, number][] = [];
+      let covered = 0;
+      for (const oc of ob.clips) {
+        const a = Math.max(cs, oc.start), b = Math.min(ce, oc.start + oc.duration);
+        if (b - a <= E) continue;
+        covered += b - a;
+        parts.push(...mapPart(oc, a, b));
+      }
+      if (ce > oldEnd + E) {
+        const a = Math.max(cs, oldEnd);
+        parts.push([a + (newEnd - oldEnd), ce + (newEnd - oldEnd)]);
+        covered += ce - a;
+      }
+      if (covered <= E) continue; // over empty space before/among nothing: leave it
+      if (!parts.length) {
+        t.clips.splice(t.clips.indexOf(c), 1);
+        continue;
+      }
+      parts.sort((x, y) => x[0] - y[0]);
+      const len = parts.reduce((s, [x, y]) => s + (y - x), 0);
+      if (isMedia(c)) {
+        // video/sound on other tracks keep their length; they move with where their start went
+        c.start = Math.max(0, parts[0][0]);
+        continue;
+      }
+      if (len < MIN_CLIP) { t.clips.splice(t.clips.indexOf(c), 1); continue; }
+      c.start = Math.max(0, parts[0][0]);
+      c.duration = Math.abs(len - c.duration) < 1e-4 ? c.duration : len;
+    }
+    sortTrack(t);
+  }
+  cleanupTracks(p);
+}

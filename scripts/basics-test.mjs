@@ -67,7 +67,7 @@ ok('context menu', items.some((t) => t.includes('클립 교체')), items.join(' 
 await win.screenshot({ path: path.join(outDir, 'ctxmenu.png') });
 await win.click('.ctx-menu button:has-text("복제")');
 d = await desc();
-ok('menu duplicate', d.startsWith('video[0.0+6.0 6.0+6.0'), d);
+ok('menu duplicate', d.startsWith('video[0.0+2.5 2.5+2.5'), d);
 await win.evaluate(() => window.__moa.store.getState().undo());
 
 // replace clip media keeps position

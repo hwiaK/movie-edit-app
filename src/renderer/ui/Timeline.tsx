@@ -14,7 +14,7 @@ import { projectDuration, EFFECTS } from '../model/defaults';
 import { STICKERS } from '../model/stickers';
 
 const STICKER_NAME = (id: string) => STICKERS.find((s) => s.id === id)?.name ?? '스티커';
-import { addTrack, cleanupTracks, moveTrackTo, trackAccepts, closeGaps, findClip, freeTrack, maxDuration, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, snap, snapPoints, sortTrack } from '../model/ops';
+import { addTrack, cleanupTracks, moveTrackTo, trackAccepts, closeGaps, findClip, freeTrack, maxDuration, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, followMain, snap, snapPoints, sortTrack } from '../model/ops';
 import { fmtTime } from '../lib/util';
 import { getPeaks, onWaveformReady, PEAKS_PER_SEC } from '../lib/waveform';
 import {
@@ -551,8 +551,15 @@ export function Timeline() {
       window.removeEventListener('pointerup', up);
       setDropRow(null);
       setSnapLine(null);
-      if (moved)
-        update((p) => {
+      if (!moved) return;
+      const before = useStore.getState().past.at(-1);
+      update((p) => {
+        place(p);
+        // titles and captions over the main track move with their picture (Final Cut connected clips)
+        if (before) followMain(before, p, new Set([clip.id]));
+      }, false);
+    };
+    const place = (p: Project) => {
           const f = findClip(p, clip.id);
           if (!f) return;
           const main = p.tracks.find((t) => t.kind === 'video');
@@ -582,7 +589,6 @@ export function Timeline() {
             sortTrack(nt);
             cleanupTracks(p);
           } else resolveOverlaps(f.track, clip.id);
-        }, false);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -606,6 +612,7 @@ export function Timeline() {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       if (!moved) { select(leadId); return; }
+      const before = useStore.getState().past.at(-1);
       update((p) => {
         const main = p.tracks.find((t) => t.kind === 'video');
         const touched = new Set(ids.map((id) => findClip(p, id)?.track).filter(Boolean));
@@ -614,6 +621,7 @@ export function Timeline() {
           if (t === main) closeGaps(t!);
           else for (const id of ids) if (t!.clips.some((c) => c.id === id)) resolveOverlaps(t!, id);
         }
+        if (before) followMain(before, p, new Set(ids));
       }, false);
     };
     window.addEventListener('pointermove', move);
@@ -917,7 +925,7 @@ export function Timeline() {
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={() => { select(c.id); setLeftTab('transition'); }}
                     >
-                      <Icon name="transition" size={11} />
+                      <Icon name="transition" size={9} />
                     </button>
                   ) : null,
                 )}
