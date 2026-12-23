@@ -29,3 +29,7 @@ export const setSavedTextStyles = (list: SavedTextStyle[]) => put('textStyles', 
 export type ClipLook = 'video' | 'half' | 'audio';
 export const clipLook = () => get<ClipLook>('clipLook', 'half');
 export const setClipLook = (v: ClipLook) => { put('clipLook', v); window.dispatchEvent(new Event('moa-clip-look')); };
+
+/** skimming on the timeline (S), on by default like Final Cut */
+export const skimPref = () => get<boolean>('skim', true);
+export const setSkimPref = (b: boolean) => put('skim', b);

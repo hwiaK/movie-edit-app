@@ -14,7 +14,7 @@ import { projectDuration, EFFECTS } from '../model/defaults';
 import { STICKERS } from '../model/stickers';
 
 const STICKER_NAME = (id: string) => STICKERS.find((s) => s.id === id)?.name ?? '스티커';
-import { addTrack, cleanupTracks, moveTrackTo, trackAccepts, closeGaps, findClip, freeTrack, maxDuration, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, followMain, snap, snapPoints, sortTrack } from '../model/ops';
+import { addTrack, cleanupTracks, moveTrackTo, trackAccepts, closeGaps, findClip, freeTrack, maxDuration, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, followMain, positionPlace, shiftVolumeKeys, snap, snapPoints, sortTrack } from '../model/ops';
 import { fmtTime } from '../lib/util';
 import { getPeaks, onWaveformReady, PEAKS_PER_SEC } from '../lib/waveform';
 import {
@@ -27,6 +27,7 @@ import { Icon } from './icons';
 import { photoDuration, clipLook, setClipLook, ClipLook } from '../lib/prefs';
 import { cssFilter, resolveFilter } from '../render/compositor';
 import { previewCanvasRef } from './Preview';
+import { dragLine, levelAt, levelText, MAX_VOLUME, putKey, removeKey } from '../model/volume';
 
 const HEAD_W = 150;
 const RULER_H = 26;
@@ -74,7 +75,7 @@ function Waveform({ media, clip, zoom, height = 40, left = 0 }: { media: Media; 
     for (let x = 0; x < width; x++) {
       const st = clip.in + (x / zoom) * clip.speed;
       const i = Math.floor(st * PEAKS_PER_SEC);
-      const v = (peaks[i] ?? 0) * Math.min(2, clip.volume);
+      const v = (peaks[i] ?? 0) * Math.min(MAX_VOLUME, levelAt(clip, x / zoom));
       const h = Math.max(1, Math.min(1, v) * (height - 4));
       ctx.fillRect(x, height / 2 - h / 2, 1, h);
     }
@@ -182,7 +183,7 @@ function ClipView({
   const kind = clip.text || clip.board ? 'text' : clip.sticker ? 'sticker' : clip.effect ? 'effect' : m?.kind === 'audio' || track.kind === 'audio' ? 'audio' : 'video';
   const kfTimes = useMemo(() => {
     const s = new Set<number>();
-    for (const list of Object.values(clip.keyframes)) list?.forEach((k) => s.add(Math.round(k.t * 100) / 100));
+    for (const [k, list] of Object.entries(clip.keyframes)) if (k !== 'volume') list?.forEach((k) => s.add(Math.round(k.t * 100) / 100));
     return [...s];
   }, [clip.keyframes]);
   const def = clip.compound ? project.compounds?.[clip.compound.ref] : undefined;
@@ -202,7 +203,9 @@ function ClipView({
   const hasWave = kind === 'video' && !!(m?.hasAudio || parts?.snd);
   const picH = Math.max(10, rh - (hasWave ? waveH : 0));
   const inner = def ? def.tracks.flatMap((t) => t.clips).map((c) => project.media.find((x) => x.id === c.mediaId)).find((x) => x?.thumb) : undefined;
-  const label = clip.compound
+  const label = clip.gap
+    ? '빈 공간'
+    : clip.compound
     ? '⧉ ' + (def?.name ?? '묶음')
     : clip.board
     ? '▦ ' + (clip.board.title || BOARD_KINDS.find((k) => k.id === clip.board!.kind)?.name || '자료')
@@ -215,7 +218,7 @@ function ClipView({
         : m?.name ?? '';
   return (
     <div
-      className={`clip clip-${kind} ${clip.compound ? 'clip-compound' : ''} ${clip.disabled ? 'disabled-clip' : ''} ${hasWave ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
+      className={`clip clip-${kind} ${clip.gap ? 'clip-gap' : ''} ${clip.compound ? 'clip-compound' : ''} ${clip.disabled ? 'disabled-clip' : ''} ${hasWave ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
       style={{
         left: HEAD_W + clip.start * zoom,
         width: Math.max(4, clip.duration * zoom),
@@ -248,6 +251,9 @@ function ClipView({
           <span className={`fade-handle ${kind === 'video' ? 'on-wave' : ''}`} style={{ left: Math.min(clip.duration * zoom - 7, clip.duration * zoom - clip.fadeOut * zoom) }} title="끌어서 소리 페이드 아웃" onPointerDown={(e) => dragFade(e, clip, 'out', zoom)} />
         </>
       )}
+      {((kind === 'audio' && m) || hasWave) && !track.locked && clip.duration * zoom > 24 && (
+        <VolumeLine clip={clip} zoom={zoom} height={kind === 'audio' ? Math.min(40, rh) : waveH} onMove={(e) => onPointerDown(e, 'move')} />
+      )}
       {kfTimes.map((t) => (
         <span key={t} className="kf" style={{ left: t * zoom }} />
       ))}
@@ -255,6 +261,110 @@ function ClipView({
       <span className="trim trim-r" onPointerDown={(e) => { e.stopPropagation(); onPointerDown(e, 'right'); }} />
     </div>
   );
+}
+
+/**
+ * the volume line over a clip's sound (Final Cut): drag it up or down, ⌥-click adds a point, points can be dragged and
+ * a double-click removes one. With a range selected (I / O) only that part changes. A sideways drag still moves the clip.
+ */
+function VolumeLine({ clip, zoom, height, onMove }: { clip: Clip; zoom: number; height: number; onMove: (e: React.PointerEvent) => void }) {
+  const tool = useStore((s) => s.tool);
+  const [tip, setTip] = useState<{ x: number; v: number } | null>(null);
+  const ref = useRef<SVGSVGElement>(null);
+  const W = Math.max(1, clip.duration * zoom);
+  const y = (v: number) => 2 + (1 - Math.min(MAX_VOLUME, v) / MAX_VOLUME) * (height - 4);
+  const keys = clip.keyframes.volume ?? [];
+  const shown = keys.filter((k) => k.t >= -1e-6 && k.t <= clip.duration + 1e-6);
+  const pts = [0, ...shown.map((k) => k.t), clip.duration].map((t) => `${(t * zoom).toFixed(1)},${y(levelAt(clip, t)).toFixed(1)}`).join(' ');
+  const live = (fn: (c: Clip) => void) => useStore.getState().update((p) => { const c = findClip(p, clip.id)?.clip; if (c) fn(c); }, false);
+  const now = () => findClip(useStore.getState().project!, clip.id)?.clip ?? clip;
+
+  const track = (e: React.PointerEvent, start: () => void, step: (dx: number, dy: number) => void, click?: () => void, sideways?: () => void) => {
+    e.stopPropagation();
+    e.preventDefault();
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const x0 = e.clientX, y0 = e.clientY;
+    let on = false;
+    const stop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setTip(null);
+    };
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - x0, dy = ev.clientY - y0;
+      if (!on) {
+        if (Math.hypot(dx, dy) < 3) return;
+        if (sideways && Math.abs(dx) > Math.abs(dy)) { stop(); return sideways(); }
+        on = true;
+        useStore.getState().checkpoint();
+        start();
+      }
+      step(dx, dy);
+    };
+    const up = () => { stop(); if (!on) click?.(); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  // 100 px of mouse travel = the whole scale, finer than the small line itself
+  const level = (dy: number) => (-dy / 100) * MAX_VOLUME;
+
+  const onLine = (e: React.PointerEvent) => {
+    if (e.button !== 0 || tool !== 'select' || e.metaKey || e.ctrlKey || e.shiftKey) return; // the clip handles it
+    const lt = Math.max(0, Math.min(clip.duration, (e.clientX - ref.current!.getBoundingClientRect().left) / zoom));
+    const alt = e.altKey;
+    const st = useStore.getState();
+    st.select(clip.id);
+    const r = st.range;
+    const a = r ? Math.max(0, r.a - clip.start) : 0, b = r ? Math.min(clip.duration, r.b - clip.start) : 0;
+    const range = r && b - a > 0.05 && lt >= a && lt <= b ? { a, b } : null;
+    const from = structuredClone(clip);
+    track(e, () => {}, (_dx, dy) => {
+      live((c) => dragLine(c, from, lt, level(dy), range));
+      setTip({ x: lt * zoom, v: levelAt(now(), lt) });
+    }, () => {
+      if (alt) useStore.getState().update((p) => { const c = findClip(p, clip.id)?.clip; if (c) putKey(c, lt); });
+    }, () => onMove(e));
+  };
+  const onKey = (e: React.PointerEvent, t0: number) => {
+    if (e.button !== 0) return;
+    const from = structuredClone(clip);
+    const i = from.keyframes.volume!.findIndex((k) => k.t === t0);
+    const lo = from.keyframes.volume![i - 1]?.t ?? -Infinity, hi = from.keyframes.volume![i + 1]?.t ?? Infinity;
+    const v0 = levelAt(from, t0);
+    track(e, () => useStore.getState().select(clip.id), (dx, dy) => {
+      const t = Math.max(0, lo + 0.02, Math.min(clip.duration, hi - 0.02, t0 + (Math.abs(dx) < 4 ? 0 : dx / zoom)));
+      const v = Math.max(0, Math.min(MAX_VOLUME, v0 + level(dy)));
+      live((c) => { const k = c.keyframes.volume?.[i]; if (k) { k.t = t; k.v = v / c.volume; } });
+      setTip({ x: t * zoom, v });
+    });
+  };
+  return (
+    <div className="vol-area" style={{ height }}>
+      <svg ref={ref} width={W} height={height} className="vol-svg">
+        <polyline className="vol-line" points={pts} />
+        <polyline className="vol-hit" points={pts} onPointerDown={onLine}>
+          <title>{`볼륨 ${levelText(clip.volume)}\n위아래로 끌면 크기 조절, ⌥ 클릭하면 점 추가`}</title>
+        </polyline>
+      </svg>
+      {shown.map((k) => (
+        <span
+          key={k.t} className="vol-key" style={{ left: k.t * zoom, top: y(clip.volume * k.v) }}
+          title="끌어서 옮기기 · 두 번 클릭하면 지우기"
+          onPointerDown={(e) => onKey(e, k.t)}
+          onDoubleClick={(e) => { e.stopPropagation(); useStore.getState().update((p) => { const c = findClip(p, clip.id)?.clip; if (c) removeKey(c, k.t); }); }}
+        />
+      ))}
+      {tip && <span className="vol-tip" style={{ left: Math.max(0, Math.min(W - 90, tip.x)) }}>{levelText(tip.v)}</span>}
+    </div>
+  );
+}
+
+/** the skimmer: a thin red line under the mouse (Final Cut), orange when it snaps to a cut */
+function Skimmer({ zoom, height }: { zoom: number; height: number }) {
+  const skim = useStore((s) => s.skim);
+  const snapped = useStore((s) => s.skim !== null && s.snapOn && snapPoints(s.project!, null, s.time).some((x) => Math.abs(x - s.skim!) < 1e-6));
+  if (skim === null) return null;
+  return <div className={`skimmer ${snapped ? 'snapped' : ''}`} style={{ left: HEAD_W + skim * zoom, height }} />;
 }
 
 /** range selection (I / O / X), drawn over every track like Final Cut's yellow range */
@@ -305,6 +415,7 @@ export function Timeline() {
   const selectedId = useStore((s) => s.selectedId);
   const multi = useStore((s) => s.multi);
   const nest = useStore((s) => s.nest);
+  const skimOn = useStore((s) => s.skimOn);
   const rootName = '프로젝트';
   const [menu, setMenu] = useState<{ x: number; y: number; clipId: string | null } | null>(null);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
@@ -456,6 +567,35 @@ export function Timeline() {
     return Math.round(t * s.project!.fps) / s.project!.fps;
   };
 
+  /** skimming: shows the moment under the mouse without moving the playhead */
+  const skimX = useRef<number | null>(null);
+  const skimTo = (clientX: number | null) => {
+    skimX.current = clientX;
+    const s = useStore.getState();
+    const x = clientX === null ? -1 : clientX - scrollRef.current!.getBoundingClientRect().left;
+    if (clientX === null || !s.skimOn || s.playing || x < HEAD_W || tool === 'zoom' || tool === 'hand') return s.setSkim(null);
+    let t = timeAt(clientX);
+    const end = projectDuration(s.project!);
+    if (t > end) return s.setSkim(null);
+    const sn = snapOn ? snap(t, snapPoints(s.project!, null, s.time), 5 / zoom) : t;
+    t = sn !== t ? sn : Math.floor(t * s.project!.fps) / s.project!.fps;
+    s.setSkim(Math.max(0, Math.min(end - 0.5 / s.project!.fps, t)));
+  };
+
+  const setTrimView = useStore((s) => s.setTrimView);
+  /** two pictures at the cut while an edge of a picture clip is trimmed */
+  const showTrim = (id: string, side: 'left' | 'right', leftId: string | undefined, rightId: string | undefined, diff: number) => {
+    const p = useStore.getState().project!;
+    const pic = (c: Clip | undefined | null) => (c && (c.compound || (c.mediaId && p.media.find((m) => m.id === c.mediaId)?.kind !== 'audio') || c.gap) ? c : null);
+    if (!pic(findClip(p, id)?.clip) || findClip(p, id)!.track.kind === 'audio') return;
+    const L = pic(findClip(p, side === 'right' ? id : leftId ?? null)?.clip), R = pic(findClip(p, side === 'left' ? id : rightId ?? null)?.clip);
+    const f = Math.round(diff * p.fps);
+    setTrimView({
+      left: L && { clip: L, edge: 'last', label: '앞 클립 마지막 장면' }, right: R && { clip: R, edge: 'first', label: '뒤 클립 첫 장면' },
+      note: `${f > 0 ? '+' : ''}${f}프레임 (${f > 0 ? '+' : ''}${diff.toFixed(2)}초)`,
+    });
+  };
+
   /** Shift-click like Final Cut: everything from the last picked clip to this one (on the tracks in between) */
   const selectRange = (id: string) => {
     const s = useStore.getState();
@@ -506,6 +646,10 @@ export function Timeline() {
     // dragging one clip of a multi-selection moves the whole group in time
     const group = mode === 'move' ? useStore.getState().multi.filter((id) => id !== clip.id) : [];
     if (group.length) return moveGroup(e, clip.id, group);
+    if (clip.gap && mode === 'move') return; // empty space can be selected, trimmed and deleted, not moved
+    const place0 = track.clips.findIndex((c) => c.id === clip.id);
+    const touch = (o: Clip | undefined, cut: number, end: boolean) => (o && Math.abs((end ? o.start + o.duration : o.start) - cut) < 1e-3 ? o.id : undefined);
+    const beforeId = touch(track.clips[place0 - 1], clip.start, true), afterId = touch(track.clips[place0 + 1], clip.start + clip.duration, false);
     const x0 = e.clientX;
     const copyDrag = mode === 'move' && e.altKey;
     const copyId = 'c_' + Math.random().toString(36).slice(2, 12);
@@ -569,12 +713,13 @@ export function Timeline() {
         } else if (mode === 'left') {
           let ns = orig.start + dt;
           if (snapOn) { const sn = snap(ns, pts, thr); if (sn !== ns) guide = sn; ns = sn; }
+          const inBefore = c.in;
           const media = !!c.compound || (!!c.mediaId && p.media.find((m) => m.id === c.mediaId)?.kind !== 'image');
           const minStart = media ? orig.start - orig.in / c.speed : 0;
           ns = Math.max(Math.max(0, minStart), Math.min(ns, orig.start + orig.dur - MIN_CLIP));
           c.start = ns;
           c.duration = orig.dur - (ns - orig.start);
-          if (media) c.in = orig.in + (ns - orig.start) * c.speed;
+          if (media) { c.in = orig.in + (ns - orig.start) * c.speed; shiftVolumeKeys(c, (c.in - inBefore) / c.speed); }
         } else {
           let ne = orig.start + orig.dur + dt;
           if (snapOn) { const sn = snap(ne, pts, thr); if (sn !== ne) guide = sn; ne = sn; }
@@ -582,14 +727,24 @@ export function Timeline() {
         }
       }, false);
       setSnapLine(guide);
+      if (mode !== 'move') {
+        const c = findClip(useStore.getState().project!, clip.id)?.clip;
+        if (c) showTrim(clip.id, mode, beforeId, afterId, mode === 'left' ? c.start - orig.start : c.duration - orig.dur);
+      }
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       setDropRow(null);
       setSnapLine(null);
+      setTrimView(null);
       if (!moved) return;
       const before = useStore.getState().past.at(-1);
+      if (tool === 'position' && before && !toNewTrack && !copyDrag) {
+        // position tool: nothing else moves; what is under the clip is overwritten and its old place stays empty
+        update((p) => positionPlace(before, p, [clip.id], mode === 'move'), false);
+        return;
+      }
       update((p) => {
         place(p);
         if (copyDrag) {
@@ -659,14 +814,16 @@ export function Timeline() {
         L.duration = L0.duration + d;
         R.start = R0.start + d;
         R.duration = R0.duration - d;
-        if (R.mediaId || R.compound) R.in = R0.in + d * R.speed;
+        if (R.mediaId || R.compound) { shiftVolumeKeys(R, d - (R.in - R0.in) / R.speed); R.in = R0.in + d * R.speed; }
       }, false);
+      showTrim(leftId, 'right', undefined, rightId, d);
       setSnapLine(L0.start + L0.duration + d);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       setSnapLine(null);
+      setTrimView(null);
       if (moved) useStore.getState().showToast('롤 편집: 두 클립 사이 컷을 옮겼어요');
     };
     window.addEventListener('pointermove', move);
@@ -686,11 +843,15 @@ export function Timeline() {
       if (!moved && Math.abs(ev.clientX - x0) < 3) return;
       if (!moved) { checkpoint(); moved = true; }
       const v = Math.max(0, Math.min(maxIn, c0.in - ((ev.clientX - x0) / zoom) * c0.speed));
-      update((p) => { const c = findClip(p, id)?.clip; if (c) c.in = v; }, false);
+      update((p) => { const c = findClip(p, id)?.clip; if (c) { shiftVolumeKeys(c, (v - c.in) / c.speed); c.in = v; } }, false);
+      const c = findClip(useStore.getState().project!, id)?.clip;
+      const d = (v - c0.in) / c0.speed;
+      if (c && p0.tracks.find((t) => t.clips.some((x) => x.id === id))?.kind !== 'audio') setTrimView({ left: { clip: c, edge: 'first', label: '첫 장면' }, right: { clip: c, edge: 'last', label: '마지막 장면' }, note: `${d > 0 ? '+' : ''}${Math.round(d * p0.fps)}프레임 (${d > 0 ? '+' : ''}${d.toFixed(2)}초)` });
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      setTrimView(null);
       if (moved) useStore.getState().showToast('슬립: 클립 안의 보이는 부분을 옮겼어요');
     };
     window.addEventListener('pointermove', move);
@@ -716,6 +877,7 @@ export function Timeline() {
       window.removeEventListener('pointerup', up);
       if (!moved) { select(leadId); return; }
       const before = useStore.getState().past.at(-1);
+      if (tool === 'position' && before) { update((p) => positionPlace(before, p, ids.filter((id) => !findClip(p, id)?.track.locked), true), false); return; }
       update((p) => {
         const main = p.tracks.find((t) => t.kind === 'video');
         const touched = new Set(ids.map((id) => findClip(p, id)?.track).filter(Boolean));
@@ -907,6 +1069,7 @@ export function Timeline() {
         <div className="tool-pick">
           <button className={tool === 'select' ? 'on' : ''} title="선택 도구 (A)" onClick={() => setTool('select')}>↖ 선택</button>
           <button className={tool === 'trim' ? 'on' : ''} title="트리밍 도구 (T): 두 클립 사이 컷을 끌면 롤 편집, 클립 가운데를 끌면 슬립 (보이는 부분만 바뀜)" onClick={() => setTool('trim')}>][ 트리밍</button>
+          <button className={tool === 'position' ? 'on' : ''} title="위치 도구 (P): 다른 클립을 밀지 않고 원하는 자리에 놓아요. 원래 자리는 빈 공간으로 남아요" onClick={() => setTool('position')}><Icon name="position" size={14} /> 위치</button>
           <button className={tool === 'blade' ? 'on' : ''} title="자르기 도구 (B): 클립을 누른 곳에서 잘라요" onClick={() => setTool('blade')}><Icon name="blade" size={15} /> 자르기</button>
           <button className={tool === 'zoom' ? 'on' : ''} title="확대 도구 (Z), ⌥ 누르고 클릭하면 축소" onClick={() => setTool('zoom')}><Icon name="zoomIn" size={14} /></button>
           <button className={tool === 'hand' ? 'on' : ''} title="손 도구 (H)" onClick={() => setTool('hand')}>✋</button>
@@ -920,9 +1083,9 @@ export function Timeline() {
         <ShortsButton />
         {selMedia?.kind === 'video' && sel?.track.kind === 'video' && (
           <>
-            <button className="tool-btn" title="현재 화면 멈추기" onClick={() => freezeFrame(previewCanvasRef.current)}><Icon name="freeze" /> 정지 화면</button>
-            <button className="tool-btn" title="거꾸로 재생" onClick={() => reverseClip(sel!.clip.id)}><Icon name="reverse" /> 거꾸로</button>
-            {selMedia.hasAudio && <button className="tool-btn" title="소리 분리" onClick={() => detachAudio(sel!.clip.id)}><Icon name="detach" /> 소리 분리</button>}
+            <button className="tool-btn ctx" title="현재 화면 멈추기" onClick={() => freezeFrame(previewCanvasRef.current)}><Icon name="freeze" /> 정지 화면</button>
+            <button className="tool-btn ctx" title="거꾸로 재생" onClick={() => reverseClip(sel!.clip.id)}><Icon name="reverse" /> 거꾸로</button>
+            {selMedia.hasAudio && <button className="tool-btn ctx" title="소리 분리" onClick={() => detachAudio(sel!.clip.id)}><Icon name="detach" /> 소리 분리</button>}
           </>
         )}
         <span className="grow" />
@@ -931,6 +1094,7 @@ export function Timeline() {
           <option value="half">반반</option>
           <option value="audio">소리 파형 크게</option>
         </select>
+        <button className={`icon-btn ${skimOn ? 'on' : ''}`} title="훑어보기 (S): 마우스를 클립 위로 움직이면 그 장면이 바로 보여요" onClick={() => useStore.getState().setSkimOn(!skimOn)}><Icon name="skim" /></button>
         <button className={`icon-btn ${snapOn ? 'on' : ''}`} title="자석 (N)" onClick={() => setSnapOn(!snapOn)}><Icon name="magnet" /></button>
         <button className="icon-btn" title="축소 (Ctrl/⌘ -)" onClick={() => setZoom(zoom / 1.4)}><Icon name="zoomOut" /></button>
         <input className="zoom" type="range" min={Math.log(4)} max={Math.log(600)} step={0.01} value={Math.log(zoom)} onChange={(e) => setZoom(Math.exp(+e.target.value))} />
@@ -955,8 +1119,9 @@ export function Timeline() {
           if ((e.target as HTMLElement).closest('.clip,.tr-btn,.ruler,button,input,.ctx-menu,.track-resize,.track-name,.track-head.draggable')) return;
           onEmptyDown(e);
         }}
-        onPointerMove={(e) => setBladeX(tool === 'blade' ? bladeTime(e.clientX) : null)}
-        onPointerLeave={() => setBladeX(null)}
+        onPointerMove={(e) => { setBladeX(tool === 'blade' ? bladeTime(e.clientX) : null); skimTo(e.buttons || menu ? null : e.clientX); }}
+        onPointerLeave={() => { setBladeX(null); skimTo(null); }}
+        onScroll={() => { if (skimX.current !== null) skimTo(skimX.current); }}
         onPointerDownCapture={(e) => {
           if (tool === 'hand' && !(e.target as HTMLElement).closest('.track-head,.ruler')) { e.stopPropagation(); panFrom(e); }
           else if (tool === 'zoom' && !(e.target as HTMLElement).closest('.track-head,.ruler')) { e.stopPropagation(); zoomAt(e.clientX, e.altKey); }
@@ -1050,6 +1215,7 @@ export function Timeline() {
           </div>
           <RangeBox zoom={zoom} height={totalH} />
           <Playhead zoom={zoom} height={totalH} />
+          <Skimmer zoom={zoom} height={totalH} />
           {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.clipId)} onClose={() => setMenu(null)} />}
           {marquee && (
             <div className="marquee" style={{ left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1), width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0) }} />

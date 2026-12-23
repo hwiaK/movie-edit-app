@@ -53,6 +53,8 @@ const P: Record<string, React.ReactNode> = {
   sparkle: <><path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z" /></>,
   check: <path d="M5 12l5 5 9-10" />,
   fullscreen: <><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></>,
+  position: <><rect x="9" y="4" width="6" height="7" rx="1" fill="currentColor" /><path d="M3 16h18M3 13v6M21 13v6M12 13v6" /></>,
+  skim: <><path d="M12 3v18" /><path d="M7 8l-4 4 4 4M17 8l4 4-4 4" /></>,
   record: <circle cx="12" cy="12" r="6" fill="currentColor" />,
 };
 

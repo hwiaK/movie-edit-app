@@ -147,7 +147,7 @@ export function openCompound(clipId: string) {
   if (!mainOf(inner)) inner.tracks.unshift(makeTrack('video', '메인'));
   const uses = allClips(p).filter((x) => x.compound?.ref === def.id).length;
   useStore.setState({
-    project: inner, past: [], future: [], selectedId: null, multi: [], playing: false,
+    project: inner, past: [], future: [], selectedId: null, multi: [], playing: false, skim: null,
     time: Math.max(0, Math.min(s.time - c.start + c.in, def.length)),
     nest: [...s.nest, def.name],
   });
@@ -202,7 +202,7 @@ export function closeCompound() {
     past: changed ? [...level.past, level.parent] : level.past,
     future: changed ? [] : level.future,
     dirty: s.dirty || changed,
-    selectedId: f ? level.clipId : null, multi: [], playing: false,
+    selectedId: f ? level.clipId : null, multi: [], playing: false, skim: null,
     time: level.time,
     nest: s.nest.slice(0, -1),
   });

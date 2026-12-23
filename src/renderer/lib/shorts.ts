@@ -118,7 +118,7 @@ export function shortProject(p: Project, a: number, b: number, title: string, op
       if (cut > 0) { k.fadeIn = 0; k.transition = undefined; k.animIn = undefined; }
       if (ce > b) { k.fadeOut = 0; k.animOut = undefined; }
       for (const key of Object.keys(k.keyframes) as (keyof Clip['keyframes'])[]) {
-        k.keyframes[key] = (k.keyframes[key] ?? []).map((f) => ({ ...f, t: f.t - cut })).filter((f) => f.t >= -0.001 && f.t <= k.duration + 0.001);
+        k.keyframes[key] = (k.keyframes[key] ?? []).map((f) => ({ ...f, t: f.t - cut })).filter((f) => key === 'volume' || (f.t >= -0.001 && f.t <= k.duration + 0.001));
       }
       if (k.mediaId && !k.text && !k.sticker && opt.fill && t.kind === 'video') k.fit = 'fill';
       if (k.text?.isCaption) { k.transform.y = 0.72; k.text.size = Math.round(k.text.size * 1.15); }

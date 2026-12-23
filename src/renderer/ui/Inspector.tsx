@@ -4,6 +4,7 @@ import { clearMarkers, cutAtBeats, findBeats, fitClipsToBeats } from '../lib/bea
 import React, { useEffect, useRef, useState } from 'react';
 import { loadSegmenter, onSegmenterReady, segmenterReady } from '../lib/segment';
 import { useStore } from '../model/store';
+import { levelAt, MAX_VOLUME, putKey, removeKey } from '../model/volume';
 import { AnimProp, Clip, MaskSpec, Project } from '../model/types';
 import {
   ANIMATIONS_IN, ANIMATIONS_OUT, ASPECTS, EFFECTS, FILTER_PRESETS, TEXT_PRESETS, TRANSITIONS, defaultFilter,
@@ -202,7 +203,7 @@ function TransformSection({ clip, project, time }: { clip: Clip; project: Projec
       <div className="btn-row">
         <button onClick={() => edit(clip.id, (c) => { c.flipH = !c.flipH; }, false)}>좌우 반전</button>
         <button onClick={() => edit(clip.id, (c) => { c.flipV = !c.flipV; }, false)}>상하 반전</button>
-        <button onClick={() => edit(clip.id, (c) => { c.transform = { x: 0.5, y: 0.5, scale: 1, rotation: 0, opacity: 1 }; c.keyframes = {}; }, false)}>초기화</button>
+        <button onClick={() => edit(clip.id, (c) => { c.transform = { x: 0.5, y: 0.5, scale: 1, rotation: 0, opacity: 1 }; c.keyframes = c.keyframes.volume ? { volume: c.keyframes.volume } : {}; }, false)}>초기화</button>
       </div>
       {isMedia && (
         <>
@@ -473,12 +474,25 @@ function BoardStyleSection({ clip }: { clip: Clip }) {
   );
 }
 
-function AudioSection({ clip, project }: { clip: Clip; project: Project }) {
+function AudioSection({ clip, project, time }: { clip: Clip; project: Project; time: number }) {
   const m = mediaOf(project, clip);
+  const inside = time >= clip.start && time <= clip.start + clip.duration;
+  const lt = Math.min(clip.duration, Math.max(0, time - clip.start));
+  const keys = clip.keyframes.volume;
+  const here = inside ? keys?.find((k) => Math.abs(k.t - lt) < 1 / project.fps) : undefined;
   if (!m || !(m.hasAudio || m.kind === 'audio')) return <p className="muted">이 클립에는 소리가 없어요.</p>;
   return (
     <section>
-      <Slider label="볼륨" value={clip.volume} min={0} max={2} onChange={(v) => edit(clip.id, (c) => { c.volume = v; })} unit={U.pct} />
+      <Slider
+        label="볼륨" value={Math.min(MAX_VOLUME, levelAt(clip, lt))} min={0} max={MAX_VOLUME} unit={U.pct}
+        onChange={(v) => edit(clip.id, (c, p) => { if (c.keyframes.volume) putKey(c, lt, v, 1 / p.fps); else c.volume = v; })}
+        kf={{
+          active: !!here, has: !!keys?.length,
+          onToggle: () => (inside ? edit(clip.id, (c) => { if (here) removeKey(c, here.t); else putKey(c, lt); }, false) : S().showToast('재생 위치를 이 클립 안으로 옮겨주세요')),
+        }}
+      />
+      <p className="hint">타임라인에서 소리 위의 노란 선을 위아래로 끌어도 돼요. ⌥ 누르고 선을 클릭하면 점이 생겨서 중간부터 크기를 바꿀 수 있어요.</p>
+      {!!keys?.length && <div className="btn-row"><button onClick={() => edit(clip.id, (c) => { delete c.keyframes.volume; }, false)}>볼륨 점 모두 지우기</button></div>}
       <Slider label="페이드 인" value={clip.fadeIn} min={0} max={Math.min(5, clip.duration / 2)} step={0.1} onChange={(v) => edit(clip.id, (c) => { c.fadeIn = v; })} unit={U.sec} />
       <Slider label="페이드 아웃" value={clip.fadeOut} min={0} max={Math.min(5, clip.duration / 2)} step={0.1} onChange={(v) => edit(clip.id, (c) => { c.fadeOut = v; })} unit={U.sec} />
       <div className="btn-row">
@@ -804,15 +818,15 @@ function ProjectSection({ project }: { project: Project }) {
         <h4>단축키</h4>
         <p className="hint">파이널컷 프로와 같은 키예요. 윈도우에서는 ⌘ 대신 Ctrl, ⌃ 대신 Alt를 써요.</p>
         <ul>
-          <li><b>도구</b> <kbd>A</kbd> 선택 · <kbd>T</kbd> 트리밍 · <kbd>B</kbd> 자르기 · <kbd>Z</kbd> 확대 · <kbd>H</kbd> 손</li>
+          <li><b>도구</b> <kbd>A</kbd> 선택 · <kbd>T</kbd> 트리밍 · <kbd>P</kbd> 위치 (밀지 않고 놓기) · <kbd>B</kbd> 자르기 · <kbd>Z</kbd> 확대 · <kbd>H</kbd> 손</li>
           <li><b>재생</b> <kbd>Space</kbd> · <kbd>J</kbd><kbd>K</kbd><kbd>L</kbd> (L 여러 번 = 빠르게) · <kbd>/</kbd> 선택 클립 재생</li>
           <li><b>이동</b> <kbd>←</kbd><kbd>→</kbd> 1프레임 (<kbd>⇧</kbd> 10) · <kbd>↑</kbd><kbd>↓</kbd> 이전/다음 편집점 · <kbd>Home</kbd><kbd>End</kbd></li>
           <li><b>자르기</b> <kbd>⌘B</kbd> 재생 위치 · <kbd>⇧⌘B</kbd> 모든 트랙 · <kbd>⌥[</kbd><kbd>⌥]</kbd> 앞/뒤 잘라내기</li>
           <li><b>넣기</b> (왼쪽 미디어 선택 후) <kbd>E</kbd> 뒤에 붙이기 · <kbd>W</kbd> 끼워넣기 · <kbd>Q</kbd> 위에 겹치기 · <kbd>D</kbd> 덮어쓰기</li>
-          <li><b>클립</b> <kbd>V</kbd> 끄기/켜기 · <kbd>Delete</kbd> 삭제 · <kbd>⇧Delete</kbd> 빈자리 남기고 삭제 · <kbd>,</kbd><kbd>.</kbd> 1프레임 밀기</li>
+          <li><b>클립</b> <kbd>V</kbd> 끄기/켜기 · <kbd>Delete</kbd> 삭제 · <kbd>⇧Delete</kbd> 빈자리 남기고 삭제 · <kbd>,</kbd><kbd>.</kbd> 1프레임 밀기 (메인은 앞뒤 클립이 맞춰져요)</li>
           <li><b>편집</b> <kbd>⌘Z</kbd> · <kbd>⇧⌘Z</kbd> · <kbd>⌘X</kbd><kbd>⌘C</kbd><kbd>⌘V</kbd> · <kbd>⌘D</kbd> 복제</li>
           <li><b>기타</b> <kbd>⌘T</kbd> 디졸브 · <kbd>⌃T</kbd> 제목 · <kbd>⌃⇧T</kbd> 하단 자막 · <kbd>⌥F</kbd> 정지 화면 · <kbd>⌃=</kbd><kbd>⌃-</kbd> 볼륨</li>
-          <li><b>보기</b> <kbd>⌘=</kbd><kbd>⌘-</kbd> 확대/축소 · <kbd>⇧Z</kbd> 전체 · <kbd>N</kbd> 스냅 · <kbd>⇧⌘F</kbd> 전체 화면</li>
+          <li><b>보기</b> <kbd>⌘=</kbd><kbd>⌘-</kbd> 확대/축소 · <kbd>⇧Z</kbd> 전체 · <kbd>N</kbd> 스냅 · <kbd>S</kbd> 훑어보기 · <kbd>⇧⌘F</kbd> 전체 화면</li>
           <li><b>파일</b> <kbd>⌘I</kbd> 가져오기 · <kbd>⌘E</kbd> 내보내기 · <kbd>⌘S</kbd> 저장</li>
         </ul>
       </div>
@@ -831,7 +845,7 @@ function DurationBox({ clip, project }: { clip: Clip; project: Project }) {
         const f = findClip(p, clip.id);
         if (!f) return;
         f.clip.duration = v;
-        if (f.track === p.tracks.find((t) => t.kind === 'video')) closeGaps(f.track);
+        if (f.track === p.tracks.find((t) => t.kind === 'video')) { closeGaps(f.track); followMain(S().project!, p); }
         else resolveOverlaps(f.track, clip.id);
       }, false)} />
     </span>
@@ -850,6 +864,14 @@ export function Inspector() {
   const attrSource = useStore((s) => s.attrSource);
   const f = findClip(project, selectedId);
   if (!f) return <div className="inspector"><ProjectSection project={project} /></div>;
+  if (f.clip.gap) {
+    return (
+      <div className="inspector">
+        <div className="insp-head"><h3>빈 공간</h3><DurationBox clip={f.clip} project={project} /></div>
+        <p className="hint">위치 도구(P)로 만든 빈자리예요. 지우면(⌫) 뒤 클립이 당겨져요.</p>
+      </div>
+    );
+  }
   const c = f.clip;
   const m = mediaOf(project, c);
   const tabs: { id: Tab; name: string }[] = [];
@@ -886,7 +908,7 @@ export function Inspector() {
         {active === 'text' && <TextSection clip={c} />}
         {active === 'board' && <BoardDataEditor clip={c} />}
         {active === 'boardStyle' && <BoardStyleSection clip={c} />}
-        {active === 'audio' && <AudioSection clip={c} project={project} />}
+        {active === 'audio' && <AudioSection clip={c} project={project} time={time} />}
         {active === 'speed' && <SpeedSection clip={c} project={project} />}
         {active === 'anim' && <AnimSection clip={c} />}
         {active === 'filter' && <FilterSection clip={c} project={project} />}

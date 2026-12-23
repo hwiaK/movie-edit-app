@@ -153,7 +153,9 @@ export interface Clip {
   flipV: boolean;
   crop: { l: number; t: number; r: number; b: number };
   filter: FilterSettings;
-  keyframes: Partial<Record<AnimProp, Keyframe[]>>;
+  /** `volume`: points on the clip's volume line, as a multiplier of `volume` (they stay with the sound when the clip
+   *  is trimmed, so some may lie outside the clip) */
+  keyframes: Partial<Record<AnimProp | 'volume', Keyframe[]>>;
   transition?: AnimSpec;
   animIn?: AnimSpec;
   animOut?: AnimSpec;
@@ -161,6 +163,8 @@ export interface Clip {
   /** compound clip (Final Cut ⌥G): shows part of a compound (project.compounds[ref]) from `in` for `duration`
    *  seconds (speed is always 1). Several clips can show the same compound, like Final Cut. */
   compound?: { ref: string };
+  /** empty space on the magnetic main track (Final Cut's gap clip): nothing is shown or heard */
+  gap?: boolean;
   sticker?: StickerData;
   board?: BoardData;
   effect?: EffectSpec;

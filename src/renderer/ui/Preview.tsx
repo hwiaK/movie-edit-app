@@ -10,6 +10,7 @@ import { findClip } from '../model/ops';
 import { fmtTime } from '../lib/util';
 import { setAnimProp } from '../lib/actions';
 import { Icon } from './icons';
+import { TrimView } from './TrimView';
 import { propValue } from '../render/compositor';
 
 export const previewCanvasRef: { current: HTMLCanvasElement | null } = { current: null };
@@ -88,9 +89,12 @@ export function Preview() {
       const c = canvasRef.current;
       if (!s.project || !c) return;
       const ctx = c.getContext('2d')!;
-      src.sync(flatten(s.project), s.time, s.playing, s.playRate);
+      // skimming shows the moment under the mouse; the playhead stays where it is
+      const skimming = !s.playing && s.skim !== null;
+      const t = skimming ? s.skim! : s.time;
+      src.sync(flatten(s.project), t, s.playing, s.playRate, skimming ? { keep: s.time } : undefined);
       boxesRef.current.clear();
-      renderFrame(ctx, s.project, s.time, src, { boxes: boxesRef.current });
+      renderFrame(ctx, s.project, t, src, { boxes: boxesRef.current });
       const b = s.selectedId ? boxesRef.current.get(s.selectedId) ?? null : null;
       setBox((old) => (old && b && old.cx === b.cx && old.cy === b.cy && old.w === b.w && old.h === b.h && old.rotation === b.rotation ? old : b));
     };
@@ -108,7 +112,7 @@ export function Preview() {
         clock.base = performance.now();
         clock.t0 = s.time;
       }
-      if (s.project !== prev.project || s.time !== prev.time || s.selectedId !== prev.selectedId || s.playing !== prev.playing) request();
+      if (s.project !== prev.project || s.time !== prev.time || s.skim !== prev.skim || s.selectedId !== prev.selectedId || s.playing !== prev.playing) request();
     });
     request();
     // web fonts load lazily: redraw once a font used by a text clip has arrived
@@ -233,6 +237,7 @@ export function Preview() {
   };
 
   const time = useStore((s) => s.time);
+  const skim = useStore((s) => s.skim);
   const dur = projectDuration(project);
   const setPlaying = useStore((s) => s.setPlaying);
   const setTime = useStore((s) => s.setTime);
@@ -240,6 +245,7 @@ export function Preview() {
   return (
     <div className={`preview ${useStore((s) => s.viewerFull) ? 'viewer-full' : ''}`}>
       <div className="preview-stage" ref={wrapRef}>
+        <TrimView />
         <div className="preview-canvas-wrap" style={{ width: css.w, height: css.h }}>
           <canvas ref={canvasRef} style={{ width: css.w, height: css.h }} onPointerDown={onCanvasDown} onDoubleClick={() => document.getElementById('text-content-input')?.focus()} />
           {grid && (
@@ -278,7 +284,7 @@ export function Preview() {
         </div>
       </div>
       <div className="transport">
-        <span className="tc">{fmtTime(time, project.fps, true)} <em>/ {fmtTime(dur, project.fps, true)}</em></span>
+        <span className={`tc ${skim !== null ? 'skimming' : ''}`}>{fmtTime(skim ?? time, project.fps, true)} <em>/ {fmtTime(dur, project.fps, true)}</em></span>
         <div className="transport-mid">
           <button className="icon-btn" title="이전 프레임 (←)" onClick={() => setTime(Math.max(0, time - 1 / project.fps))}><Icon name="prevFrame" /></button>
           <button className="play-btn" title="재생/정지 (Space)" onClick={() => setPlaying(!playing)}><Icon name={playing ? 'pause' : 'play'} size={20} /></button>

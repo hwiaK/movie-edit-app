@@ -9,6 +9,8 @@ export interface AudioSegment {
   volume: number;
   fadeIn: number;
   fadeOut: number;
+  /** volume line: multiplier of `volume` at seconds from the clip's start */
+  keys?: { t: number; v: number }[];
 }
 
 /** atempo only accepts 0.5..2 per stage (older builds), so chain stages. */
@@ -19,6 +21,23 @@ export function atempoChain(speed: number): string[] {
   while (s < 0.5) { out.push('atempo=0.5'); s /= 0.5; }
   if (Math.abs(s - 1) > 1e-4) out.push(`atempo=${s.toFixed(5)}`);
   return out;
+}
+
+/** ffmpeg expression for the volume line (a balanced tree of ifs: long lines would nest too deep otherwise) */
+export function volumeExpr(keys: { t: number; v: number }[]): string {
+  const n = (x: number) => x.toFixed(4);
+  const seg = (lo: number, hi: number): string => {
+    if (lo === hi) {
+      if (lo === 0) return n(keys[0].v);
+      if (lo === keys.length) return n(keys[lo - 1].v);
+      const a = keys[lo - 1], b = keys[lo], d = b.t - a.t;
+      if (d < 1e-4 || Math.abs(b.v - a.v) < 1e-5) return n(b.v);
+      return `${n(a.v)}+(${n(b.v - a.v)})*(t-(${n(a.t)}))/${n(d)}`;
+    }
+    const mid = Math.floor((lo + hi) / 2);
+    return `if(lt(t,${n(keys[mid].t)}),${seg(lo, mid)},${seg(mid + 1, hi)})`;
+  };
+  return seg(0, keys.length);
 }
 
 /** Builds ffmpeg args that mix every audio segment into one WAV of exactly `duration` seconds. */
@@ -36,6 +55,8 @@ export function buildAudioMixArgs(segs: AudioSegment[], duration: number, outFil
       ...atempoChain(s.speed),
       `volume=${s.volume.toFixed(3)}`,
     ];
+    // short audio frames make the level change smoothly instead of in steps
+    if (s.keys?.length) chain.push('asetnsamples=n=128:p=0', `volume='${volumeExpr(s.keys)}':eval=frame`);
     if (s.fadeIn > 0) chain.push(`afade=t=in:st=0:d=${s.fadeIn.toFixed(3)}`);
     if (s.fadeOut > 0) chain.push(`afade=t=out:st=${Math.max(0, len - s.fadeOut).toFixed(3)}:d=${s.fadeOut.toFixed(3)}`);
     const ms = Math.max(0, Math.round(s.start * 1000));

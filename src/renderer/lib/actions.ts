@@ -3,7 +3,7 @@ import { useStore } from '../model/store';
 import { AnimProp, BoardData, Clip, Media, Project } from '../model/types';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
 import {
-  addTrack, cleanupTracks, clipForMedia, closeGaps, findClip, followMain, freeTrack, mediaOf, prevAdjacent, removeClip, resolveOverlaps, splitClip, trackEnd, trackFor,
+  addTrack, carve, cleanupTracks, cutKeys, fillGaps, positionPlace, slideClip, clipForMedia, closeGaps, findClip, followMain, freeTrack, mediaOf, prevAdjacent, removeClip, resolveOverlaps, splitClip, trackEnd, trackFor,
 } from '../model/ops';
 import { uid } from './util';
 import { importFiles } from './mediaImport';
@@ -237,6 +237,7 @@ export function detachAudio(clipId: string) {
       volume: f.clip.volume, fadeIn: f.clip.fadeIn, fadeOut: f.clip.fadeOut,
     });
     a.voice = f.clip.voice;
+    if (f.clip.keyframes.volume) { a.keyframes.volume = f.clip.keyframes.volume; delete f.clip.keyframes.volume; }
     const tr = freeTrack(p, 'audio', a.start, a.duration);
     tr.clips.push(a);
     f.clip.volume = 0;
@@ -525,9 +526,7 @@ export function trimToPlayhead(side: 'left' | 'right') {
     if (side === 'left') {
       if (c.mediaId || c.compound) c.in += lt * c.speed;
       c.duration -= lt;
-      for (const k of Object.keys(c.keyframes) as (keyof Clip['keyframes'])[]) {
-        c.keyframes[k] = c.keyframes[k]!.map((x) => ({ ...x, t: x.t - lt })).filter((x) => x.t >= 0);
-      }
+      cutKeys(c, lt);
       c.transition = undefined;
       if (isMain) {
         // magnetic main track: close the gap
@@ -585,7 +584,15 @@ export function bladeAll() {
 export function deleteLeaveGap() {
   const { selectedId } = S();
   if (!selectedId) return;
-  S().update((p) => removeClip(p, selectedId, false));
+  S().update((p) => {
+    const f = findClip(p, selectedId);
+    const main = p.tracks.find((t) => t.kind === 'video');
+    if (!f) return;
+    if (f.track !== main) return removeClip(p, selectedId, false);
+    // the magnetic main track keeps the space with a gap clip
+    f.track.clips.splice(f.index, 1);
+    fillGaps(main);
+  });
   S().select(null);
 }
 
@@ -621,22 +628,7 @@ export function editSelectedMedia(mode: 'append' | 'insert' | 'connect' | 'overw
       // overwrite: replace whatever is on the main track from the playhead for the clip's length
       const start = Math.min(time, trackEnd(main));
       const end = start + c.duration;
-      for (const x of [...main.clips]) {
-        const xe = x.start + x.duration;
-        if (xe <= start || x.start >= end) continue;
-        if (x.start < start && xe > end) {
-          const right = splitClip(p, x.id, end);
-          if (right) void right;
-          x.duration = start - x.start;
-        } else if (x.start < start) x.duration = start - x.start;
-        else if (xe > end) {
-          const cut = end - x.start;
-          if (x.mediaId) x.in += cut * x.speed;
-          x.start = end;
-          x.duration -= cut;
-          x.transition = undefined;
-        } else main.clips.splice(main.clips.indexOf(x), 1);
-      }
+      carve(main, start, end);
       c.start = start;
       main.clips.push(c);
       sortTrackLocal(main);
@@ -661,8 +653,25 @@ function sortTrackLocal(t: { clips: Clip[] }) {
 
 /** , and . (Shift = 10 frames): nudge the selected clip */
 export function nudgeSelected(frames: number) {
-  const { selectedId, project } = S();
+  const { selectedId, project, tool } = S();
   if (!selectedId || !project) return;
+  const cur = findClip(project, selectedId);
+  if (!cur || cur.track.locked) return;
+  if (tool === 'position') {
+    return S().update((p) => {
+      const f = findClip(p, selectedId)!;
+      f.clip.start = Math.max(0, f.clip.start + frames / p.fps);
+      positionPlace(project, p, [selectedId], true);
+    });
+  }
+  if (cur.track === project.tracks.find((t) => t.kind === 'video')) {
+    // magnetic main track: the clip slides between its neighbours, the total length stays the same (like Final Cut)
+    const probe = structuredClone(project);
+    if (!slideClip(probe, selectedId, frames / project.fps)) {
+      return S().showToast(cur.index === 0 ? '맨 앞 클립은 밀 수 없어요' : '옆 클립에 남은 장면이 없어서 더 밀 수 없어요');
+    }
+    return S().update((p) => { slideClip(p, selectedId, frames / p.fps); followMain(project, p); });
+  }
   S().update((p) => {
     const f = findClip(p, selectedId);
     if (!f) return;

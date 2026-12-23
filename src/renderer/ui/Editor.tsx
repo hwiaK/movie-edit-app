@@ -56,8 +56,8 @@ export function Editor() {
       if (cmd && !opt) {
         if (code === 'KeyG' && shift) { stop(); breakApart(); }
         else if (code === 'BracketLeft' && s.nest.length) { stop(); closeCompound(); }
-        else if (code === 'KeyB' && shift) { stop(); bladeAll(); }
-        else if (code === 'KeyB') { stop(); splitAtPlayhead(); }
+        else if (code === 'KeyB' && shift) { stop(); s.atSkim(bladeAll); }
+        else if (code === 'KeyB') { stop(); s.atSkim(splitAtPlayhead); }
         else if (code === 'KeyD') { stop(); duplicateSelected(); }
         else if (code === 'KeyS') { stop(); saveNow(); }
         else if (code === 'KeyE') { stop(); s.setExportOpen(true); }
@@ -78,9 +78,9 @@ export function Editor() {
       }
       // --- with Option ---
       if (opt && !cmd && !ctrl) {
-        if (code === 'BracketLeft') { stop(); trimToPlayhead('left'); }
-        else if (code === 'BracketRight') { stop(); trimToPlayhead('right'); }
-        else if (code === 'KeyF') { stop(); freezeFrame(previewCanvasRef.current); }
+        if (code === 'BracketLeft') { stop(); s.atSkim(() => trimToPlayhead('left')); }
+        else if (code === 'BracketRight') { stop(); s.atSkim(() => trimToPlayhead('right')); }
+        else if (code === 'KeyF') { stop(); s.atSkim(() => { freezeFrame(previewCanvasRef.current); }); }
         else if (code === 'KeyG') { stop(); makeCompound(); }
         else if (code === 'KeyX') { stop(); s.setRange(null); }
         else if (code === 'KeyT' && !isMac) { stop(); addTitle(shift); }
@@ -91,22 +91,24 @@ export function Editor() {
       if (!plain) return;
 
       // --- single keys ---
-      if (code === 'Space') { stop(); s.setPlaying(!s.playing); }
+      if (code === 'Space') { stop(); if (!s.playing && s.skim !== null) s.setTime(s.skim); s.setPlaying(!s.playing); }
       else if (code === 'KeyA') s.setTool('select');
       else if (code === 'KeyT') s.setTool('trim');
+      else if (code === 'KeyP') s.setTool('position');
+      else if (code === 'KeyS') { s.setSkimOn(!s.skimOn); s.showToast(s.skimOn ? '훑어보기 끔 (S)' : '훑어보기 켬 (S): 마우스를 클립 위로 움직이면 그 장면이 보여요'); }
       else if (code === 'KeyB') s.setTool('blade');
       else if (code === 'KeyZ' && shift) { stop(); s.requestFit(); }
       else if (code === 'KeyZ') s.setTool('zoom');
       else if (code === 'KeyH') s.setTool('hand');
       else if (code === 'KeyV') toggleDisabled();
-      else if (code === 'KeyM') { stop(); addMarkerAtPlayhead(); }
-      else if (code === 'KeyI') { stop(); markIn(); }
-      else if (code === 'KeyO') { stop(); markOut(); }
-      else if (code === 'KeyX') { stop(); markClip(); }
+      else if (code === 'KeyM') { stop(); s.atSkim(addMarkerAtPlayhead); }
+      else if (code === 'KeyI') { stop(); s.atSkim(markIn); }
+      else if (code === 'KeyO') { stop(); s.atSkim(markOut); }
+      else if (code === 'KeyX') { stop(); s.atSkim(markClip); }
       else if (code === 'KeyE') editSelectedMedia('append');
-      else if (code === 'KeyW') editSelectedMedia('insert');
-      else if (code === 'KeyQ') editSelectedMedia('connect');
-      else if (code === 'KeyD') editSelectedMedia('overwrite');
+      else if (code === 'KeyW') s.atSkim(() => editSelectedMedia('insert'));
+      else if (code === 'KeyQ') s.atSkim(() => editSelectedMedia('connect'));
+      else if (code === 'KeyD') s.atSkim(() => editSelectedMedia('overwrite'));
       else if (code === 'KeyN') { s.setSnap(!s.snapOn); s.showToast(s.snapOn ? '스냅 끔' : '스냅 켬'); }
       else if (code === 'KeyK') s.setPlaying(false);
       else if (code === 'KeyL') shuttle(1);
@@ -115,8 +117,8 @@ export function Editor() {
       else if (code === 'Comma') { stop(); nudgeSelected(shift ? -10 : -1); }
       else if (code === 'Period') { stop(); nudgeSelected(shift ? 10 : 1); }
       else if (k === 'delete' || k === 'backspace') { stop(); if (!shift && deleteRange()) return; if (shift) deleteLeaveGap(); else deleteSelected(); }
-      else if (k === 'arrowleft') { stop(); s.setTime(Math.max(0, s.time - (shift ? 10 : 1) / fps)); }
-      else if (k === 'arrowright') { stop(); s.setTime(s.time + (shift ? 10 : 1) / fps); }
+      else if (k === 'arrowleft') { stop(); s.setTime(Math.max(0, (s.skim ?? s.time) - (shift ? 10 : 1) / fps)); }
+      else if (k === 'arrowright') { stop(); s.setTime((s.skim ?? s.time) + (shift ? 10 : 1) / fps); }
       else if (k === 'arrowup') { stop(); jumpToEdit(-1); }
       else if (k === 'arrowdown') { stop(); jumpToEdit(1); }
       else if (k === 'home') s.setTime(0);

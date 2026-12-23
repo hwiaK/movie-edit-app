@@ -1,12 +1,14 @@
 import { create } from 'zustand';
 import { Clip, Project } from './types';
 import { findClip } from './ops';
+import { skimPref, setSkimPref } from '../lib/prefs';
+import type { TrimViewState } from '../ui/TrimView';
 
 const HISTORY_LIMIT = 100;
 
 export type Screen = 'home' | 'editor';
-/** Final Cut tools: A select, T trim, B blade, Z zoom, H hand */
-export type Tool = 'select' | 'trim' | 'blade' | 'zoom' | 'hand';
+/** Final Cut tools: A select, T trim, P position, B blade, Z zoom, H hand */
+export type Tool = 'select' | 'trim' | 'position' | 'blade' | 'zoom' | 'hand';
 export type LeftTab = 'media' | 'audio' | 'text' | 'board' | 'sticker' | 'effect' | 'transition' | 'filter' | 'tts' | 'template';
 
 interface State {
@@ -36,6 +38,16 @@ interface State {
   /** range selection on the timeline (Final Cut I / O / X) */
   range: { a: number; b: number } | null;
   setRange: (r: { a: number; b: number } | null) => void;
+  /** skimming (Final Cut S): the time under the mouse on the timeline, shown without moving the playhead */
+  skim: number | null;
+  skimOn: boolean;
+  setSkim: (t: number | null) => void;
+  setSkimOn: (b: boolean) => void;
+  /** runs an edit at the skimmer (when there is one) and leaves the playhead where it was */
+  atSkim: (fn: () => void) => void;
+  /** two pictures at the cut being trimmed */
+  trimView: TrimViewState | null;
+  setTrimView: (v: TrimViewState | null) => void;
   tool: Tool;
   selectedMediaId: string | null;
   playRate: number;
@@ -97,6 +109,20 @@ export const useStore = create<State>((set, get) => ({
   snapOn: true,
   range: null,
   setRange: (r) => set({ range: r && r.b - r.a > 0.01 ? r : null }),
+  skim: null,
+  skimOn: skimPref(),
+  setSkim: (t) => { if (get().skim !== t) set({ skim: t }); },
+  setSkimOn: (b) => { setSkimPref(b); set({ skimOn: b, skim: null }); },
+  atSkim: (fn) => {
+    const { skim, time } = get();
+    if (skim === null) return fn();
+    set({ time: skim });
+    fn();
+    // the edit may have moved the playhead itself (e.g. trimming a start): keep that
+    if (get().time === skim) set({ time, skim });
+  },
+  trimView: null,
+  setTrimView: (v) => set({ trimView: v }),
   tool: 'select',
   selectedMediaId: null,
   playRate: 1,
@@ -105,7 +131,7 @@ export const useStore = create<State>((set, get) => ({
   setTool: (t) => {
     if (get().tool === t) return;
     set({ tool: t });
-    const names = { select: '선택 도구 (A)', trim: '트리밍 도구 (T)', blade: '자르기 도구 (B)', zoom: '확대 도구 (Z) · ⌥ 누르면 축소', hand: '손 도구 (H)' } as const;
+    const names = { select: '선택 도구 (A)', trim: '트리밍 도구 (T)', position: '위치 도구 (P): 다른 클립을 밀지 않고 놓아요', blade: '자르기 도구 (B)', zoom: '확대 도구 (Z) · ⌥ 누르면 축소', hand: '손 도구 (H)' } as const;
     get().showToast(names[t]);
   },
   selectMedia: (id) => set({ selectedMediaId: id }),
@@ -118,8 +144,8 @@ export const useStore = create<State>((set, get) => ({
   requestFit: () => set({ fitTick: get().fitTick + 1 }),
   setExportOpen: (b) => set({ exportOpen: b }),
 
-  open: (p) => set({ nest: [], project: p, screen: 'editor', selectedId: null, multi: [], time: 0, playing: false, past: [], future: [], dirty: false }),
-  close: () => set({ nest: [], project: null, screen: 'home', playing: false, selectedId: null, multi: [], past: [], future: [] }),
+  open: (p) => set({ nest: [], skim: null, trimView: null, project: p, screen: 'editor', selectedId: null, multi: [], time: 0, playing: false, past: [], future: [], dirty: false }),
+  close: () => set({ nest: [], skim: null, trimView: null, project: null, screen: 'home', playing: false, selectedId: null, multi: [], past: [], future: [] }),
 
   update: (fn, record = true) => {
     const cur = get().project;
@@ -166,8 +192,8 @@ export const useStore = create<State>((set, get) => ({
     set({ multi, selectedId: multi.includes(id) ? id : multi[multi.length - 1] ?? null });
   },
   setMulti: (ids) => set({ multi: ids, selectedId: ids[ids.length - 1] ?? null }),
-  setTime: (t) => set({ time: Math.max(0, t) }),
-  setPlaying: (b) => set(b ? { playing: true } : { playing: false, playRate: 1, playUntil: null }),
+  setTime: (t) => set({ time: Math.max(0, t), skim: null }),
+  setPlaying: (b) => set(b ? { playing: true, skim: null } : { playing: false, playRate: 1, playUntil: null }),
   setZoom: (z) => set({ zoom: Math.min(600, Math.max(4, z)) }),
   setLeftTab: (t) => set({ leftTab: t }),
   setClipboard: (c) => set({ clipboard: c }),
