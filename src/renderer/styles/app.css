@@ -576,3 +576,35 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 /* range selection (I / O / X) */
 .tl-range { position: absolute; top: 0; z-index: 5; pointer-events: none; border: 2px solid #ffd43b; border-radius: 4px; background: rgba(255, 212, 59, 0.12); box-sizing: border-box; }
 .tl-range span { position: absolute; top: 2px; left: 4px; font-size: 10px; color: #111; background: #ffd43b; border-radius: 3px; padding: 0 4px; }
+
+/* skimmer, volume line, gap clips, two-picture trim view */
+.skimmer { position: absolute; top: 0; width: 1px; background: #ff4d4f; z-index: 6; pointer-events: none; }
+.skimmer.snapped { background: #ffa94d; width: 2px; transform: translateX(-0.5px); }
+.tc.skimming { color: #ff8787; }
+.vol-area { position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none; z-index: 2; }
+.vol-svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.vol-line { fill: none; stroke: #ffd43b; stroke-width: 1.25; opacity: .75; }
+.vol-hit { fill: none; stroke: transparent; stroke-width: 7; pointer-events: stroke; cursor: ns-resize; }
+.vol-svg:hover .vol-line { opacity: 1; stroke-width: 2; }
+.tl-scroll:not(.tool-select) .vol-hit { pointer-events: none; }
+.vol-key { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; background: #ffd43b; border: 1px solid #5c4700; transform: rotate(45deg); pointer-events: auto; cursor: move; }
+.tl-scroll:not(.tool-select) .vol-key { pointer-events: none; }
+.vol-tip { position: absolute; bottom: calc(100% + 2px); background: #000; color: #ffd43b; font-size: 11px; padding: 2px 6px; border-radius: 4px; white-space: nowrap; z-index: 8; }
+.clip.clip-gap { background: repeating-linear-gradient(135deg, rgba(255,255,255,.05) 0 6px, rgba(255,255,255,.1) 6px 12px); border-style: dashed; }
+.clip-gap .clip-label { opacity: .6; }
+.tl-scroll.tool-position .clip { cursor: move; }
+.trim-view { position: absolute; inset: 0; z-index: 12; background: #0d0c12; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; }
+.trim-panes { display: flex; gap: 4px; width: 100%; min-height: 0; flex: 1; justify-content: center; align-items: center; }
+.trim-pane { margin: 0; flex: 1 1 0; min-width: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+.trim-pane-left { align-items: flex-end; }
+.trim-pane-right { align-items: flex-start; }
+.trim-pane canvas { max-width: 100%; max-height: calc(100% - 26px); min-height: 0; object-fit: contain; }
+.trim-pane figcaption { padding: 0 10px; font-size: 12px; color: var(--muted); }
+.trim-note { font-size: 13px; font-variant-numeric: tabular-nums; background: var(--panel-3); border-radius: 8px; padding: 4px 10px; }
+.thumb-skim { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; }
+.thumb-skim canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb-skim i { position: absolute; top: 0; bottom: 0; width: 1px; background: #ff4d4f; }
+/* the timeline toolbar never wraps: on smaller windows the clip buttons show only their icons (names in the tooltip) */
+.tl-toolbar button { white-space: nowrap; flex-shrink: 0; }
+@media (max-width: 1640px) { .tl-toolbar .tool-btn.ctx { font-size: 0; padding: 5px 6px; } .tl-toolbar .zoom { width: 90px; } }
+@media (max-width: 1280px) { .tl-toolbar .tool-btn:has(svg) { font-size: 0; } .tl-toolbar .zoom { width: 70px; } }

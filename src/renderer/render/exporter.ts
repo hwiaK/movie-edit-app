@@ -101,7 +101,7 @@ export function collectAudio(project0: Project) {
       if (c.disabled || !m || m.kind === 'image' || !(m.hasAudio || m.kind === 'audio') || c.volume <= 0) continue;
       segs.push({
         path: c.voice?.file ?? m.playPath, in: c.in, out: c.in + c.duration * c.speed, start: c.start, speed: c.speed,
-        volume: c.volume, fadeIn: c.fadeIn, fadeOut: c.fadeOut,
+        volume: c.volume, fadeIn: c.fadeIn, fadeOut: c.fadeOut, keys: c.keyframes.volume,
       });
     }
   }

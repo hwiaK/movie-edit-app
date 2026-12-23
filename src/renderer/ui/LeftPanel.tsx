@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { getFilmstrip } from '../lib/filmstrip';
+import { Media } from '../model/types';
 import { LeftTab, useStore } from '../model/store';
 import { EFFECTS, FILTER_PRESETS, TEXT_PRESETS, TRANSITIONS } from '../model/defaults';
 import { EMOJIS, STICKERS, STICKER_GROUPS, stickerUrl } from '../model/stickers';
@@ -28,6 +30,31 @@ const TABS: { id: LeftTab; name: string; icon: string }[] = [
   { id: 'tts', name: '음성', icon: 'speak' },
   { id: 'template', name: '템플릿', icon: 'template' },
 ];
+
+/** moving the mouse over a video in the list runs through it (Final Cut's browser skimming) */
+function ThumbSkim({ media }: { media: Media }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [at, setAt] = useState<number | null>(null);
+  const on = useStore((s) => s.skimOn);
+  useEffect(() => {
+    const c = ref.current, s = getFilmstrip(media);
+    if (!c || at === null || !s) return;
+    const i = Math.max(0, Math.min(s.count - 1, Math.floor((at * media.duration) / s.interval)));
+    c.width = Math.round(s.tileW);
+    c.height = Math.round(s.tileH);
+    c.getContext('2d')!.drawImage(s.img, (i % s.cols) * s.tileW, Math.floor(i / s.cols) * s.tileH, s.tileW, s.tileH, 0, 0, c.width, c.height);
+  }, [at, media]);
+  if (!on) return null;
+  return (
+    <div
+      className="thumb-skim"
+      onPointerMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))); }}
+      onPointerLeave={() => setAt(null)}
+    >
+      {at !== null && getFilmstrip(media) && <><canvas ref={ref} /><i style={{ left: `${at * 100}%` }} /></>}
+    </div>
+  );
+}
 
 function MediaTab({ audioOnly = false }: { audioOnly?: boolean }) {
   const media = useStore((s) => s.project!.media).filter((m) => (audioOnly ? m.kind === 'audio' : true));
@@ -64,6 +91,7 @@ function MediaTab({ audioOnly = false }: { audioOnly?: boolean }) {
             title={m.name}
           >
             <div className="media-thumb" style={{ backgroundImage: m.thumb ? `url(${m.thumb})` : undefined }}>
+              {m.kind === 'video' && <ThumbSkim media={m} />}
               {m.kind === 'audio' && <Icon name="audio" size={26} />}
               {m.kind !== 'image' && <span className="dur">{fmtTime(m.duration)}</span>}
               <button className="add" title="타임라인에 추가" onClick={() => addMediaToTimeline(m)}><Icon name="plus" size={14} /></button>

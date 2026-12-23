@@ -45,7 +45,7 @@ export function defaultCats(src: Clip, p: Project): AttrCat[] {
   const av = availableCats(src, p);
   const changed: AttrCat[] = [];
   const t = src.transform;
-  if (t.x !== 0.5 || t.y !== 0.5 || t.scale !== 1 || t.rotation !== 0 || t.opacity !== 1 || Object.keys(src.keyframes).length) changed.push('transform');
+  if (t.x !== 0.5 || t.y !== 0.5 || t.scale !== 1 || t.rotation !== 0 || t.opacity !== 1 || Object.keys(src.keyframes).some((k) => k !== 'volume')) changed.push('transform');
   if (src.fit !== 'fit' || src.flipH || src.flipV || src.crop.l || src.crop.r || src.crop.t || src.crop.b) changed.push('fit');
   const f = src.filter;
   if (f.preset || f.brightness || f.contrast || f.saturation || f.temperature || f.hue || f.blur || f.vignette) changed.push('filter');
@@ -55,7 +55,7 @@ export function defaultCats(src: Clip, p: Project): AttrCat[] {
   if (src.animIn || src.animOut) changed.push('anim');
   if (src.transition) changed.push('transition');
   if (src.speed !== 1) changed.push('speed');
-  if (src.volume !== 1 || src.fadeIn || src.fadeOut) changed.push('audio');
+  if (src.volume !== 1 || src.keyframes.volume?.length || src.fadeIn || src.fadeOut) changed.push('audio');
   if (src.voice) changed.push('voice');
   if (src.text) changed.push('text');
   if (src.effect) changed.push('effect');
@@ -109,7 +109,8 @@ export function pasteAttributes(ids: string[], cats: AttrCat[]) {
       const isVisual = !c.effect && m?.kind !== 'audio';
       if (cats.includes('transform') && isVisual) {
         c.transform = clone(src.transform);
-        c.keyframes = clone(src.keyframes);
+        c.keyframes = { ...clone(src.keyframes), volume: c.keyframes.volume };
+        if (!c.keyframes.volume) delete c.keyframes.volume;
       }
       if (cats.includes('fit') && c.mediaId && m?.kind !== 'audio') {
         c.fit = src.fit; c.flipH = src.flipH; c.flipV = src.flipV; c.crop = clone(src.crop);
@@ -131,6 +132,7 @@ export function pasteAttributes(ids: string[], cats: AttrCat[]) {
       }
       if (cats.includes('audio') && m && (m.hasAudio || m.kind === 'audio')) {
         c.volume = src.volume;
+        if (src.keyframes.volume) c.keyframes.volume = clone(src.keyframes.volume); else delete c.keyframes.volume;
         c.fadeIn = Math.min(src.fadeIn, c.duration / 2);
         c.fadeOut = Math.min(src.fadeOut, c.duration / 2);
       }

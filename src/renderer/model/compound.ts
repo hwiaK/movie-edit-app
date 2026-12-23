@@ -3,6 +3,7 @@
 // the sound of the clips inside. For playback and export the inner clips are also "flattened" onto the parent
 // timeline (ids `<compound id>/<inner id>`), so video players, decoders and the audio mix work as before.
 import { Clip, CompoundDef, Project, Track } from './types';
+import { multiplyKeys } from './volume';
 
 /** the contents of compound clip `c` */
 export function defOf(p: { compounds?: Record<string, CompoundDef> }, c: Clip): CompoundDef | undefined {
@@ -64,6 +65,10 @@ function flatTracks(p: Project, c: Clip, parentTrack: Track): Track[] {
       const w = clipWindow(ic, c.in, c.in + c.duration, shift, prefix, hasMedia);
       if (!w) continue;
       w.volume = ic.volume * c.volume;
+      if (c.keyframes.volume?.length) {
+        const at = w.start - c.start;
+        w.keyframes = { ...w.keyframes, volume: multiplyKeys(w.keyframes.volume, c.keyframes.volume.map((k) => ({ ...k, t: k.t - at }))) };
+      }
       if (c.disabled) w.disabled = true;
       if (w.compound) nested = nested.concat(flatTracks(p, w, t));
       else clips.push(w);

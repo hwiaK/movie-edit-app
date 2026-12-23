@@ -5,7 +5,7 @@
 import { useStore } from '../model/store';
 import { flatten, SEP } from '../model/compound';
 import { Clip, Media, Project, Track } from '../model/types';
-import { closeGaps, mediaOf, MIN_CLIP, removeClip } from '../model/ops';
+import { closeGaps, mediaOf, MIN_CLIP, removeClip, trimHead, trimTail } from '../model/ops';
 import { uid } from './util';
 
 const S = () => useStore.getState();
@@ -133,30 +133,6 @@ function soundFor(p: Project, c: Clip): { clip: Clip; media: Media; track: Track
   }
   if (best && bestOv >= Math.min(1, c.duration * 0.3)) return best;
   return m?.hasAudio ? { clip: c, media: m, track: mainTrack } : null;
-}
-
-/** drops the first d seconds of a clip (keeps its place; caller moves it) */
-function trimHead(c: Clip, d: number) {
-  c.in += d * c.speed;
-  c.start += d;
-  c.duration -= d;
-  c.curve = undefined;
-  c.fadeIn = 0;
-  for (const k of Object.keys(c.keyframes) as (keyof Clip['keyframes'])[]) {
-    const ks = (c.keyframes[k] ?? []).filter((x) => x.t >= d).map((x) => ({ ...x, t: x.t - d }));
-    if (ks.length) c.keyframes[k] = ks; else delete c.keyframes[k];
-  }
-}
-/** keeps only the first len seconds of a clip */
-function trimTail(c: Clip, len: number) {
-  c.duration = len;
-  c.curve = undefined;
-  c.animOut = undefined;
-  c.fadeOut = 0;
-  for (const k of Object.keys(c.keyframes) as (keyof Clip['keyframes'])[]) {
-    const ks = (c.keyframes[k] ?? []).filter((x) => x.t <= len);
-    if (ks.length) c.keyframes[k] = ks; else delete c.keyframes[k];
-  }
 }
 
 /**

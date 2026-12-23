@@ -1,6 +1,7 @@
 import { Clip, Media, Project, Track } from '../model/types';
 import { Drawable, SourceProvider, activeOnTrack, sourceTime } from './compositor';
 import { mediaUrl } from '../lib/util';
+import { levelAt } from '../model/volume';
 import { stickerUrl } from '../model/stickers';
 
 /** Loads images once and keeps them. Shared by preview and export. */
@@ -107,13 +108,17 @@ export class PreviewSources implements SourceProvider {
   private volumeAt(c: Clip, track: Track, t: number) {
     if (track.muted) return 0;
     const lt = t - c.start;
-    let v = c.volume;
+    let v = levelAt(c, lt);
     if (c.fadeIn > 0 && lt < c.fadeIn) v *= Math.max(0, lt / c.fadeIn);
     if (c.fadeOut > 0 && lt > c.duration - c.fadeOut) v *= Math.max(0, (c.duration - lt) / c.fadeOut);
     return Math.min(1, Math.max(0, v));
   }
 
-  sync(project: Project, t: number, playing: boolean, rate = 1) {
+  /**
+   * `skim`: only looking (skimming, trim view), so no sound players and no loading ahead; players near `keep`
+   * (the playhead) stay ready
+   */
+  sync(project: Project, t: number, playing: boolean, rate = 1, skim?: { keep: number | null }) {
     this.project = project;
     const alive = new Set<string>();
     for (const track of project.tracks) {
@@ -122,10 +127,17 @@ export class PreviewSources implements SourceProvider {
       for (const c of track.clips) {
         const m = this.media(c);
         if (!m || m.kind === 'image') continue;
-        const near = t > c.start - LOOKAHEAD && t < c.start + c.duration + 1;
-        const far = t < c.start - RELEASE || t > c.start + c.duration + RELEASE;
+        const near = skim ? t >= c.start - 0.05 && t < c.start + c.duration + 0.05 : t > c.start - LOOKAHEAD && t < c.start + c.duration + 1;
+        const isFar = (x: number) => x < c.start - RELEASE || x > c.start + c.duration + RELEASE;
+        const far = isFar(t) && !(skim && skim.keep !== null && !isFar(skim.keep));
         const isVideo = m.kind === 'video' && visualTrack;
         const map = isVideo ? this.videos : this.audios;
+        if (skim && !far && (!isVideo || (!near && this.videos.has(c.id)))) {
+          // leave it as it is, ready for when the playhead takes over again
+          map.get(c.id)?.pause();
+          alive.add(c.id).add('fx:' + c.id);
+          continue;
+        }
         if (far) {
           this.release(map, c.id);
           continue;
