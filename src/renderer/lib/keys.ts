@@ -9,3 +9,8 @@ export function isTextEditing(target: EventTarget | null) {
   }
   return false;
 }
+
+/** true while a window lies over the editor (export, shorts, paste settings…) or something is being worked on */
+export function dialogOpen() {
+  return !!document.querySelector('.modal-bg, .busy');
+}

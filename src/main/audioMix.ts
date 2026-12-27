@@ -1,3 +1,5 @@
+import fsp from 'node:fs/promises';
+
 export interface AudioSegment {
   path: string;
   /** source in/out points, seconds */
@@ -40,18 +42,25 @@ export function volumeExpr(keys: { t: number; v: number }[]): string {
   return seg(0, keys.length);
 }
 
-/** Builds ffmpeg args that mix every audio segment into one WAV of exactly `duration` seconds. */
-export function buildAudioMixArgs(segs: AudioSegment[], duration: number, outFile: string): string[] {
-  const args = ['-y'];
+/** one ffmpeg run mixes at most this many sounds: every sound is an open file (a Mac allows 256) and memory */
+export const MIX_BATCH = 40;
+/** decode this much before the wanted sound: compressed sound needs a moment to settle after a seek */
+const LEAD = 0.5;
+
+/** ffmpeg inputs and filter text that mix `segs` into one WAV of exactly `duration` seconds */
+export function buildAudioMix(segs: AudioSegment[], duration: number, float: boolean): { inputs: string[]; filter: string; output: string[] } {
+  const inputs: string[] = [];
   const filters: string[] = [];
   const labels: string[] = [];
   segs.forEach((s, i) => {
-    args.push('-i', s.path);
+    // jump straight to the part that is used (decoding a 30 min file from its start for every cut took forever)
+    const from = Math.max(0, s.in - LEAD);
+    inputs.push('-ss', from.toFixed(4), '-t', (s.out - from + LEAD).toFixed(4), '-i', s.path);
     const len = (s.out - s.in) / s.speed; // length on the timeline
     const chain = [
-      `atrim=start=${s.in.toFixed(4)}:end=${s.out.toFixed(4)}`,
+      `atrim=start=${(s.in - from).toFixed(4)}:end=${(s.out - from).toFixed(4)}`,
       'asetpts=PTS-STARTPTS',
-      'aformat=sample_rates=48000:channel_layouts=stereo',
+      `aformat=sample_rates=48000:channel_layouts=stereo${float ? ':sample_fmts=flt' : ''}`,
       ...atempoChain(s.speed),
       `volume=${s.volume.toFixed(3)}`,
     ];
@@ -59,8 +68,8 @@ export function buildAudioMixArgs(segs: AudioSegment[], duration: number, outFil
     if (s.keys?.length) chain.push('asetnsamples=n=128:p=0', `volume='${volumeExpr(s.keys)}':eval=frame`);
     if (s.fadeIn > 0) chain.push(`afade=t=in:st=0:d=${s.fadeIn.toFixed(3)}`);
     if (s.fadeOut > 0) chain.push(`afade=t=out:st=${Math.max(0, len - s.fadeOut).toFixed(3)}:d=${s.fadeOut.toFixed(3)}`);
-    const ms = Math.max(0, Math.round(s.start * 1000));
-    chain.push(`adelay=${ms}|${ms}`);
+    const at = Math.max(0, Math.round(s.start * 48000));
+    chain.push(`adelay=${at}S|${at}S`);
     filters.push(`[${i}:a]${chain.join(',')}[a${i}]`);
     labels.push(`[a${i}]`);
   });
@@ -70,6 +79,55 @@ export function buildAudioMixArgs(segs: AudioSegment[], duration: number, outFil
   filters.push(
     `[base]${labels.join('')}amix=inputs=${segs.length + 1}:normalize=0:dropout_transition=0,apad,atrim=0:${duration.toFixed(3)}[out]`,
   );
-  args.push('-filter_complex', filters.join(';'), '-map', '[out]', '-ar', '48000', '-ac', '2', outFile);
-  return args;
+  return {
+    inputs, filter: filters.join(';\n'),
+    output: ['-map', '[out]', '-ar', '48000', '-ac', '2', ...(float ? ['-c:a', 'pcm_f32le'] : []), '-rf64', 'auto'],
+  };
+}
+
+/**
+ * mixes any number of sounds into `outFile` (WAV). A long talking video easily has more than a thousand pieces, so
+ * they are mixed in groups first (in floating point: nothing clips), then the groups are put together.
+ */
+export async function mixAudio(
+  segs: AudioSegment[], duration: number, outFile: string,
+  run: (args: string[]) => Promise<{ code: number; stderr: string }>, tmpBase: string, float = false,
+): Promise<{ code: number; stderr: string }> {
+  if (segs.length <= MIX_BATCH) {
+    // the filter goes through a file: command lines have a length limit (short on Windows)
+    const script = tmpBase + '.txt';
+    const m = buildAudioMix(segs, duration, float);
+    await fsp.writeFile(script, m.filter);
+    const r = await run(['-y', ...m.inputs, '-filter_complex_script', script, ...m.output, outFile]);
+    await fsp.unlink(script).catch(() => {});
+    return r;
+  }
+  const sorted = [...segs].sort((a, b) => a.start - b.start);
+  const groups: { segs: AudioSegment[]; start: number; len: number; file: string }[] = [];
+  for (let i = 0; i < sorted.length; i += MIX_BATCH) {
+    const g = sorted.slice(i, i + MIX_BATCH);
+    const start = g[0].start;
+    const end = Math.min(duration, Math.max(...g.map((s) => s.start + (s.out - s.in) / s.speed)));
+    if (end - start < 0.001) continue;
+    groups.push({ segs: g.map((s) => ({ ...s, start: s.start - start })), start, len: end - start, file: `${tmpBase}-${groups.length}.wav` });
+  }
+  let bad: { code: number; stderr: string } | null = null;
+  let next = 0;
+  const worker = async () => {
+    while (next < groups.length && !bad) {
+      const g = groups[next++];
+      const r = await mixAudio(g.segs, g.len, g.file, run, g.file.replace(/\.wav$/, ''), true);
+      if (r.code !== 0) bad = r;
+    }
+  };
+  try {
+    await Promise.all([worker(), worker(), worker()]);
+    if (bad) return bad;
+    return await mixAudio(
+      groups.map((g) => ({ path: g.file, in: 0, out: g.len, start: g.start, speed: 1, volume: 1, fadeIn: 0, fadeOut: 0 })),
+      duration, outFile, run, tmpBase + '-m', float,
+    );
+  } finally {
+    for (const g of groups) await fsp.unlink(g.file).catch(() => {});
+  }
 }

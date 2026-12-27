@@ -13,12 +13,12 @@ import {
   addTitle, applyTransition, bladeAll, changeVolumeDb, deleteLeaveGap, deleteRange, deleteSelected, markClip, markIn, markOut, duplicateSelected, editSelectedMedia, freezeFrame,
   importMedia, jumpToEdit, nudgeSelected, playSelection, shuttle, splitAtPlayhead, toggleDisabled, trimToPlayhead,
 } from '../lib/actions';
-import { previewCanvasRef } from './Preview';
 import { projectDuration } from '../model/defaults';
 import { saveNow } from '../lib/persist';
-import { openProjectFile, saveProjectFile } from '../lib/projectFile';
+import { findMissing, openProjectFile, relinkMissing, saveProjectFile } from '../lib/projectFile';
+import { baseName } from '../lib/util';
 import { ContextMenu } from './ContextMenu';
-import { isTextEditing } from '../lib/keys';
+import { dialogOpen, isTextEditing } from '../lib/keys';
 
 export function Editor() {
   const project = useStore((s) => s.project!);
@@ -42,6 +42,12 @@ export function Editor() {
     const onKey = (e: KeyboardEvent) => {
       if (isTextEditing(e.target)) return;
       const s = useStore.getState();
+      // a window is open on top (export, paste settings…) or something is being made: keys must not edit the timeline
+      if (dialogOpen()) {
+        if (e.key === 'Escape') { if (s.attrDialog) s.setAttrDialog(false); else if (s.exportOpen && !document.querySelector('.export-modal.running')) s.setExportOpen(false); }
+        else if (e.metaKey || e.ctrlKey || e.key === 'Tab') { if (e.key === 'Tab') return; e.preventDefault(); }
+        return;
+      }
       const cmd = isMac ? e.metaKey : e.ctrlKey;
       const ctrl = isMac && e.ctrlKey; // Control key (Mac only)
       const opt = e.altKey;
@@ -80,7 +86,7 @@ export function Editor() {
       if (opt && !cmd && !ctrl) {
         if (code === 'BracketLeft') { stop(); s.atSkim(() => trimToPlayhead('left')); }
         else if (code === 'BracketRight') { stop(); s.atSkim(() => trimToPlayhead('right')); }
-        else if (code === 'KeyF') { stop(); s.atSkim(() => { freezeFrame(previewCanvasRef.current); }); }
+        else if (code === 'KeyF') { stop(); s.atSkim(() => { freezeFrame(); }); }
         else if (code === 'KeyG') { stop(); makeCompound(); }
         else if (code === 'KeyX') { stop(); s.setRange(null); }
         else if (code === 'KeyT' && !isMac) { stop(); addTitle(shift); }
@@ -129,6 +135,19 @@ export function Editor() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // videos that were moved or deleted since the last time: say so instead of showing black
+  const [missing, setMissing] = useState<string[]>([]);
+  useEffect(() => {
+    let on = true;
+    findMissing(useStore.getState().project!).then((l) => { if (on) setMissing(l); });
+    return () => { on = false; };
+  }, [project.id]);
+  const relink = async () => {
+    const left = await relinkMissing(missing);
+    setMissing(await findMissing(useStore.getState().project!));
+    useStore.getState().showToast(left ? `아직 못 찾은 파일이 ${left}개 있어요` : '파일을 모두 다시 연결했어요');
+  };
+
   const goHome = async () => {
     closeAllCompounds();
     await saveNow();
@@ -166,6 +185,13 @@ export function Editor() {
         )}
         <button className="export-btn" onClick={() => setExporting(true)}><Icon name="export" /> 내보내기</button>
       </header>
+      {missing.length > 0 && (
+        <div className="missing-media">
+          <span>원본 파일 {missing.length}개를 찾을 수 없어요 ({missing.slice(0, 2).map(baseName).join(', ')}{missing.length > 2 ? ' …' : ''}). 옮겼다면 들어 있는 폴더를 골라 주세요.</span>
+          <button className="primary" onClick={relink}>폴더에서 찾기…</button>
+          <button className="ghost" onClick={() => setMissing([])}>닫기</button>
+        </div>
+      )}
       <div className="workspace">
         <LeftPanel />
         <Preview />

@@ -19,7 +19,7 @@ export const mediaOf = (p: Project, c: Clip | undefined | null): Media | undefin
 
 /** longest timeline duration a media clip may have from its current in-point */
 export function maxDuration(p: Project, c: Clip) {
-  if (c.compound) return (p.compounds?.[c.compound.ref]?.length ?? c.in + c.duration) - c.in;
+  if (c.compound) return ((p.compounds?.[c.compound.ref]?.length ?? c.in + c.duration * c.speed) - c.in) / c.speed;
   const m = mediaOf(p, c);
   if (!m || m.kind === 'image') return Infinity;
   return (m.duration - c.in) / c.speed;
@@ -228,8 +228,37 @@ export function setSpeed(p: Project, c: Clip, speed: number) {
   if (c.keyframes.volume) c.keyframes.volume = c.keyframes.volume.map((x) => ({ ...x, t: x.t * k }));
   c.speed = speed;
   c.duration = Math.max(MIN_CLIP, srcLen / speed);
+  c.fadeIn = Math.min(c.fadeIn, c.duration / 2);
+  c.fadeOut = Math.min(c.fadeOut, c.duration / 2);
   const f = findClip(p, c.id);
   if (f) resolveOverlaps(f.track, c.id);
+}
+
+/**
+ * after a clip's length changed (speed, another video…): the magnetic main track closes up and what sits on it
+ * follows; on other tracks later clips make room. `before` = the project before the change.
+ */
+export function settleLength(before: Project, p: Project, clipId: string) {
+  const f = findClip(p, clipId);
+  if (!f) return;
+  if (f.track === p.tracks.find((t) => t.kind === 'video')) {
+    closeGaps(f.track);
+    followMain(before, p);
+  } else resolveOverlaps(f.track, clipId);
+}
+
+/** puts clips next to each other into the main track at time t (between two clips, or inside one that is split) */
+export function insertMain(p: Project, clips: Clip[], t: number) {
+  const main = trackFor(p, 'video');
+  const hit = main.clips.find((x) => t > x.start + 0.01 && t < x.start + x.duration - 0.01);
+  if (hit) splitClip(p, hit.id, t);
+  let at = Math.min(t, trackEnd(main));
+  const i = main.clips.findIndex((x) => x.start >= at - 0.011);
+  for (const c of clips) { c.start = at; at += c.duration; }
+  main.clips.splice(i < 0 ? main.clips.length : i, 0, ...clips);
+  // the order is already right; sorting by the old times would mix them up
+  let end = 0;
+  for (const c of main.clips) { c.start = end; end += c.duration; }
 }
 
 export function changeClipStartIfGap(t: Track) {

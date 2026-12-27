@@ -4,6 +4,7 @@
 import { useStore } from '../model/store';
 import { Clip, Project, Track } from '../model/types';
 import { projectDuration } from '../model/defaults';
+import { usedBy } from '../model/compound';
 import { uid } from './util';
 
 const S = () => useStore.getState();
@@ -101,7 +102,7 @@ function titleFrom(texts: string[]) {
 export function shortProject(p: Project, a: number, b: number, title: string, opt: { fill: boolean; captions: boolean }): Project {
   const now = Date.now();
   const tracks: Track[] = [];
-  const used = new Set<string>();
+  const picked: Clip[] = [];
   for (const t of p.tracks) {
     const clips: Clip[] = [];
     for (const c of t.clips) {
@@ -114,7 +115,7 @@ export function shortProject(p: Project, a: number, b: number, title: string, op
       const cut = ns - cs;
       k.start = ns - a;
       k.duration = ne - ns;
-      if (c.mediaId) k.in = c.in + cut * c.speed;
+      if (c.mediaId || c.compound) k.in = c.in + cut * c.speed;
       if (cut > 0) { k.fadeIn = 0; k.transition = undefined; k.animIn = undefined; }
       if (ce > b) { k.fadeOut = 0; k.animOut = undefined; }
       for (const key of Object.keys(k.keyframes) as (keyof Clip['keyframes'])[]) {
@@ -122,10 +123,18 @@ export function shortProject(p: Project, a: number, b: number, title: string, op
       }
       if (k.mediaId && !k.text && !k.sticker && opt.fill && t.kind === 'video') k.fit = 'fill';
       if (k.text?.isCaption) { k.transform.y = 0.72; k.text.size = Math.round(k.text.size * 1.15); }
-      for (const id of [c.mediaId, c.lut?.mediaId, c.stab?.mediaId, c.curve?.mediaId]) if (id) used.add(id);
+      picked.push(k);
       clips.push(k);
     }
     if (clips.length || t.kind === 'video') tracks.push({ ...t, id: uid('t_'), clips });
+  }
+  const used = usedBy(p, picked);
+  const compounds: NonNullable<Project['compounds']> = {};
+  for (const id of used.compounds) {
+    const d = structuredClone(p.compounds![id]);
+    // the picture inside is drawn in the new tall shape: fill it there too
+    if (opt.fill) for (const t of d.tracks) if (t.kind === 'video') for (const c of t.clips) if (c.mediaId || c.compound) c.fit = 'fill';
+    compounds[id] = d;
   }
   return {
     ...p,
@@ -134,7 +143,8 @@ export function shortProject(p: Project, a: number, b: number, title: string, op
     width: 1080,
     height: 1920,
     tracks,
-    media: p.media.filter((m) => used.has(m.id) || m.id === p.cover),
+    compounds,
+    media: p.media.filter((m) => used.media.has(m.id) || m.id === p.cover || p.background === 'media:' + m.id),
     markers: (p.markers ?? []).filter((m) => m.t >= a && m.t < b).map((m) => ({ ...m, t: m.t - a })),
     createdAt: now,
     updatedAt: now,

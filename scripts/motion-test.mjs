@@ -26,7 +26,7 @@ const r = await win.evaluate(async ([dir]) => {
   const st = () => store.getState();
   const [clip, shaky] = await actions.importMedia([dir + '/clip1.mp4', dir + '/shaky.mp4']);
   actions.addMediaToTimeline(clip, 0);
-  actions.addMediaToTimeline(shaky, 0);
+  actions.addMediaToTimeline(shaky, 99); // after the first clip
   const main = () => st().project.tracks.find((t) => t.kind === 'video');
   const id = main().clips[0].id, id2 = main().clips[1].id;
   const d0 = main().clips[0].duration;

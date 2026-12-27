@@ -34,6 +34,18 @@ export async function captureFrame(): Promise<ArrayBuffer | null> {
   return blob.arrayBuffer();
 }
 
+/** the picture of one clip alone at time t (no titles or other layers), at full project resolution, as PNG bytes */
+export async function captureClip(clipId: string, t: number, withBackground: boolean): Promise<ArrayBuffer | null> {
+  const p = useStore.getState().project;
+  const src = previewSourcesRef.current;
+  const f = p && findClip(p, clipId);
+  if (!p || !f || !src) return null;
+  const clip = { ...f.clip, transition: undefined, animIn: undefined, animOut: undefined };
+  const c = new OffscreenCanvas(p.width, p.height);
+  renderFrame(c.getContext('2d')!, { ...p, background: withBackground ? p.background : 'transparent', tracks: [{ ...f.track, hidden: false, clips: [clip] }] }, t, src);
+  return (await c.convertToBlob({ type: 'image/png' })).arrayBuffer();
+}
+
 // playback clock shared with the rest of the app
 const clock = { base: 0, t0: 0, lastSet: -1 };
 
@@ -82,6 +94,7 @@ export function Preview() {
     srcRef.current = src;
     previewSourcesRef.current = src;
     (window as unknown as { __moaMediaEls: () => HTMLMediaElement[] }).__moaMediaEls = () => src.elements();
+    (window as unknown as { __moaPreviewGain: () => number }).__moaPreviewGain = () => src.maxGain();
     previewCanvasRef.current = canvasRef.current;
     let pending = false;
     const draw = () => {

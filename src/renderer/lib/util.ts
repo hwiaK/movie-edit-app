@@ -28,7 +28,7 @@ export function baseName(p: string) {
   return p.split(/[\\/]/).pop() ?? p;
 }
 
-export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'];
+export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'heic', 'heif'];
 export const AUDIO_EXT = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus'];
 export function kindFromPath(p: string): 'video' | 'audio' | 'image' {
   const ext = p.split('.').pop()?.toLowerCase() ?? '';

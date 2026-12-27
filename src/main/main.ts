@@ -7,7 +7,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
-import { atempoChain, buildAudioMixArgs, AudioSegment } from './audioMix';
+import { atempoChain, mixAudio, AudioSegment } from './audioMix';
 import { checkForUpdate, installUpdate, UpdateInfo } from './updater';
 import { keyStatus as claudeKeyStatus, pickShorts, setKey as claudeSetKey, ShortsAsk } from './claude';
 
@@ -212,6 +212,28 @@ function createWindow() {
     setTimeout(() => { try { if (win && !win.isDestroyed()) win.setBounds(fit); } finally { fixing = false; } }, 0);
   });
   win.on('move', later);
+  // the last changes are saved a moment after they are made: make sure that has happened before the window goes
+  let mayClose = false;
+  win.on('close', (e) => {
+    const w = win;
+    if (mayClose || !w || w.webContents.isCrashed() || w.webContents.isLoading()) return;
+    e.preventDefault();
+    if (exporting && dialog.showMessageBoxSync(w, {
+      type: 'question', message: '영상을 내보내는 중이에요', detail: '지금 닫으면 내보내기가 멈추고 영상이 저장되지 않아요.', buttons: ['계속 내보내기', '멈추고 닫기'], defaultId: 0, cancelId: 0,
+    }) === 0) { quitting = false; return; }
+    const finish = () => {
+      if (mayClose) return;
+      mayClose = true;
+      clearTimeout(timer);
+      ipcMain.removeListener('app:saved', finish);
+      if (exportSession) { exportSession.cancelled = true; exportSession.proc.kill('SIGKILL'); fs.rmSync(exportSession.part, { force: true }); exportSession = null; exporting = false; }
+      if (!w.isDestroyed()) w.close();
+      if (quitting) app.quit();
+    };
+    const timer = setTimeout(finish, 4000); // never get stuck
+    ipcMain.once('app:saved', finish);
+    w.webContents.send('app:closing');
+  });
   // Block navigation away from the app and new windows (security).
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -275,8 +297,15 @@ async function ensureDirs() {
   for (const d of Object.values(dirs)) await fsp.mkdir(d(), { recursive: true });
 }
 
+/** half-made files left behind when the app was closed in the middle of something */
+async function sweepCache() {
+  for (const f of await fsp.readdir(dirs.cache()).catch(() => [] as string[])) {
+    if (/^(mix|asr)-|\.part/.test(f)) await fsp.unlink(path.join(dirs.cache(), f)).catch(() => {});
+  }
+}
+
 function send(channel: string, payload: unknown) {
-  win?.webContents.send(channel, payload);
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
 
 // ---------- export session ----------
@@ -285,8 +314,48 @@ interface ExportSession {
   done: Promise<{ code: number; stderr: string }>;
   tmpAudio?: string;
   cancelled: boolean;
+  /** the video is written next to its final place and only takes that name when it is complete */
+  part: string;
+  outPath: string;
+  cover?: string;
 }
 let exportSession: ExportSession | null = null;
+/** true from the start of an export (mixing the sound comes first) until it is finished or stopped */
+let exporting = false;
+
+/** what went wrong, in plain words, from ffmpeg's messages */
+function exportError(stderr: string): Error {
+  if (/No space left|ENOSPC/i.test(stderr)) return new Error('저장할 곳에 남은 공간이 부족해요. 공간을 비우거나 다른 곳에 저장해 주세요.');
+  if (/Permission denied|Operation not permitted|Read-only file system/i.test(stderr)) return new Error('이 폴더에는 저장할 수 없어요. 다른 폴더를 골라 주세요.');
+  if (/No such file or directory/i.test(stderr)) return new Error('저장할 폴더나 원본 파일을 찾을 수 없어요. 저장할 곳과 영상 파일이 그대로 있는지 확인해 주세요.');
+  return new Error('인코딩 실패: ' + stderr.slice(-600));
+}
+
+/** saving over a video that the project uses would destroy it */
+async function checkOutPath(outPath: string, sources: string[]) {
+  const real = async (p: string) => fsp.realpath(p).catch(() => path.resolve(p));
+  const same = (a: string, b: string) => (process.platform === 'linux' ? a === b : a.toLowerCase() === b.toLowerCase());
+  const o = await real(outPath);
+  for (const s of new Set(sources)) {
+    if (s && !s.startsWith('data:') && same(await real(s), o)) throw new Error('이 프로젝트에 쓰인 원본 파일 위에는 저장할 수 없어요. 다른 이름으로 저장해 주세요.');
+  }
+}
+const partOf = (outPath: string) => path.join(path.dirname(outPath), `.${path.basename(outPath, path.extname(outPath))}.part-${Date.now()}${path.extname(outPath)}`);
+
+/** starts the encoder that eats raw pictures; its end also wakes up anyone waiting to write */
+function startEncoder(args: string[]) {
+  const proc = spawn(ffmpegPath(), args, { windowsHide: true });
+  let stderr = '';
+  proc.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 100_000) stderr = stderr.slice(-50_000); });
+  proc.stdin.on('error', () => {});
+  const done = new Promise<{ code: number; stderr: string }>((resolve) => {
+    proc.on('close', (code) => resolve({ code: code ?? 1, stderr }));
+    proc.on('error', (e) => resolve({ code: 1, stderr: String(e) }));
+  });
+  return { proc, done };
+}
+/** mixes the timeline's sound with ffmpeg */
+const mix = (segs: AudioSegment[], duration: number, out: string) => mixAudio(segs, duration, out, run, path.join(dirs.cache(), `mix-${Date.now()}-tmp`));
 
 const QUALITY_CRF: Record<string, number> = { high: 17, medium: 21, low: 26 };
 
@@ -295,7 +364,7 @@ function registerIpc() {
     const r = await dialog.showOpenDialog(win!, {
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Media', extensions: ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'srt', 'vtt'] },
+        { name: 'Media', extensions: ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif', 'srt', 'vtt'] },
         { name: 'All files', extensions: ['*'] },
       ],
     });
@@ -324,17 +393,79 @@ function registerIpc() {
   });
 
   // Creates a reversed copy of a clip range (for the "Reverse" feature).
+  // ffmpeg keeps every picture of a reversed range in memory, so a long clip is reversed in short pieces, last one first.
   ipcMain.handle('media:reverse', async (_e, file: string, inT: number, outT: number) => {
-    const out = path.join(dirs.cache(), `rev-${hashKey(file, inT, outT)}.mp4`);
+    const out = path.join(dirs.cache(), `rev2-${hashKey(file, inT, outT)}.mp4`);
     if (fs.existsSync(out)) return out;
     const info = await probe(file);
-    const args = ['-y', '-ss', String(inT), '-to', String(outT), '-i', file, '-vf', 'reverse'];
-    if (info.hasAudio) args.push('-af', 'areverse', '-c:a', 'aac');
-    args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', out + '.part.mp4');
-    const r = await run(args);
-    if (r.code !== 0) throw new Error('되감기 실패: ' + r.stderr.slice(-400));
-    await fsp.rename(out + '.part.mp4', out);
+    const fps = Math.min(120, info.fps || 30);
+    const total = Math.max(1, Math.round((outT - inT) * fps));
+    const per = Math.max(8, Math.min(120, Math.floor(400e6 / (Math.max(1, info.width * info.height) * 3))));
+    const enc = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p'];
+    const base = out.replace(/\.mp4$/, '');
+    const parts: string[] = [];
+    const list = base + '.txt', snd = base + '.part.wav';
+    try {
+      for (let end = total; end > 0; end -= per) {
+        const start = Math.max(0, end - per), part = `${base}.part${parts.length}.mp4`;
+        parts.push(part);
+        const r = await run(['-y', '-ss', (inT + start / fps).toFixed(5), '-i', file, '-an', '-vf', `setpts=PTS-STARTPTS,fps=${fps},trim=end_frame=${end - start},reverse,setpts=N/(${fps}*TB)`, '-r', String(fps), ...enc, part]);
+        if (r.code !== 0) throw new Error('되감기 실패: ' + r.stderr.slice(-400));
+        send('media:proxyProgress', { file, progress: (total - start) / total });
+      }
+      await fsp.writeFile(list, parts.map((p) => `file '${path.basename(p)}'`).join('\n'));
+      const args = ['-y', '-f', 'concat', '-safe', '0', '-i', list];
+      if (info.hasAudio) {
+        const a = await run(['-y', '-ss', String(inT), '-to', String(outT), '-i', file, '-vn', '-af', 'areverse', snd]);
+        if (a.code !== 0) throw new Error('되감기 실패: ' + a.stderr.slice(-400));
+        args.push('-i', snd, '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '192k');
+      }
+      const r = await run([...args, '-c:v', 'copy', out + '.part.mp4']);
+      if (r.code !== 0) throw new Error('되감기 실패: ' + r.stderr.slice(-400));
+      await fsp.rename(out + '.part.mp4', out);
+    } finally {
+      for (const f of [...parts, list, snd]) await fsp.unlink(f).catch(() => {});
+    }
     return out;
+  });
+
+  // recordings come as WebM without a length and can't be jumped around in: keep them as WAV
+  ipcMain.handle('media:toWav', async (_e, file: string) => {
+    const out = file.replace(/\.\w+$/, '') + '.wav';
+    const r = await run(['-y', '-i', file, '-vn', '-ar', '48000', out]);
+    if (r.code !== 0) throw new Error('녹음 저장 실패: ' + r.stderr.slice(-400));
+    if (out !== file) await fsp.unlink(file).catch(() => {});
+    return out;
+  });
+
+  // iPhone photos (HEIC): the Mac's own converter turns them into JPEG
+  ipcMain.handle('media:heic', async (_e, file: string) => {
+    if (process.platform !== 'darwin') throw new Error('아이폰 HEIC 사진은 맥에서만 바로 열 수 있어요. JPG로 바꿔서 넣어 주세요');
+    const st = await fsp.stat(file);
+    const out = path.join(dirs.media(), `heic-${hashKey(file, st.size, st.mtimeMs)}.jpg`);
+    if (fs.existsSync(out)) return out;
+    const code = await new Promise<number>((res) => {
+      const p = spawn('/usr/bin/sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '92', file, '--out', out]);
+      p.on('close', (c) => res(c ?? 1));
+      p.on('error', () => res(1));
+    });
+    if (code !== 0 || !fs.existsSync(out)) throw new Error('HEIC 사진을 바꾸지 못했어요');
+    return out;
+  });
+
+  // files a project points to that are no longer there
+  ipcMain.handle('media:missing', async (_e, files: string[]) => {
+    const out: string[] = [];
+    for (const f of new Set(files)) if (f && !f.startsWith('data:') && !(await exists(f))) out.push(f);
+    return out;
+  });
+  // asks for a folder and finds files in it by name: { lower-case name: path }
+  ipcMain.handle('media:findInFolder', async (_e, names: string[]) => {
+    const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'], title: '영상이 들어 있는 폴더 고르기' });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const found = new Map<string, string>();
+    await findByName(r.filePaths[0], new Set(names.map((n) => n.toLowerCase())), found);
+    return Object.fromEntries(found);
   });
 
   // Speed curve: re-times a clip range so its speed changes smoothly (points = speeds spread evenly over the source range).
@@ -643,63 +774,56 @@ function registerIpc() {
     'export:start',
     async (
       _e,
-      opts: { outPath: string; width: number; height: number; fps: number; duration: number; quality: string; audio: AudioSegment[]; cover?: string; format?: 'mp4' | 'gif' },
+      opts: { outPath: string; width: number; height: number; fps: number; duration: number; quality: string; audio: AudioSegment[]; sources?: string[]; cover?: string; format?: 'mp4' | 'gif' },
     ) => {
-      if (exportSession) throw new Error('이미 내보내기가 진행 중입니다');
-      if (opts.format === 'gif') {
-        // animated GIF: best 256-colour palette for the whole clip, loops forever, no sound
+      if (exporting) throw new Error('이미 내보내기가 진행 중입니다');
+      exporting = true;
+      let tmpAudio: string | undefined;
+      try {
+        await checkOutPath(opts.outPath, opts.sources ?? []);
+        const part = partOf(opts.outPath);
+        // find out right away if this place can't be written to, not after an hour of work
+        await fsp.writeFile(part, '').catch((e) => { throw exportError(e.code === 'ENOENT' ? 'No such file or directory' : e.code === 'ENOSPC' ? 'ENOSPC' : 'Permission denied'); });
+        await fsp.unlink(part).catch(() => {});
+        if (opts.format === 'gif') {
+          // animated GIF: best 256-colour palette for the whole clip, loops forever, no sound
+          const enc = startEncoder([
+            '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${opts.width}x${opts.height}`, '-r', String(opts.fps), '-i', '-',
+            '-vf', 'split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4',
+            '-loop', '0', '-t', opts.duration.toFixed(3), part,
+          ]);
+          exportSession = { ...enc, cancelled: false, part, outPath: opts.outPath };
+          return true;
+        }
+        if (opts.audio.length) {
+          tmpAudio = path.join(dirs.cache(), `mix-${Date.now()}.wav`);
+          const r = await mix(opts.audio, opts.duration, tmpAudio);
+          if (r.code !== 0) throw exportError(r.stderr);
+        }
         const args = [
           '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${opts.width}x${opts.height}`, '-r', String(opts.fps), '-i', '-',
-          '-vf', 'split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4',
-          '-loop', '0', '-t', opts.duration.toFixed(3), opts.outPath,
         ];
-        const proc = spawn(ffmpegPath(), args, { windowsHide: true });
-        let stderr = '';
-        proc.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 100_000) stderr = stderr.slice(-50_000); });
-        proc.stdin.on('error', () => {});
-        const done = new Promise<{ code: number; stderr: string }>((resolve) => proc.on('close', (code) => resolve({ code: code ?? 1, stderr })));
-        exportSession = { proc, done, tmpAudio: undefined, cancelled: false };
+        if (tmpAudio) args.push('-i', tmpAudio);
+        else args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
+        const cover = opts.cover && fs.existsSync(opts.cover) ? opts.cover : undefined;
+        if (cover) args.push('-i', cover);
+        args.push('-map', '0:v', '-map', '1:a');
+        // cover picture: stored as the file's thumbnail, and saved next to the video for uploading
+        if (cover) args.push('-map', '2:v', '-c:v:1', 'mjpeg', '-disposition:v:1', 'attached_pic');
+        args.push(
+          '-c:v:0', 'libx264', '-preset', 'medium', '-crf', String(QUALITY_CRF[opts.quality] ?? 21), '-pix_fmt:v:0', 'yuv420p',
+          '-c:a', 'aac', '-b:a', '192k',
+          '-t', opts.duration.toFixed(3),
+          '-movflags', '+faststart',
+          part,
+        );
+        exportSession = { ...startEncoder(args), tmpAudio, cancelled: false, part, outPath: opts.outPath, cover };
         return true;
+      } catch (e) {
+        exporting = false;
+        if (tmpAudio) fsp.unlink(tmpAudio).catch(() => {});
+        throw e;
       }
-      let tmpAudio: string | undefined;
-      if (opts.audio.length) {
-        tmpAudio = path.join(dirs.cache(), `mix-${Date.now()}.wav`);
-        const r = await run(buildAudioMixArgs(opts.audio, opts.duration, tmpAudio));
-        if (r.code !== 0) throw new Error('오디오 합치기 실패: ' + r.stderr.slice(-600));
-      }
-      const args = [
-        '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${opts.width}x${opts.height}`, '-r', String(opts.fps), '-i', '-',
-      ];
-      if (tmpAudio) args.push('-i', tmpAudio);
-      else args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
-      const cover = opts.cover && fs.existsSync(opts.cover) ? opts.cover : null;
-      if (cover) args.push('-i', cover);
-      args.push('-map', '0:v', '-map', '1:a');
-      // cover picture: stored as the file's thumbnail, and saved next to the video for uploading
-      if (cover) {
-        args.push('-map', '2:v', '-c:v:1', 'mjpeg', '-disposition:v:1', 'attached_pic');
-        const ext = path.extname(cover) || '.png';
-        fsp.copyFile(cover, opts.outPath.replace(/\.mp4$/i, '') + '-cover' + ext).catch(() => {});
-      }
-      args.push(
-        '-c:v:0', 'libx264', '-preset', 'medium', '-crf', String(QUALITY_CRF[opts.quality] ?? 21), '-pix_fmt:v:0', 'yuv420p',
-        '-c:a', 'aac', '-b:a', '192k',
-        '-t', opts.duration.toFixed(3),
-        '-movflags', '+faststart',
-        opts.outPath,
-      );
-      const proc = spawn(ffmpegPath(), args, { windowsHide: true });
-      let stderr = '';
-      proc.stderr.on('data', (d) => {
-        stderr += d.toString();
-        if (stderr.length > 100_000) stderr = stderr.slice(-50_000);
-      });
-      proc.stdin.on('error', () => {});
-      const done = new Promise<{ code: number; stderr: string }>((resolve) =>
-        proc.on('close', (code) => resolve({ code: code ?? 1, stderr })),
-      );
-      exportSession = { proc, done, tmpAudio, cancelled: false };
-      return true;
     },
   );
 
@@ -707,31 +831,35 @@ function registerIpc() {
   // the whole timeline's sound as 16 kHz mono float samples (input for speech recognition)
   ipcMain.handle('audio:timelinePcm', async (_e, duration: number, segs: AudioSegment[]) => {
     if (!segs.length) return null;
-    const mix = path.join(dirs.cache(), `asr-${Date.now()}.wav`);
-    const r = await run(buildAudioMixArgs(segs, duration, mix));
+    const wav = path.join(dirs.cache(), `asr-${Date.now()}.wav`);
+    const r = await mix(segs, duration, wav);
     if (r.code !== 0) throw new Error('오디오 합치기 실패: ' + r.stderr.slice(-600));
     const chunks: Buffer[] = [];
     await new Promise<void>((resolve, reject) => {
-      const p = spawn(ffmpegPath(), ['-v', 'error', '-i', mix, '-ac', '1', '-ar', '16000', '-f', 'f32le', '-'], { windowsHide: true });
+      const p = spawn(ffmpegPath(), ['-v', 'error', '-i', wav, '-ac', '1', '-ar', '16000', '-f', 'f32le', '-'], { windowsHide: true });
       p.stdout.on('data', (d: Buffer) => chunks.push(d));
       p.on('error', reject);
       p.on('close', () => resolve());
     });
-    fsp.unlink(mix).catch(() => {});
+    fsp.unlink(wav).catch(() => {});
     const buf = Buffer.concat(chunks);
     return new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength - (buf.byteLength % 4)));
   });
 
   ipcMain.handle('export:audioOnly', async (_e, outPath: string, duration: number, segs: AudioSegment[]) => {
     if (!segs.length) throw new Error('소리가 있는 클립이 없어요');
-    const wav = outPath.toLowerCase().endsWith('.wav');
-    const mix = wav ? outPath : path.join(dirs.cache(), `mix-${Date.now()}.wav`);
-    const r = await run(buildAudioMixArgs(segs, duration, mix));
-    if (r.code !== 0) throw new Error('오디오 합치기 실패: ' + r.stderr.slice(-600));
-    if (!wav) {
-      const e = await run(['-y', '-i', mix, '-c:a', 'libmp3lame', '-b:a', '192k', outPath]);
-      fsp.unlink(mix).catch(() => {});
-      if (e.code !== 0) throw new Error('MP3 저장 실패: ' + e.stderr.slice(-600));
+    await checkOutPath(outPath, segs.map((s) => s.path));
+    const wav = path.join(dirs.cache(), `mix-${Date.now()}.wav`);
+    const part = partOf(outPath);
+    try {
+      const r = await mix(segs, duration, wav);
+      if (r.code !== 0) throw exportError(r.stderr);
+      const e = await run(['-y', '-i', wav, ...(/\.wav$/i.test(outPath) ? ['-c', 'copy'] : ['-c:a', 'libmp3lame', '-b:a', '192k']), part]);
+      if (e.code !== 0) throw exportError(e.stderr);
+      await fsp.rename(part, outPath);
+    } finally {
+      await fsp.unlink(wav).catch(() => {});
+      await fsp.unlink(part).catch(() => {});
     }
     return true;
   });
@@ -739,8 +867,17 @@ function registerIpc() {
   ipcMain.handle('export:frame', async (_e, frame: Uint8Array) => {
     const s = exportSession;
     if (!s) throw new Error('내보내기 세션 없음');
+    const ended = async () => { throw exportError((await s.done).stderr); };
+    if (s.proc.exitCode !== null || s.proc.signalCode !== null || s.proc.stdin.destroyed) await ended();
     const ok = s.proc.stdin.write(Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength));
-    if (!ok) await new Promise<void>((res) => s.proc.stdin.once('drain', () => res()));
+    // the encoder may stop while we wait (disk full…): then say so instead of waiting forever
+    if (!ok) {
+      let drained: () => void = () => {};
+      const drain = new Promise<'drain'>((res) => { drained = () => res('drain'); s.proc.stdin.once('drain', drained); });
+      const first = await Promise.race([drain, s.done.then(() => 'end' as const)]);
+      s.proc.stdin.removeListener('drain', drained);
+      if (first === 'end') await ended();
+    }
     return true;
   });
 
@@ -750,8 +887,17 @@ function registerIpc() {
     s.proc.stdin.end();
     const r = await s.done;
     exportSession = null;
+    exporting = false;
     if (s.tmpAudio) fsp.unlink(s.tmpAudio).catch(() => {});
-    if (r.code !== 0 && !s.cancelled) throw new Error('인코딩 실패: ' + r.stderr.slice(-600));
+    if (r.code !== 0) {
+      await fsp.unlink(s.part).catch(() => {});
+      throw exportError(r.stderr);
+    }
+    await fsp.rename(s.part, s.outPath).catch(async (e) => {
+      await fsp.unlink(s.part).catch(() => {});
+      throw new Error(e.code === 'EBUSY' || e.code === 'EPERM' ? '같은 이름의 파일이 다른 프로그램에서 열려 있어요. 닫고 다시 내보내 주세요.' : String(e.message));
+    });
+    if (s.cover) await fsp.copyFile(s.cover, s.outPath.replace(/\.mp4$/i, '') + '-cover' + (path.extname(s.cover) || '.png')).catch(() => {});
     return true;
   });
 
@@ -762,11 +908,14 @@ function registerIpc() {
     s.proc.kill('SIGKILL');
     await s.done;
     exportSession = null;
+    exporting = false;
     if (s.tmpAudio) fsp.unlink(s.tmpAudio).catch(() => {});
+    await fsp.unlink(s.part).catch(() => {});
     return true;
   });
 
   // ---------- projects ----------
+  let saving: Promise<void> = Promise.resolve();
   const safeId = (id: string) => id.replace(/[^\w\-]/g, '');
   ipcMain.handle('project:list', async () => {
     const files = (await fsp.readdir(dirs.projects())).filter((f) => f.endsWith('.moa'));
@@ -783,8 +932,13 @@ function registerIpc() {
   });
   ipcMain.handle('project:save', async (_e, id: string, json: string) => {
     const file = path.join(dirs.projects(), safeId(id) + '.moa');
-    await fsp.writeFile(file + '.tmp', json, 'utf8');
-    await fsp.rename(file + '.tmp', file);
+    // one after the other: two saves at once would write into the same temporary file
+    const job = saving.then(async () => {
+      await fsp.writeFile(file + '.tmp', json, 'utf8');
+      await fsp.rename(file + '.tmp', file);
+    });
+    saving = job.catch(() => {});
+    await job;
     return true;
   });
   ipcMain.handle('project:load', async (_e, id: string) =>
@@ -900,8 +1054,11 @@ app.on('open-file', (e, file) => { e.preventDefault(); openFromOs(file); });
 if (!app.requestSingleInstanceLock()) app.quit();
 else app.on('second-instance', (_e, argv) => { const f = argv.find((a) => /\.moa$/i.test(a)); if (f) openFromOs(f); else if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 
-type PMedia = { id: string; path: string; playPath: string; name: string };
-type PFile = { id: string; name: string; media: PMedia[]; tracks: { clips: { sticker?: { kind: string; value: string } }[] }[]; savedFrom?: string };
+type PMedia = { id: string; path: string; playPath: string; name: string; thumb?: string };
+type PTrack = { clips: { sticker?: { kind: string; value: string }; voice?: { file: string } }[] };
+type PFile = { id: string; name: string; media: PMedia[]; tracks: PTrack[]; compounds?: Record<string, { tracks?: PTrack[] }>; savedFrom?: string };
+/** every clip, also the ones inside compound clips */
+const clipsOf = (p: PFile) => [...p.tracks, ...Object.values(p.compounds ?? {}).flatMap((d) => d.tracks ?? [])].flatMap((t) => t.clips ?? []);
 const exists = (p: string) => fsp.access(p).then(() => true, () => false);
 
 /** .moa = the project as JSON. Archive = a folder with the .moa and copies of every file it uses (paths stored relative). */
@@ -946,7 +1103,10 @@ async function saveProjectFile(json: string, name: string, archive: boolean): Pr
     m.path = await copy(m.path);
     m.playPath = m.playPath === orig ? m.path : await copy(m.playPath);
   }
-  for (const t of p.tracks) for (const c of t.clips) if (c.sticker?.kind === 'image') c.sticker.value = await copy(c.sticker.value);
+  for (const c of clipsOf(p)) {
+    if (c.sticker?.kind === 'image') c.sticker.value = await copy(c.sticker.value);
+    if (c.voice?.file) c.voice.file = await copy(c.voice.file);
+  }
   const out = path.join(folder, path.basename(folder) + '.moa');
   await fsp.writeFile(out, JSON.stringify(p), 'utf8');
   return out;
@@ -989,10 +1149,17 @@ async function openProjectFile(file?: string): Promise<{ json: string; file: str
   };
   for (const m of p.media) {
     const same = m.playPath === m.path;
-    await fix(m.path, (v) => { m.path = v; if (same) m.playPath = v; });
-    if (!same) await fix(m.playPath, (v) => { m.playPath = v; });
+    const old = m.path;
+    await fix(m.path, (v) => { if (same || m.playPath === old) m.playPath = v; m.path = v; });
+    if (same) continue;
+    const copyOf = await resolve(m.playPath);
+    if (copyOf) m.playPath = copyOf;
+    else { m.playPath = m.path; delete m.thumb; } // the compatible copy is gone: the page makes a new one from the original
   }
-  for (const t of p.tracks) for (const c of t.clips) if (c.sticker?.kind === 'image') { const s = c.sticker; await fix(s.value, (v) => { s.value = v; }); }
+  for (const c of clipsOf(p)) {
+    if (c.sticker?.kind === 'image') { const s = c.sticker; await fix(s.value, (v) => { s.value = v; }); }
+    if (c.voice?.file) c.voice.file = (await resolve(c.voice.file)) ?? ''; // '' = the page makes it again
+  }
   if (lost.length) {
     const ask = await dialog.showMessageBox(win!, {
       type: 'question',
@@ -1020,6 +1187,7 @@ async function openProjectFile(file?: string): Promise<{ json: string; file: str
 
 app.whenReady().then(async () => {
   await ensureDirs();
+  await sweepCache();
   protocol.handle('moa', serveFile);
   registerIpc();
   buildMenu();
@@ -1029,6 +1197,8 @@ app.whenReady().then(async () => {
   });
 });
 
+let quitting = false;
+app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });

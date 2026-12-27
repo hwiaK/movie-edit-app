@@ -4,7 +4,8 @@ import { useStore } from '../model/store';
 import { closeAllCompounds } from './compound';
 import { Project } from '../model/types';
 import { saveNow } from './persist';
-import { uid } from './util';
+import { baseName, uid } from './util';
+import { usedBy } from '../model/compound';
 import { defaultText, makeClip, makeTrack, projectDuration } from '../model/defaults';
 import { importFiles } from './mediaImport';
 import { Clip, Track } from '../model/types';
@@ -63,6 +64,45 @@ async function prepareMedia(p: Project) {
 
 const S = () => useStore.getState();
 
+const allClips = (p: Project) => [...p.tracks, ...Object.values(p.compounds ?? {}).flatMap((d) => d.tracks)].flatMap((t) => t.clips);
+
+/** original files the project uses that are no longer where they were */
+export async function findMissing(p: Project): Promise<string[]> {
+  const used = usedBy(p, allClips(p)).media;
+  const files = p.media.filter((m) => used.has(m.id)).flatMap((m) => [m.path, m.playPath]);
+  for (const c of allClips(p)) if (c.sticker?.kind === 'image') files.push(c.sticker.value);
+  return files.length ? window.moa.missingFiles(files) : [];
+}
+
+/** asks for a folder, finds the missing files in it by name and connects them again; returns how many are still missing */
+export async function relinkMissing(missing: string[]): Promise<number> {
+  const found = await window.moa.findInFolder(missing.map(baseName));
+  if (!found || !S().project) return missing.length;
+  const now = (f: string) => (missing.includes(f) ? found[baseName(f).toLowerCase()] : undefined);
+  S().update((p) => {
+    for (const m of p.media) {
+      const a = now(m.path), b = now(m.playPath);
+      if (a) { if (m.playPath === m.path) m.playPath = a; m.path = a; }
+      if (b) m.playPath = b;
+    }
+    for (const c of allClips(p)) if (c.sticker?.kind === 'image') c.sticker.value = now(c.sticker.value) ?? c.sticker.value;
+  });
+  await saveNow();
+  return missing.filter((f) => !now(f)).length;
+}
+
+/** voice effects whose processed file didn't come along with the project are made again */
+async function remakeVoices() {
+  const p = S().project;
+  if (!p) return;
+  for (const c of allClips(p)) {
+    if (!c.voice || c.voice.file) continue;
+    const m = p.media.find((x) => x.id === c.mediaId);
+    const file = m ? await window.moa.makeAudioFx(m.playPath, c.voice.preset, c.voice.denoise).catch(() => '') : '';
+    S().update((q) => { for (const x of allClips(q)) if (x.id === c.id && x.voice) { if (file) x.voice.file = file; else x.voice = undefined; } }, false);
+  }
+}
+
 export async function saveProjectFile(archive: boolean) {
   const p = S().project;
   if (!p) return S().showToast('먼저 프로젝트를 열어 주세요');
@@ -98,6 +138,7 @@ export async function openProjectFile(file?: string) {
     if (list.some((x) => x.id === p.id)) p.id = uid('p_');
     p.updatedAt = Date.now();
     S().open(p);
+    await remakeVoices();
     await saveNow();
     S().showToast(r.missing ? `열었어요. 찾지 못한 파일 ${r.missing}개는 빈 화면으로 보여요` : '프로젝트 파일을 열었어요');
   } catch (e) {

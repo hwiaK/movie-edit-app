@@ -608,3 +608,9 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .tl-toolbar button { white-space: nowrap; flex-shrink: 0; }
 @media (max-width: 1640px) { .tl-toolbar .tool-btn.ctx { font-size: 0; padding: 5px 6px; } .tl-toolbar .zoom { width: 90px; } }
 @media (max-width: 1280px) { .tl-toolbar .tool-btn:has(svg) { font-size: 0; } .tl-toolbar .zoom { width: 70px; } }
+
+/* ---------- files that were moved or deleted ---------- */
+.missing-media { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: #4a2f12; border-bottom: 1px solid #7a4e1d; font-size: 13px; flex: none; }
+.missing-media span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.missing-media button { padding: 6px 12px; flex: none; }
+.export-missing { font-size: 13px; }

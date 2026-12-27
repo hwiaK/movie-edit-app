@@ -161,7 +161,7 @@ export interface Clip {
   animOut?: AnimSpec;
   text?: TextStyle;
   /** compound clip (Final Cut ⌥G): shows part of a compound (project.compounds[ref]) from `in` for `duration`
-   *  seconds (speed is always 1). Several clips can show the same compound, like Final Cut. */
+   *  seconds of its own time per `speed`. Several clips can show the same compound, like Final Cut. */
   compound?: { ref: string };
   /** empty space on the magnetic main track (Final Cut's gap clip): nothing is shown or heard */
   gap?: boolean;

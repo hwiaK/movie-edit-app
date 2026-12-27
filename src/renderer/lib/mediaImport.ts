@@ -52,11 +52,12 @@ export async function importFiles(paths: string[]): Promise<Media[]> {
   const out: Media[] = [];
   const { setBusy, showToast } = useStore.getState();
   for (let i = 0; i < paths.length; i++) {
-    const path = paths[i];
+    let path = paths[i];
     const name = baseName(path);
     setBusy({ label: `가져오는 중: ${name}`, progress: i / paths.length });
     try {
       const kind = kindFromPath(path);
+      if (/\.hei[cf]$/i.test(path)) path = await window.moa.convertHeic(path);
       const info = await window.moa.probe(path);
       const media: Media = {
         id: uid('m_'), path, playPath: path, name, kind,
@@ -107,7 +108,8 @@ export async function importFiles(paths: string[]): Promise<Media[]> {
       out.push(media);
     } catch (e) {
       console.error(e);
-      showToast(`가져오지 못했어요: ${name}`);
+      const why = String((e as Error)?.message ?? '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      showToast(/HEIC/.test(why) ? why : `가져오지 못했어요: ${name}`);
     }
   }
   setBusy(null);

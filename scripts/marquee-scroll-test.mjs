@@ -33,8 +33,8 @@ await win.mouse.move(box.x + 400, row.y + row.height / 2, { steps: 5 });
 await win.mouse.move(box.x + box.width - 5, row.y + row.height / 2, { steps: 5 });
 for (let i = 0; i < 5; i++) { await win.waitForTimeout(500); console.log(await win.evaluate(() => [document.querySelector(".tl-scroll").scrollLeft, window.__moa.store.getState().multi.length, document.querySelector(".marquee, .tl-marquee")?.getAttribute("style")])); }
 const sel = await win.evaluate(() => window.__moa.store.getState().multi.length);
-// every clip the box reaches is selected
-const reach = await win.evaluate(() => { const m = document.querySelector('.tl-marquee, .marquee').getBoundingClientRect(); return [...document.querySelectorAll('.clip[data-clip]')].filter((c) => c.getBoundingClientRect().left < m.right).length; });
+// every clip the box reaches is selected (counted from the project: clips far off screen are not on the page)
+const reach = await win.evaluate(() => { const m = document.querySelector('.tl-marquee, .marquee').getBoundingClientRect(), c0 = document.querySelector('.tl-content').getBoundingClientRect(), s = window.__moa.store.getState(); return s.project.tracks.find((t) => t.kind === 'video').clips.filter((c) => c0.left + 150 + c.start * s.zoom < m.right).length; });
 const sl = await win.evaluate(() => document.querySelector('.tl-scroll').scrollLeft);
 await win.mouse.up();
 console.log({ total, visible, sel, sl });

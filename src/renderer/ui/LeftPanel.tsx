@@ -222,7 +222,7 @@ function MyStylesBrowser() {
 function StickerTab() {
   const addImage = async () => {
     const paths = await window.moa.openMedia();
-    for (const p of paths) addSticker('image', p);
+    for (const p of paths) addSticker('image', /\.hei[cf]$/i.test(p) ? await window.moa.convertHeic(p).catch(() => p) : p);
   };
   return (
     <div>

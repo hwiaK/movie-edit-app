@@ -4,6 +4,7 @@ import { useStore } from '../model/store';
 import { collectAudio, runExport, ExportHandle } from '../render/exporter';
 import { projectDuration } from '../model/defaults';
 import { fmtTime } from '../lib/util';
+import { findMissing } from '../lib/projectFile';
 import { Icon } from './icons';
 
 const RES = [
@@ -27,6 +28,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
   const [outPath, setOutPath] = useState('');
+  const [missing, setMissing] = useState(0);
+  useEffect(() => { findMissing(project).then((l) => setMissing(l.length)); }, []);
   const handle = useRef<ExportHandle | null>(null);
   const started = useRef(0);
 
@@ -61,7 +64,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       setState('done');
     } catch (e) {
       if (String(e).includes('cancelled')) setState('idle');
-      else { setError(String(e instanceof Error ? e.message : e)); setState('error'); }
+      else { setError(String(e instanceof Error ? e.message : e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); setState('error'); }
     }
   };
 
@@ -70,7 +73,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="modal-bg">
-      <div className="modal export-modal">
+      <div className={`modal export-modal ${state}`}>
         {state !== 'running' && <button className="modal-x" onClick={onClose}><Icon name="close" /></button>}
         <h2>내보내기</h2>
         {state === 'idle' && (
@@ -122,6 +125,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             </label>
             <p className="muted">{W}×{H} · {fmtTime(dur)} · MP4 (H.264)</p>
             </>}
+            {missing > 0 && <p className="err export-missing">원본 파일 {missing}개를 찾을 수 없어요. 그대로 내보내면 그 부분은 검은 화면이나 무음이 돼요.</p>}
             <p className="hint">워터마크 없이 저장돼요. 인터넷 연결도 필요 없어요.</p>
             <button className="wide-btn primary big" disabled={dur <= 0} onClick={start}><Icon name="export" /> 내보내기 시작</button>
           </>
