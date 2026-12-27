@@ -1,6 +1,6 @@
 // Markers (M key) and music beats: find beats in a song, cut the main track on beats, fit clip lengths to beats.
 import { useStore } from '../model/store';
-import { closeGaps, findClip, maxDuration, mediaOf, splitClip } from '../model/ops';
+import { closeGaps, findClip, followMain, maxDuration, mediaOf, splitClip } from '../model/ops';
 
 const S = () => useStore.getState();
 const EPS = 1 / 120;
@@ -99,6 +99,7 @@ export function fitClipsToBeats() {
       c.start = cursor;
       cursor += c.duration;
     }
+    followMain(S().project!, p);
   });
   S().showToast(n ? `클립 ${n}개의 길이를 박자에 맞췄어요` : '이미 박자에 맞아요');
 }

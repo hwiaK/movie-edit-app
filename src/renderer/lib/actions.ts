@@ -3,12 +3,14 @@ import { useStore } from '../model/store';
 import { AnimProp, BoardData, Clip, Media, Project } from '../model/types';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
 import {
-  addTrack, carve, cleanupTracks, cutKeys, fillGaps, positionPlace, slideClip, clipForMedia, closeGaps, findClip, followMain, freeTrack, mediaOf, prevAdjacent, removeClip, resolveOverlaps, splitClip, trackEnd, trackFor,
+  addTrack, carve, cleanupTracks, cutKeys, fillGaps, insertMain, positionPlace, setSpeed, settleLength, slideClip, clipForMedia, closeGaps, findClip, followMain, freeTrack, mediaOf, prevAdjacent, removeClip, resolveOverlaps, splitClip, trackEnd, trackFor,
 } from '../model/ops';
-import { uid } from './util';
+import { baseName, kindFromPath, uid } from './util';
+import { usedBy } from '../model/compound';
 import { importFiles } from './mediaImport';
 import { aiSpeak, isAiVoice } from './aiVoice';
 import { propValue } from '../render/compositor';
+import { captureClip } from '../ui/Preview';
 
 const S = () => useStore.getState();
 
@@ -105,6 +107,7 @@ export function addBoard(data: BoardData) {
 }
 
 export function addSticker(kind: 'svg' | 'emoji' | 'image', value: string) {
+  if (kind === 'image' && !value.startsWith('data:') && kindFromPath(value) !== 'image') return S().showToast('스티커로는 사진 파일(PNG, JPG 등)만 쓸 수 있어요');
   const { time } = S();
   let id = '';
   S().update((p) => {
@@ -139,6 +142,7 @@ export function splitAtPlayhead() {
     target = main?.clips.find((c) => time > c.start && time < c.start + c.duration);
   }
   if (!target) return S().showToast('재생 위치에 자를 클립이 없어요');
+  if (blocked([target.id])) return;
   const id = target.id;
   let newId: string | null = null;
   S().update((p) => { newId = splitClip(p, id, time); });
@@ -151,8 +155,18 @@ export function selectedIds(): string[] {
   return multi.length ? multi : selectedId ? [selectedId] : [];
 }
 
+const LOCKED = '잠긴 트랙이에요. 트랙 이름 옆의 자물쇠를 풀면 고칠 수 있어요';
+const locked = (id: string) => !!findClip(S().project!, id)?.track.locked;
+/** true (with a message) when every one of these clips is on a locked track */
+function blocked(ids: string[]) {
+  if (!ids.length || !ids.every(locked)) return false;
+  S().showToast(LOCKED);
+  return true;
+}
+
 export function deleteSelected(ripple = false) {
-  const ids = selectedIds();
+  if (blocked(selectedIds())) return;
+  const ids = selectedIds().filter((id) => !locked(id));
   if (!ids.length) return;
   S().update((p) => {
     // remove later clips first so ripple shifts stay correct
@@ -169,28 +183,37 @@ export function deleteSelected(ripple = false) {
 }
 
 export function duplicateSelected() {
-  const { selectedId } = S();
-  if (!selectedId) return;
-  let id = '';
+  if (blocked(selectedIds())) return;
+  const ids = selectedIds().filter((id) => !locked(id));
+  if (!ids.length) return;
+  const made: string[] = [];
   S().update((p) => {
-    const f = findClip(p, selectedId);
-    if (!f) return;
-    const c: Clip = structuredClone(f.clip);
-    c.id = uid('c_');
-    c.start = f.clip.start + f.clip.duration;
-    c.transition = undefined;
-    if (f.track === p.tracks.find((t) => t.kind === 'video')) {
-      // magnetic main track: the copy goes right after the original and later clips move along
-      f.track.clips.splice(f.index + 1, 0, c);
-      let end = 0;
-      for (const x of f.track.clips) { x.start = end; end += x.duration; }
-    } else {
-      f.track.clips.push(c);
-      resolveOverlaps(f.track, c.id);
+    const main = p.tracks.find((t) => t.kind === 'video');
+    const src = ids.map((id) => findClip(p, id)!).filter((f) => f && !f.clip.gap).sort((a, b) => a.clip.start - b.clip.start);
+    const copy = (c: Clip) => { const n: Clip = structuredClone(c); n.id = uid('c_'); n.transition = undefined; made.push(n.id); return n; };
+    // magnetic main track: the copies go right after the last picked clip and everything later moves along
+    const mains = src.filter((f) => f.track === main);
+    if (main && mains.length) {
+      insertMain(p, mains.map((f) => copy(f.clip)), mains[mains.length - 1].clip.start + mains[mains.length - 1].clip.duration);
+      followMain(S().project!, p, new Set(made));
     }
-    id = c.id;
+    const rest = src.filter((f) => f.track !== main);
+    if (rest.length) {
+      const from = rest[0].clip.start, len = Math.max(...rest.map((f) => f.clip.start + f.clip.duration)) - from;
+      for (const f of rest) {
+        const c = copy(f.clip);
+        const t = findClip(p, f.clip.id)?.track ?? f.track;
+        // next to a copied main clip they stay over it, otherwise they follow the originals
+        const host = mains.findIndex((x) => { const o = S().project!.tracks.flatMap((q) => q.clips).find((q) => q.id === x.clip.id)!; return f.clip.start >= o.start - 1e-6 && f.clip.start < o.start + o.duration; });
+        const nh = host >= 0 ? findClip(p, made[host])!.clip : null;
+        const oh = host >= 0 ? findClip(p, mains[host].clip.id)!.clip : null;
+        c.start = nh && oh ? nh.start + (findClip(p, f.clip.id)!.clip.start - oh.start) : f.clip.start + len;
+        const free = !t.clips.some((o) => o.start < c.start + c.duration - 1e-4 && o.start + o.duration > c.start + 1e-4);
+        if (free || !nh) { t.clips.push(c); resolveOverlaps(t, c.id); } else freeTrack(p, t.kind, c.start, c.duration).clips.push(c);
+      }
+    }
   });
-  if (id) S().select(id);
+  if (made.length > 1) S().setMulti(made); else if (made.length) S().select(made[0]);
 }
 
 export function copySelected() {
@@ -198,32 +221,56 @@ export function copySelected() {
   if (!project) return;
   const clips = selectedIds().map((id) => findClip(project, id)?.clip).filter(Boolean) as Clip[];
   if (!clips.length) return;
-  S().setClipboard(structuredClone(clips).sort((a, b) => a.start - b.start));
+  const main = project.tracks.find((t) => t.kind === 'video');
+  // the files and compound contents go along, so the clips can also be pasted into another project
+  const used = usedBy(project, clips);
+  const from = {
+    main: clips.filter((c) => main?.clips.includes(c)).map((c) => c.id),
+    media: project.media.filter((m) => used.media.has(m.id)),
+    compounds: Object.fromEntries(Object.entries(project.compounds ?? {}).filter(([id]) => used.compounds.has(id))),
+  };
+  S().setClipboard(structuredClone(clips).sort((a, b) => a.start - b.start), structuredClone(from));
   // ⌘C also remembers the clip's settings for 속성 붙여넣기 (⌘⇧V), like Final Cut
   const primary = findClip(project, S().selectedId)?.clip ?? clips[0];
   S().setAttrSource(structuredClone(primary));
   S().showToast(clips.length > 1 ? `${clips.length}개 복사했어요` : '복사했어요');
 }
 
+/** ⌘V: clips copied from the main track are inserted into it at the playhead, everything else lands at the playhead */
 export function paste() {
-  const { clipboard, time, project } = S();
+  const { clipboard, clipFrom, time, project } = S();
   if (!clipboard?.length || !project) return;
   const ids: string[] = [];
   const t0 = Math.min(...clipboard.map((c) => c.start));
+  let end = 0;
   S().update((p) => {
+    for (const m of clipFrom?.media ?? []) if (!p.media.some((x) => x.id === m.id)) p.media.push(structuredClone(m));
+    for (const [id, d] of Object.entries(clipFrom?.compounds ?? {})) if (!p.compounds?.[id]) p.compounds = { ...(p.compounds ?? {}), [id]: structuredClone(d) };
+    const main = trackFor(p, 'video');
+    const copy = (src: Clip) => { const c: Clip = structuredClone(src); c.id = uid('c_'); c.transition = undefined; ids.push(c.id); return c; };
+    const mains = main.locked ? [] : clipboard.filter((c) => clipFrom?.main.includes(c.id)).map((src) => ({ src, c: copy(src) }));
+    if (mains.length) {
+      insertMain(p, mains.map((x) => x.c), time);
+      followMain(S().project!, p, new Set(ids));
+      const last = mains[mains.length - 1].c;
+      end = last.start + last.duration;
+    }
+    const base = mains.length ? mains[0].c.start : time;
     for (const src of clipboard) {
-      const c: Clip = structuredClone(src);
-      c.id = uid('c_');
-      c.start = time + (src.start - t0);
-      c.transition = undefined;
+      if (mains.some((x) => x.src === src)) continue;
+      const c = copy(src);
+      // a title copied together with the clip under it stays over the copy
+      const host = mains.find((x) => src.start >= x.src.start - 1e-6 && src.start < x.src.start + x.src.duration - 1e-6);
+      c.start = Math.max(0, host ? host.c.start + (src.start - host.src.start) : base + (src.start - t0));
       const kind = c.text || c.board ? 'text' : c.sticker ? 'sticker' : c.effect ? 'effect' : mediaOf(p, c)?.kind === 'audio' ? 'audio' : 'video';
-      const tr = freeTrack(p, kind, c.start, c.duration);
+      let tr = freeTrack(p, kind, c.start, c.duration);
+      if (tr === main) tr = addTrack(p, 'video', '오버레이'); // a picture that was above the main track stays above it
       tr.clips.push(c);
       resolveOverlaps(tr, c.id);
-      ids.push(c.id);
     }
   });
   if (ids.length > 1) S().setMulti(ids); else S().select(ids[0]);
+  if (end) S().setTime(end); // like Final Cut: the next ⌘V goes after this one
 }
 
 /** separates a video's sound onto an audio track */
@@ -247,50 +294,74 @@ export function detachAudio(clipId: string) {
 
 export async function reverseClip(clipId: string) {
   const { project } = S();
-  if (!project) return;
+  if (!project || blocked([clipId])) return;
   const f = findClip(project, clipId);
   const m = mediaOf(project, f?.clip);
   if (!f || !m || m.kind !== 'video') return;
-  S().setBusy({ label: '거꾸로 재생 만드는 중…', progress: 0.5 });
+  const label = '거꾸로 재생 만드는 중…';
+  const off = window.moa.onProxyProgress((p) => { if (p.file === m.playPath) S().setBusy({ label, progress: p.progress }); });
+  S().setBusy({ label, progress: 0 });
   try {
     const srcOut = f.clip.in + f.clip.duration * f.clip.speed;
     const out = await window.moa.makeReverse(m.playPath, f.clip.in, srcOut);
     const rm: Media = { ...m, id: uid('m_'), path: out, playPath: out, name: m.name + ' (거꾸로)', duration: srcOut - f.clip.in };
+    const v = f.clip.voice;
+    const file = v && await window.moa.makeAudioFx(out, v.preset, v.denoise);
     S().update((p) => {
       p.media.push(rm);
-      const ff = findClip(p, clipId);
-      if (ff) { ff.clip.mediaId = rm.id; ff.clip.in = 0; }
+      const c = findClip(p, clipId)?.clip;
+      if (!c) return;
+      c.mediaId = rm.id;
+      c.in = 0;
+      // the volume line and the fades belong to the sound: they turn around with it
+      if (c.keyframes.volume) c.keyframes.volume = c.keyframes.volume.map((k) => ({ ...k, t: c.duration - k.t })).reverse();
+      [c.fadeIn, c.fadeOut] = [c.fadeOut, c.fadeIn];
+      if (v && file) c.voice = { ...v, file };
+      // colour table, steadying and speed curve are part of the new file now
+      c.lut = c.stab = c.curve = undefined;
     });
   } catch (e) {
-    S().showToast(String(e));
+    console.error(e);
+    S().showToast('거꾸로 재생을 만들지 못했어요');
   } finally {
+    off();
     S().setBusy(null);
   }
 }
 
-/** grabs the current frame of a clip as a still image clip (freeze frame) */
-export async function freezeFrame(canvas: HTMLCanvasElement | null) {
+/** puts the current picture of a clip into the timeline as a still (freeze frame) */
+export async function freezeFrame() {
   const { project, selectedId, time } = S();
-  if (!project || !canvas) return;
-  const f = findClip(project, selectedId);
-  if (!f || !f.clip.mediaId) return S().showToast('영상 클립을 먼저 선택하세요');
-  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
-  if (!blob) return;
-  const path = await window.moa.writeBinary('freeze.png', await blob.arrayBuffer());
-  const media: Media = {
-    id: uid('m_'), path, playPath: path, name: '정지 화면', kind: 'image', duration: 0,
-    width: canvas.width, height: canvas.height, hasAudio: false,
-  };
-  const id = f.clip.id;
+  if (!project) return;
+  const under = (c: Clip) => time >= c.start - 1e-6 && time < c.start + c.duration;
+  const main = project.tracks.find((t) => t.kind === 'video');
+  let f = findClip(project, selectedId);
+  // the selected clip isn't at the playhead: take the main clip that is
+  if (!f || f.track.kind === 'audio' || !(f.clip.mediaId || f.clip.compound) || !under(f.clip)) f = findClip(project, main?.clips.find(under)?.id ?? null);
+  if (!f || !(f.clip.mediaId || f.clip.compound)) return S().showToast('멈출 장면이 있는 영상 위로 재생 위치를 옮겨 주세요');
+  if (blocked([f.clip.id])) return;
+  const id = f.clip.id, onMain = f.track === main;
+  const shot = await captureClip(id, time, onMain);
+  if (!shot) return;
+  const path = await window.moa.writeBinary('freeze.png', shot);
+  const [media] = await importFiles([path]);
+  if (!media) return;
+  media.name = '정지 화면';
+  const still = makeClip({ start: time, duration: 2, mediaId: media.id, fit: 'fill' });
   S().update((p) => {
     p.media.push(media);
-    const newRight = splitClip(p, id, time);
-    const ff = findClip(p, id)!;
-    const still = makeClip({ start: time, duration: 2, mediaId: media.id, fit: 'fill' });
+    if (onMain) {
+      insertMain(p, [still], time);
+      followMain(S().project!, p, new Set([still.id]));
+      return;
+    }
+    splitClip(p, id, time);
+    const ff = findClip(p, id);
+    if (!ff) return;
     ff.track.clips.push(still);
     resolveOverlaps(ff.track, still.id);
-    void newRight;
   });
+  S().select(still.id);
 }
 
 export function applyTransition(type: string | null, duration = 0.6, all = false) {
@@ -306,7 +377,7 @@ export function applyTransition(type: string | null, duration = 0.6, all = false
     return S().showToast(type ? '모든 클립 사이에 전환을 넣었어요' : '전환을 모두 지웠어요');
   }
   const f = findClip(project, selectedId);
-  if (!f || f.track.kind === 'audio' || !f.clip.mediaId) return S().showToast('뒤쪽 영상 클립을 선택하거나 클립 사이의 ⧉ 버튼을 눌러주세요');
+  if (!f || f.track.kind === 'audio' || !(f.clip.mediaId || f.clip.compound)) return S().showToast('뒤쪽 영상 클립을 선택하거나 클립 사이의 ⧉ 버튼을 눌러주세요');
   if (!prevAdjacent(f.track, f.clip, project.fps)) return S().showToast('바로 앞에 붙어 있는 클립이 있어야 전환을 넣을 수 있어요');
   S().update((p) => {
     const ff = findClip(p, selectedId)!;
@@ -316,17 +387,18 @@ export function applyTransition(type: string | null, duration = 0.6, all = false
 }
 
 export function applyFilterPreset(preset: string | null, all = false) {
-  const { project, selectedId } = S();
+  const { project } = S();
   if (!project) return;
+  const takes = (p: Project, c: Clip | undefined) => !!c && (!!c.compound || !!c.sticker || (!!c.mediaId && mediaOf(p, c)?.kind !== 'audio'));
   if (all) {
     S().update((p) => {
-      for (const t of p.tracks) for (const c of t.clips) if (c.mediaId && mediaOf(p, c)?.kind !== 'audio') c.filter.preset = preset;
+      for (const t of p.tracks) if (t.kind !== 'audio') for (const c of t.clips) if (!c.sticker && takes(p, c)) c.filter.preset = preset;
     });
     return;
   }
-  const f = findClip(project, selectedId);
-  if (!f || !(f.clip.mediaId || f.clip.sticker)) return S().showToast('필터를 넣을 영상이나 사진을 선택하세요');
-  S().update((p) => { findClip(p, selectedId)!.clip.filter.preset = preset; });
+  const ids = selectedIds().filter((id) => takes(project, findClip(project, id)?.clip));
+  if (!ids.length) return S().showToast('필터를 넣을 영상이나 사진을 선택하세요');
+  S().update((p) => { for (const id of ids) findClip(p, id)!.clip.filter.preset = preset; });
 }
 
 /** changes an animatable property; when the clip has keyframes for it, edits/creates the keyframe at the playhead */
@@ -461,7 +533,6 @@ export function applyStyleToAllCaptions(fromId: string) {
 
 // ---------- voice recording ----------
 let recorder: MediaRecorder | null = null;
-let recStart = 0;
 let recAt = 0;
 export function isRecording() {
   return !!recorder;
@@ -479,19 +550,23 @@ export async function toggleRecording(): Promise<boolean> {
     recorder.ondataavailable = (e) => chunks.push(e.data);
     recorder.onstop = async () => {
       stream.getTracks().forEach((t) => t.stop());
-      const dur = (performance.now() - recStart) / 1000;
       recorder = null;
-      const blob = new Blob(chunks, { type: 'audio/webm' });
-      const path = await window.moa.writeBinary('voice.webm', await blob.arrayBuffer());
-      const m: Media = {
-        id: uid('m_'), path, playPath: path, name: `녹음 ${new Date().toLocaleTimeString()}`, kind: 'audio',
-        duration: dur, width: 0, height: 0, hasAudio: true,
-      };
-      S().update((p) => { p.media.push(m); });
-      addMediaToTimeline(m, recAt);
-      S().showToast('녹음을 추가했어요');
+      try {
+        S().setBusy({ label: '녹음 저장하는 중…', progress: 0.5 });
+        const raw = await window.moa.writeBinary('voice.webm', await new Blob(chunks, { type: 'audio/webm' }).arrayBuffer());
+        const [m] = await importFiles([await window.moa.toWav(raw)]);
+        if (!m) return;
+        m.name = `녹음 ${new Date().toLocaleTimeString()}`;
+        S().update((p) => { p.media.push(m); });
+        addMediaToTimeline(m, recAt);
+        S().showToast('녹음을 추가했어요');
+      } catch (e) {
+        console.error(e);
+        S().showToast('녹음을 저장하지 못했어요');
+      } finally {
+        S().setBusy(null);
+      }
     };
-    recStart = performance.now();
     recorder.start();
     return true;
   } catch {
@@ -516,6 +591,7 @@ export function trimToPlayhead(side: 'left' | 'right') {
     f = c ? findClip(project, c.id) : null;
   }
   if (!f) return S().showToast('재생 위치에 자를 클립이 없어요');
+  if (blocked([f.clip.id])) return;
   const id = f.clip.id;
   const before = project;
   S().update((p) => {
@@ -583,7 +659,7 @@ export function bladeAll() {
 /** Shift+Delete: remove the clip but leave its space empty (no ripple) */
 export function deleteLeaveGap() {
   const { selectedId } = S();
-  if (!selectedId) return;
+  if (!selectedId || blocked([selectedId])) return;
   S().update((p) => {
     const f = findClip(p, selectedId);
     const main = p.tracks.find((t) => t.kind === 'video');
@@ -684,11 +760,14 @@ export function nudgeSelected(frames: number) {
 export function changeVolumeDb(db: number) {
   const { selectedId } = S();
   if (!selectedId) return;
+  const ids = selectedIds();
   S().update((p) => {
-    const f = findClip(p, selectedId);
-    if (!f) return;
-    const v = Math.max(0.001, f.clip.volume) * Math.pow(10, db / 20);
-    f.clip.volume = Math.min(2, v < 0.01 ? 0 : v);
+    for (const id of ids) {
+      const c = findClip(p, id)?.clip;
+      if (!c || !(c.mediaId || c.compound)) continue;
+      const v = Math.max(0.001, c.volume) * Math.pow(10, db / 20);
+      c.volume = Math.min(2, v < 0.01 ? 0 : v);
+    }
   });
   const f = findClip(S().project!, selectedId);
   if (f) S().showToast(`볼륨 ${f.clip.volume > 0 ? (20 * Math.log10(f.clip.volume)).toFixed(0) + ' dB' : '꺼짐'}`);
@@ -730,6 +809,28 @@ export function addTitle(lowerThird = false) {
 
 // ---------- basics: replace clip, frame capture, cover, picture background ----------
 
+/** the project with one clip as if it already showed the other file, so what sits on it can be followed */
+function asSource(p: Project, clipId: string, inPoint: number, speed: number): Project {
+  const q = structuredClone(p);
+  const c = findClip(q, clipId)?.clip;
+  if (c) { c.in = inPoint; c.speed = speed; }
+  return q;
+}
+
+/** changes a clip's speed. `live` = while a slider is dragged: always worked out from the state before the drag */
+export function setClipSpeed(clipId: string, speed: number, live = false) {
+  const before = live ? S().past.at(-1) : S().project;
+  if (!before || !findClip(before, clipId)) return;
+  const v = Math.max(0.1, Math.min(10, Math.round(speed * 100) / 100));
+  S().update((p) => {
+    if (live) p.tracks = structuredClone(before.tracks);
+    const c = findClip(p, clipId)!.clip;
+    if (Math.abs(c.speed - v) < 1e-6) return;
+    setSpeed(p, c, v);
+    settleLength(before, p, clipId);
+  }, !live);
+}
+
 /** swaps the media of a clip (keeps position, length, effects and animations) */
 export async function replaceClipMedia(clipId: string, picked?: Media) {
   const { project } = S();
@@ -750,13 +851,15 @@ export async function replaceClipMedia(clipId: string, picked?: Media) {
     const c = ff.clip;
     c.mediaId = media.id;
     c.in = 0;
+    // these belong to the old file
+    c.lut = c.stab = c.curve = c.voice = undefined;
+    delete c.keyframes.volume;
     c.crop = { l: 0, t: 0, r: 0, b: 0 };
     if (media.kind !== 'image') {
       const maxLen = media.duration / c.speed;
       if (c.duration > maxLen) c.duration = Math.max(0.1, maxLen);
     }
-    const main = p.tracks.find((t) => t.kind === 'video');
-    if (ff.track === main) closeGaps(main);
+    settleLength(asSource(project!, clipId, 0, ff.clip.speed), p, clipId);
   });
   S().showToast('클립을 교체했어요');
 }
@@ -851,128 +954,108 @@ export const SPEED_CURVES: { id: string; name: string; points: number[] }[] = [
   { id: 'down', name: '점점 느리게', points: [3.5, 2, 1, 0.5] },
 ];
 
-export async function setSpeedCurve(clipId: string, presetId: string) {
+interface Look { lut: { id: string; name: string; strength: number } | null; stab: number; curve: string }
+
+/**
+ * LUT, stabilization and speed curve each make a new copy of the clip's video. They are always made again from the
+ * original in the same order (colour, steadying, speed), so any of them can be changed or taken off by itself.
+ */
+async function setLook(clipId: string, change: Partial<Look>, label: string, fail: string) {
   const { project } = S();
   const f = project && findClip(project, clipId);
-  if (!project || !f) return;
+  if (!project || !f || blocked([clipId])) return false;
   const c = f.clip;
-  const orig = c.curve ?? (c.mediaId ? { preset: 'none', mediaId: c.mediaId, in: c.in, span: c.duration * c.speed } : null);
-  const om = orig && project.media.find((m) => m.id === orig.mediaId);
-  if (!orig || !om || om.kind !== 'video') return S().showToast('영상 클립에만 쓸 수 있어요');
-  const relayout = (p: Project, id: string) => {
-    const ff = findClip(p, id);
-    if (!ff) return;
-    if (ff.track === p.tracks.find((t) => t.kind === 'video')) closeGaps(ff.track);
-    else resolveOverlaps(ff.track, id);
-  };
-  const preset = SPEED_CURVES.find((x) => x.id === presetId);
-  if (!preset || presetId === 'none') {
-    if (!c.curve) return;
-    S().update((p) => {
-      const ff = findClip(p, clipId);
-      if (!ff) return;
-      Object.assign(ff.clip, { mediaId: orig.mediaId, in: orig.in, speed: 1, duration: orig.span, curve: undefined });
-      relayout(p, clipId);
-    });
-    return;
+  // back to the original file, from the outermost copy inwards
+  const src = { mediaId: c.mediaId ?? '', in: c.in, span: c.duration * c.speed };
+  const have = { lut: false, stab: false, curve: false };
+  for (;;) {
+    const file = baseName(project.media.find((m) => m.id === src.mediaId)?.playPath ?? '');
+    if (c.curve && !have.curve && file.startsWith('curve-')) { have.curve = true; Object.assign(src, { mediaId: c.curve.mediaId, in: c.curve.in, span: c.curve.span }); }
+    else if (c.stab && !have.stab && file.startsWith('stab-')) { have.stab = true; src.in += c.stab.offset; src.mediaId = c.stab.mediaId; }
+    else if (c.lut && !have.lut && file.startsWith('graded-')) { have.lut = true; src.in += c.lut.offset; src.mediaId = c.lut.mediaId; }
+    else break;
   }
-  S().setBusy({ label: '속도 곡선 만드는 중…', progress: 0.5 });
+  const om = project.media.find((m) => m.id === src.mediaId);
+  if (!om || om.kind !== 'video') { S().showToast('영상 클립에만 쓸 수 있어요'); return false; }
+  // e.g. a clip cut after a speed curve: what was put in before the curve can't be taken out any more
+  if ((change.lut !== undefined && c.lut && !have.lut) || (change.stab !== undefined && c.stab && !have.stab)) {
+    S().showToast('속도 곡선을 넣은 뒤에 자른 클립이라 이 설정만 따로 바꿀 수 없어요');
+    return false;
+  }
+  const want: Look = {
+    lut: have.lut && c.lut ? { id: c.lut.id, name: c.lut.name, strength: c.lut.strength } : null,
+    stab: have.stab && c.stab ? c.stab.level : 0,
+    curve: have.curve && c.curve ? c.curve.preset : 'none',
+    ...change,
+  };
+  const curve = SPEED_CURVES.find((x) => x.id === want.curve && x.id !== 'none');
+  const off = window.moa.onProxyProgress((p) => S().setBusy({ label, progress: p.progress }));
+  S().setBusy({ label, progress: 0 });
   try {
-    const out = await window.moa.makeSpeedCurve(om.playPath, orig.in, orig.in + orig.span, preset.points, project.fps);
-    const info = await window.moa.probe(out);
-    const nm: Media = { ...om, id: uid('m_'), path: out, playPath: out, name: `${om.name} (${preset.name})`, duration: info.duration };
+    const made: Media[] = [];
+    let m = om, at = src.in;
+    let lut: Clip['lut'], stab: Clip['stab'], cv: Clip['curve'];
+    const add = async (file: string, name: string) => {
+      const info = await window.moa.probe(file);
+      m = { ...om, id: uid('m_'), path: file, playPath: file, name, duration: info.duration || src.span };
+      made.push(m);
+      at = 0;
+    };
+    if (want.lut) {
+      lut = { ...want.lut, mediaId: m.id, offset: at };
+      // the original file when there is one: it keeps the camera's full colour depth
+      await add(await window.moa.applyLut(m.path || m.playPath, at, Math.min(m.duration, at + src.span + 0.05), want.lut.id, want.lut.strength), `${m.name} (${want.lut.name})`);
+    }
+    if (want.stab > 0) {
+      stab = { level: want.stab, mediaId: m.id, offset: at };
+      await add(await window.moa.stabilize(m.playPath, at, Math.min(m.duration, at + src.span + 0.05), want.stab - 1), m.name + ' (흔들림 보정)');
+    }
+    if (curve) {
+      cv = { preset: curve.id, mediaId: m.id, in: at, span: src.span };
+      await add(await window.moa.makeSpeedCurve(m.playPath, at, Math.min(m.duration, at + src.span), curve.points, project.fps), `${m.name} (${curve.name})`);
+    }
+    // a voice effect is made from the file that plays now
+    const voice = c.voice && { ...c.voice, file: await window.moa.makeAudioFx(m.playPath, c.voice.preset, c.voice.denoise) };
     S().update((p) => {
-      p.media.push(nm);
-      const ff = findClip(p, clipId);
-      if (!ff) return;
-      const fps = p.fps;
-      Object.assign(ff.clip, { mediaId: nm.id, in: 0, speed: 1, duration: Math.floor(info.duration * fps) / fps, curve: { ...orig, preset: presetId }, voice: undefined });
-      ff.clip.fadeOut = Math.min(ff.clip.fadeOut, ff.clip.duration / 2);
-      relayout(p, clipId);
+      p.media.push(...made);
+      const n = findClip(p, clipId)?.clip;
+      if (!n) return;
+      Object.assign(n, { mediaId: m.id, in: at, lut, stab, curve: cv, voice });
+      if (!cv && !have.curve) return;
+      // the length changes with the curve
+      n.speed = 1;
+      n.duration = cv ? Math.floor(m.duration * p.fps) / p.fps : src.span;
+      if (n.keyframes.volume) n.keyframes.volume = n.keyframes.volume.map((k) => ({ ...k, t: (k.t * n.duration) / c.duration }));
+      n.fadeIn = Math.min(n.fadeIn, n.duration / 2);
+      n.fadeOut = Math.min(n.fadeOut, n.duration / 2);
+      settleLength(asSource(project, clipId, at, n.duration / c.duration), p, clipId);
     });
-    if (c.voice) S().showToast('속도 곡선을 넣어서 목소리 효과는 꺼졌어요. 다시 골라 주세요');
+    return true;
   } catch (e) {
     console.error(e);
-    S().showToast('속도 곡선을 만들지 못했어요');
+    S().showToast(fail);
+    return false;
   } finally {
+    off();
     S().setBusy(null);
   }
+}
+
+export async function setSpeedCurve(clipId: string, presetId: string) {
+  if (presetId === 'none' && !findClip(S().project!, clipId)?.clip.curve) return;
+  await setLook(clipId, { curve: presetId }, '속도 곡선 만드는 중…', '속도 곡선을 만들지 못했어요');
 }
 
 /** stabilization: 0 = off, 1..3 = weak / normal / strong */
 export async function setStabilize(clipId: string, level: number) {
-  const { project } = S();
-  const f = project && findClip(project, clipId);
-  if (!project || !f) return;
-  const c = f.clip;
-  const base = c.stab ? { mediaId: c.stab.mediaId, in: c.in + c.stab.offset } : c.mediaId ? { mediaId: c.mediaId, in: c.in } : null;
-  const om = base && project.media.find((m) => m.id === base.mediaId);
-  if (!base || !om || om.kind !== 'video') return S().showToast('영상 클립에만 쓸 수 있어요');
-  if (level <= 0) {
-    if (!c.stab) return;
-    S().update((p) => { const ff = findClip(p, clipId); if (ff) Object.assign(ff.clip, { mediaId: base.mediaId, in: base.in, stab: undefined }); });
-    return;
-  }
-  const span = c.duration * c.speed;
-  const off = window.moa.onProxyProgress((p) => {
-    if (p.file === om.playPath) S().setBusy({ label: '손떨림 보정 중… (영상을 두 번 살펴봐요)', progress: p.progress });
-  });
-  S().setBusy({ label: '손떨림 보정 중… (영상을 두 번 살펴봐요)', progress: 0 });
-  try {
-    const out = await window.moa.stabilize(om.playPath, base.in, Math.min(om.duration, base.in + span + 0.05), level - 1);
-    const info = await window.moa.probe(out);
-    const nm: Media = { ...om, id: uid('m_'), path: out, playPath: out, name: om.name + ' (흔들림 보정)', duration: info.duration || span };
-    S().update((p) => {
-      p.media.push(nm);
-      const ff = findClip(p, clipId);
-      if (ff) Object.assign(ff.clip, { mediaId: nm.id, in: 0, stab: { level, mediaId: base.mediaId, offset: base.in } });
-    });
-    S().showToast('흔들림을 줄였어요');
-  } catch (e) {
-    console.error(e);
-    S().showToast('손떨림 보정을 하지 못했어요');
-  } finally {
-    off();
-    S().setBusy(null);
-  }
+  if (level <= 0 && !findClip(S().project!, clipId)?.clip.stab) return;
+  if (await setLook(clipId, { stab: level }, '손떨림 보정 중… (영상을 두 번 살펴봐요)', '손떨림 보정을 하지 못했어요') && level > 0) S().showToast('흔들림을 줄였어요');
 }
 
 /** applies a .cube LUT (camera log -> normal colour) to a video clip; null removes it */
 export async function setLut(clipId: string, lut: { id: string; name: string } | null, strength = 1) {
-  const { project } = S();
-  const f = project && findClip(project, clipId);
-  if (!project || !f) return;
-  const c = f.clip;
-  const base = c.lut ? { mediaId: c.lut.mediaId, in: c.in + c.lut.offset } : c.mediaId ? { mediaId: c.mediaId, in: c.in } : null;
-  const om = base && project.media.find((m) => m.id === base.mediaId);
-  if (!base || !om || om.kind !== 'video') return S().showToast('영상 클립에만 쓸 수 있어요');
-  if (!lut) {
-    if (!c.lut) return;
-    S().update((p) => { const ff = findClip(p, clipId); if (ff) Object.assign(ff.clip, { mediaId: base.mediaId, in: base.in, lut: undefined }); });
-    return;
-  }
-  const span = c.duration * c.speed;
-  const label = `색 바꾸는 중… (${lut.name})`;
-  const off = window.moa.onProxyProgress((p) => { if (p.file === om.playPath) S().setBusy({ label, progress: p.progress }); });
-  S().setBusy({ label, progress: 0 });
-  try {
-    // use the original file when there is one: it keeps the camera's full colour depth
-    const src = om.path || om.playPath;
-    const out = await window.moa.applyLut(src, base.in, Math.min(om.duration, base.in + span + 0.05), lut.id, strength);
-    const info = await window.moa.probe(out);
-    const nm: Media = { ...om, id: uid('m_'), path: out, playPath: out, name: `${om.name} (${lut.name})`, duration: info.duration || span };
-    S().update((p) => {
-      p.media.push(nm);
-      const ff = findClip(p, clipId);
-      if (ff) Object.assign(ff.clip, { mediaId: nm.id, in: 0, lut: { id: lut.id, name: lut.name, strength, mediaId: base.mediaId, offset: base.in } });
-    });
-  } catch (e) {
-    console.error(e);
-    S().showToast('LUT를 적용하지 못했어요: ' + String((e as Error).message ?? e).slice(0, 120));
-  } finally {
-    off();
-    S().setBusy(null);
-  }
+  if (!lut && !findClip(S().project!, clipId)?.clip.lut) return;
+  await setLook(clipId, { lut: lut && { id: lut.id, name: lut.name, strength } }, lut ? `색 바꾸는 중… (${lut.name})` : 'LUT 빼는 중…', 'LUT를 적용하지 못했어요');
 }
 
 /** reads text clips aloud with the computer's own voices and puts the sound on an audio track under them */

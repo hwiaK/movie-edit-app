@@ -1,6 +1,6 @@
 import { useStore } from '../model/store';
 import { Clip, Project } from '../model/types';
-import { closeGaps, findClip, mediaOf, prevAdjacent, resolveOverlaps, setSpeed } from '../model/ops';
+import { closeGaps, findClip, followMain, mediaOf, prevAdjacent, resolveOverlaps, setSpeed } from '../model/ops';
 
 const S = () => useStore.getState();
 
@@ -31,6 +31,7 @@ export function availableCats(src: Clip, p: Project): AttrCat[] {
   const out: AttrCat[] = [];
   if (visual) out.push('transform', 'blend', 'mask', 'anim');
   if (visual && src.mediaId) out.push('fit', 'filter', 'chroma');
+  if (src.compound) out.push('filter', 'speed', 'audio');
   if (src.sticker && src.sticker.kind !== 'emoji') out.push('filter');
   if (src.transition) out.push('transition');
   if (src.mediaId && m?.kind !== 'image') out.push('speed');
@@ -115,7 +116,7 @@ export function pasteAttributes(ids: string[], cats: AttrCat[]) {
       if (cats.includes('fit') && c.mediaId && m?.kind !== 'audio') {
         c.fit = src.fit; c.flipH = src.flipH; c.flipV = src.flipV; c.crop = clone(src.crop);
       }
-      if (cats.includes('filter') && (c.mediaId || c.sticker) && m?.kind !== 'audio') c.filter = clone(src.filter);
+      if (cats.includes('filter') && (c.mediaId || c.sticker || c.compound) && m?.kind !== 'audio') c.filter = clone(src.filter);
       if (cats.includes('chroma') && c.mediaId && m?.kind !== 'audio') c.chroma = clone(src.chroma);
       if (cats.includes('mask') && isVisual) c.mask = clone(src.mask);
       if (cats.includes('blend') && isVisual) c.blend = src.blend;
@@ -123,14 +124,14 @@ export function pasteAttributes(ids: string[], cats: AttrCat[]) {
         c.animIn = src.animIn && { ...src.animIn, duration: Math.min(src.animIn.duration, c.duration / 2) };
         c.animOut = src.animOut && { ...src.animOut, duration: Math.min(src.animOut.duration, c.duration / 2) };
       }
-      if (cats.includes('transition') && f.track.kind !== 'audio' && !!c.mediaId && prevAdjacent(f.track, c, p.fps)) {
+      if (cats.includes('transition') && f.track.kind !== 'audio' && (!!c.mediaId || !!c.compound) && prevAdjacent(f.track, c, p.fps)) {
         c.transition = src.transition && { ...clone(src.transition), duration: Math.min(src.transition.duration, c.duration) };
       }
-      if (cats.includes('speed') && c.mediaId && m?.kind !== 'image' && c.speed !== src.speed) {
+      if (cats.includes('speed') && (c.mediaId || c.compound) && m?.kind !== 'image' && c.speed !== src.speed) {
         setSpeed(p, c, src.speed);
         touched.add(f.track);
       }
-      if (cats.includes('audio') && m && (m.hasAudio || m.kind === 'audio')) {
+      if (cats.includes('audio') && (c.compound || (m && (m.hasAudio || m.kind === 'audio')))) {
         c.volume = src.volume;
         if (src.keyframes.volume) c.keyframes.volume = clone(src.keyframes.volume); else delete c.keyframes.volume;
         c.fadeIn = Math.min(src.fadeIn, c.duration / 2);
@@ -148,7 +149,7 @@ export function pasteAttributes(ids: string[], cats: AttrCat[]) {
       if (cats.includes('effect') && c.effect && src.effect) c.effect = clone(src.effect);
       n++;
     }
-    for (const t of touched) { if (t === main) closeGaps(t); else for (const c of t.clips) resolveOverlaps(t, c.id); }
+    for (const t of touched) { if (t === main) { closeGaps(t); followMain(S().project!, p); } else for (const c of t.clips) resolveOverlaps(t, c.id); }
   });
   const jobs = pendingVoice.splice(0);
   S().showToast(`${n}개 클립에 설정을 붙여넣었어요`);

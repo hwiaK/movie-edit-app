@@ -2,6 +2,9 @@ import { Media, Project, Template, TemplateSlot } from '../model/types';
 import { makeProject } from '../model/defaults';
 import { uid, mediaUrl } from '../lib/util';
 import { cleanupTracks, separateOverlaps } from '../model/ops';
+import { clipWindow, defOf, hasCompound } from '../model/compound';
+import { makeTrack } from '../model/defaults';
+import { Track } from '../model/types';
 
 /** builds a new project from a template, filling slots with the chosen media */
 export function projectFromTemplate(tpl: Template, filled: Map<number, Media>): Project {
@@ -49,9 +52,33 @@ async function toDataUrl(path: string): Promise<string | null> {
   }
 }
 
+/** replaces every compound clip by the clips inside it (extra layers go on tracks of their own) */
+function openCompounds(p: Project, tracks: Track[]): Track[] {
+  const out: Track[] = [];
+  for (const t of tracks) {
+    const host: Track = { ...t, clips: t.clips.filter((c) => !c.compound) };
+    const extra: Track[] = [];
+    for (const c of t.clips) {
+      if (!c.compound) continue;
+      (defOf(p, c)?.tracks ?? []).forEach((it, k) => {
+        const found = it.clips.map((ic) => clipWindow(structuredClone(ic), c.in, c.in + c.duration * c.speed, c.start, c.speed, '', !!ic.mediaId)).filter((x) => !!x);
+        for (const n of found) { n!.id = uid('c_'); n!.volume *= c.volume; }
+        if (k === 0) { host.clips.push(...(found as typeof host.clips)); return; }
+        extra[k] ??= { ...makeTrack(it.kind, it.name), muted: it.muted, hidden: it.hidden };
+        extra[k].clips.push(...(found as typeof host.clips));
+      });
+    }
+    host.clips.sort((a, b) => a.start - b.start);
+    out.push(host, ...extra.filter((x) => x?.clips.length));
+  }
+  return separateOverlaps(out);
+}
+
 /** turns the user's project into a shareable template: every photo/video/music clip becomes an empty slot */
 export async function templateFromProject(p: Project, name: string, description: string, thumbnail?: string): Promise<Template> {
-  const tracks = structuredClone(p.tracks);
+  let tracks = structuredClone(p.tracks);
+  // compound clips are opened up: each video, photo and sound inside becomes a slot of its own
+  for (let i = 0; i < 8 && hasCompound({ ...p, tracks }); i++) tracks = openCompounds(p, tracks);
   const slots: TemplateSlot[] = [];
   const mediaClips = tracks
     .flatMap((t) => t.clips.filter((c) => c.mediaId).map((c) => ({ c, t })))

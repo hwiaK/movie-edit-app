@@ -16,6 +16,14 @@ const api = {
   filmstrip: (file: string): Promise<{ path: string; count: number; interval: number; cols: number; rows: number; tileH: number }> => ipcRenderer.invoke('media:filmstrip', file),
   makeAudioFx: (file: string, preset: string, denoise: boolean): Promise<string> => ipcRenderer.invoke('media:audioFx', file, preset, denoise),
   writeBinary: (name: string, data: ArrayBuffer): Promise<string> => ipcRenderer.invoke('media:writeBinary', name, data),
+  toWav: (file: string): Promise<string> => ipcRenderer.invoke('media:toWav', file),
+  convertHeic: (file: string): Promise<string> => ipcRenderer.invoke('media:heic', file),
+  missingFiles: (files: string[]): Promise<string[]> => ipcRenderer.invoke('media:missing', files),
+  findInFolder: (names: string[]): Promise<Record<string, string> | null> => ipcRenderer.invoke('media:findInFolder', names),
+  /** the window is about to close: save, then call the given function */
+  onClosing: (cb: () => Promise<void>) => {
+    ipcRenderer.on('app:closing', () => { cb().catch(() => {}).finally(() => ipcRenderer.send('app:saved')); });
+  },
   onProxyProgress: (cb: (p: { file: string; progress: number }) => void) => {
     const fn = (_: unknown, p: { file: string; progress: number }) => cb(p);
     ipcRenderer.on('media:proxyProgress', fn);

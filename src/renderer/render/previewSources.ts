@@ -1,7 +1,7 @@
 import { Clip, Media, Project, Track } from '../model/types';
 import { Drawable, SourceProvider, activeOnTrack, sourceTime } from './compositor';
 import { mediaUrl } from '../lib/util';
-import { levelAt } from '../model/volume';
+import { levelAt, MAX_VOLUME } from '../model/volume';
 import { stickerUrl } from '../model/stickers';
 
 /** Loads images once and keeps them. Shared by preview and export. */
@@ -99,19 +99,42 @@ export class PreviewSources implements SourceProvider {
     const el = map.get(id);
     if (!el) return;
     el.pause();
+    const amp = this.amps.get(el);
+    if (amp) { amp.src.disconnect(); amp.gain.disconnect(); this.amps.delete(el); }
     el.removeAttribute('src');
     el.load();
     map.delete(id);
   }
 
-  /** volume including fades, 0..1 for HTML elements */
+  /** louder than 100%: a player can't do that by itself, so its sound goes through an amplifier from then on */
+  private ctx: AudioContext | null = null;
+  private amps = new Map<HTMLMediaElement, { src: MediaElementAudioSourceNode; gain: GainNode }>();
+  private setLevel(el: HTMLMediaElement, v: number) {
+    let amp = this.amps.get(el);
+    if (v > 1 && !amp) {
+      try {
+        this.ctx ??= new AudioContext({ latencyHint: 'interactive' });
+        const src = this.ctx.createMediaElementSource(el), gain = this.ctx.createGain();
+        src.connect(gain).connect(this.ctx.destination);
+        amp = { src, gain };
+        this.amps.set(el, amp);
+      } catch (e) { console.error(e); }
+    }
+    if (amp && this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {});
+    if (amp) amp.gain.gain.value = Math.max(1, v);
+    el.volume = Math.min(1, v);
+  }
+  /** for tests: the strongest amplification in use now (1 = none) */
+  maxGain() { return Math.max(1, ...[...this.amps.values()].map((a) => a.gain.gain.value)); }
+
+  /** volume including fades, 0..2 (1 = as recorded) */
   private volumeAt(c: Clip, track: Track, t: number) {
     if (track.muted) return 0;
     const lt = t - c.start;
     let v = levelAt(c, lt);
     if (c.fadeIn > 0 && lt < c.fadeIn) v *= Math.max(0, lt / c.fadeIn);
     if (c.fadeOut > 0 && lt > c.duration - c.fadeOut) v *= Math.max(0, (c.duration - lt) / c.fadeOut);
-    return Math.min(1, Math.max(0, v));
+    return Math.min(MAX_VOLUME, Math.max(0, v));
   }
 
   /**
@@ -155,7 +178,7 @@ export class PreviewSources implements SourceProvider {
           if (playing && !active && !c.disabled && lead >= 0.05 && t < c.start && t >= c.start - LOOKAHEAD) {
             const from = c.in - lead * c.speed;
             const want = t >= c.start - lead ? c.in - (c.start - t) * c.speed : from;
-            el.volume = 0;
+            this.setLevel(el, 0);
             el.muted = true;
             el.playbackRate = Math.min(16, Math.max(0.0625, c.speed * rate));
             if (t >= c.start - lead) {
@@ -169,8 +192,9 @@ export class PreviewSources implements SourceProvider {
           }
           // a finished clip waits at its last frame (seeking it along with the playhead made every past clip decode)
           const st = sourceTime(c, active ? t : Math.min(Math.max(t, c.start), c.start + c.duration), m.duration);
-          el.volume = active && withSound ? this.volumeAt(c, track, Math.min(t, c.start + c.duration - 0.001)) : 0;
-          el.muted = !active || !withSound || c === prev || el.volume === 0;
+          const level = active && withSound ? this.volumeAt(c, track, Math.min(t, c.start + c.duration - 0.001)) : 0;
+          this.setLevel(el, level);
+          el.muted = !active || !withSound || c === prev || level === 0;
           el.playbackRate = Math.min(16, Math.max(0.0625, c.speed * rate));
           if (playing && active) {
             if (el.paused) {
@@ -217,6 +241,8 @@ export class PreviewSources implements SourceProvider {
   }
 
   dispose() {
+    this.ctx?.close().catch(() => {});
+    this.ctx = null;
     for (const id of [...this.videos.keys()]) this.release(this.videos, id);
     for (const id of [...this.audios.keys()]) this.release(this.audios, id);
   }

@@ -1,6 +1,6 @@
 import { BOARD_KINDS } from '../render/board';
 import { breakApart, closeCompound, makeCompound, openCompound } from '../lib/compound';
-import { flatten, SEP } from '../model/compound';
+import { partsOf } from '../model/compound';
 import { applyClipFx } from '../lib/clipFx';
 import { applyTextStyle } from '../lib/textStyles';
 import { ShortsButton } from './ShortsDialog';
@@ -26,7 +26,6 @@ import { copyAttributes, openPasteAttributes } from '../lib/attributes';
 import { Icon } from './icons';
 import { photoDuration, clipLook, setClipLook, ClipLook } from '../lib/prefs';
 import { cssFilter, resolveFilter } from '../render/compositor';
-import { previewCanvasRef } from './Preview';
 import { dragLine, levelAt, levelText, MAX_VOLUME, putKey, removeKey } from '../model/volume';
 
 const HEAD_W = 150;
@@ -56,12 +55,24 @@ function displayOrder(p: Project) {
   return [...visual, ...audio];
 }
 
+/** the part of the timeline on screen (plus a screen on each side), in px from its start */
+interface View { a: number; b: number }
+/** pictures and waves up to this wide are drawn whole; longer clips only draw the part on screen */
+const WHOLE = 4000;
+function shownPart(clip: Clip, zoom: number, view: View, grid = 1) {
+  const full = Math.max(1, Math.round(clip.duration * zoom));
+  if (full <= WHOLE) return { x0: 0, width: full };
+  const at = clip.start * zoom;
+  const x0 = Math.max(0, Math.floor(Math.max(0, view.a - at) / grid) * grid);
+  return { x0, width: Math.max(1, Math.round(Math.min(full, view.b - at) - x0)) };
+}
+
 // ---------- waveform ----------
-function Waveform({ media, clip, zoom, height = 40, left = 0 }: { media: Media; clip: Clip; zoom: number; height?: number; left?: number }) {
+function Waveform({ media, clip, zoom, view, height = 40, left = 0 }: { media: Media; clip: Clip; zoom: number; view: View; height?: number; left?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [, force] = useState(0);
   useEffect(() => { const off = onWaveformReady(() => force((x) => x + 1)); return () => { off(); }; }, []);
-  const width = Math.max(1, Math.min(16000, Math.round(clip.duration * zoom)));
+  const { x0, width } = shownPart(clip, zoom, view);
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
@@ -73,14 +84,14 @@ function Waveform({ media, clip, zoom, height = 40, left = 0 }: { media: Media; 
     if (!peaks) return;
     ctx.fillStyle = 'rgba(255,255,255,0.6)';
     for (let x = 0; x < width; x++) {
-      const st = clip.in + (x / zoom) * clip.speed;
+      const st = clip.in + ((x0 + x) / zoom) * clip.speed;
       const i = Math.floor(st * PEAKS_PER_SEC);
-      const v = (peaks[i] ?? 0) * Math.min(MAX_VOLUME, levelAt(clip, x / zoom));
+      const v = (peaks[i] ?? 0) * Math.min(MAX_VOLUME, levelAt(clip, (x0 + x) / zoom));
       const h = Math.max(1, Math.min(1, v) * (height - 4));
       ctx.fillRect(x, height / 2 - h / 2, 1, h);
     }
   });
-  return <canvas ref={ref} className="wave" style={{ width, height, left }} />;
+  return <canvas ref={ref} className="wave" style={{ width, height, left: left + x0 }} />;
 }
 
 // ---------- filmstrip (frames along a video clip) ----------
@@ -103,12 +114,12 @@ function lookOf(clips: Clip[], height: number): StripLook {
   return { flipH, flipV, rot: ((Math.round(rot) % 360) + 360) % 360, filter: fs.join(' ') || 'none' };
 }
 
-function Filmstrip({ media, clip, zoom, height, left = 0, look }: { media: Media; clip: Clip; zoom: number; height: number; left?: number; look?: StripLook }) {
+function Filmstrip({ media, clip, zoom, view, height, left = 0, look }: { media: Media; clip: Clip; zoom: number; view: View; height: number; left?: number; look?: StripLook }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [, force] = useState(0);
   useEffect(() => { const off = onFilmstripReady(() => force((x) => x + 1)); return off; }, []);
-  const width = Math.max(1, Math.min(16000, Math.round(clip.duration * zoom)));
   const strip = getFilmstrip(media);
+  const { x0, width } = shownPart(clip, zoom, view, strip ? height * (strip.tileW / strip.tileH) : 1);
   useEffect(() => {
     const c = ref.current;
     if (!c || !strip) return;
@@ -119,7 +130,7 @@ function Filmstrip({ media, clip, zoom, height, left = 0, look }: { media: Media
     ctx.scale(dpr, dpr);
     const tw = height * (strip.tileW / strip.tileH);
     for (let x = 0; x < width; x += tw) {
-      const st = clip.in + ((x + tw / 2) / zoom) * clip.speed;
+      const st = clip.in + ((x0 + x + tw / 2) / zoom) * clip.speed;
       const i = Math.max(0, Math.min(strip.count - 1, Math.floor(st / strip.interval)));
       const sx = (i % strip.cols) * strip.tileW, sy = Math.floor(i / strip.cols) * strip.tileH;
       if (!look || (!look.flipH && !look.flipV && !look.rot && look.filter === 'none')) {
@@ -142,7 +153,7 @@ function Filmstrip({ media, clip, zoom, height, left = 0, look }: { media: Media
     }
   });
   if (!strip) return null;
-  return <canvas ref={ref} className="filmstrip" style={{ width, height, left }} />;
+  return <canvas ref={ref} className="filmstrip" style={{ width, height, left: left + x0 }} />;
 }
 
 // ---------- clip ----------
@@ -174,9 +185,9 @@ function dragFade(e: React.PointerEvent, clip: Clip, which: 'in' | 'out', zoom: 
 }
 
 function ClipView({
-  clip, track, project, zoom, selected, onPointerDown, look = 'half',
+  clip, track, project, zoom, view, selected, onPointerDown, look = 'half',
 }: {
-  clip: Clip; track: Track; project: Project; zoom: number; selected: boolean; look?: ClipLook;
+  clip: Clip; track: Track; project: Project; zoom: number; view: View; selected: boolean; look?: ClipLook;
   onPointerDown: (e: React.PointerEvent, mode: 'move' | 'left' | 'right') => void;
 }) {
   const m = project.media.find((x) => x.id === clip.mediaId);
@@ -190,8 +201,7 @@ function ClipView({
   // a compound clip shows the picture and the sound inside it (like Final Cut)
   const parts = useMemo(() => {
     if (!clip.compound) return null;
-    const pre = clip.id + SEP;
-    const flat = flatten(project).tracks.flatMap((t) => t.clips.filter((c) => c.id.startsWith(pre)).map((c) => ({ c, t, m: project.media.find((x) => x.id === c.mediaId) })));
+    const flat = partsOf(project, clip.id).map(({ c, t }) => ({ c, t, m: project.media.find((x) => x.id === c.mediaId) }));
     const pic = flat.find((x) => x.t.kind === 'video' && x.m?.kind === 'video');
     const snd = flat.filter((x) => !x.t.muted && !x.c.disabled && x.c.volume > 0.05 && (x.m?.hasAudio || x.m?.kind === 'audio'))
       .sort((a, b) => b.c.duration - a.c.duration)[0];
@@ -230,11 +240,11 @@ function ClipView({
       title={clip.compound ? '묶음 클립: 더블클릭하면 안을 고칠 수 있어요' : undefined}
       data-clip={clip.id}
     >
-      {kind === 'video' && m?.kind === 'video' && <Filmstrip media={m} clip={clip} zoom={zoom} height={picH} look={lookOf([clip], picH)} />}
-      {kind === 'audio' && m && <Waveform media={m} clip={clip} zoom={zoom} />}
-      {kind === 'video' && m?.hasAudio && <div className="clip-wave" style={{ height: waveH }}><Waveform media={m} clip={clip} zoom={zoom} height={waveH - 2} /></div>}
-      {parts?.pic?.m && <Filmstrip media={parts.pic.m} clip={parts.pic.c} zoom={zoom} left={(parts.pic.c.start - clip.start) * zoom} height={picH} look={lookOf([parts.pic.c, clip], picH)} />}
-      {parts?.snd?.m && <div className="clip-wave" style={{ height: waveH }}><Waveform media={parts.snd.m} clip={parts.snd.c} zoom={zoom} height={waveH - 2} left={(parts.snd.c.start - clip.start) * zoom} /></div>}
+      {kind === 'video' && m?.kind === 'video' && <Filmstrip media={m} clip={clip} zoom={zoom} view={view} height={picH} look={lookOf([clip], picH)} />}
+      {kind === 'audio' && m && <Waveform media={m} clip={clip} zoom={zoom} view={view} />}
+      {kind === 'video' && m?.hasAudio && <div className="clip-wave" style={{ height: waveH }}><Waveform media={m} clip={clip} zoom={zoom} view={view} height={waveH - 2} /></div>}
+      {parts?.pic?.m && <Filmstrip media={parts.pic.m} clip={parts.pic.c} zoom={zoom} view={view} left={(parts.pic.c.start - clip.start) * zoom} height={picH} look={lookOf([parts.pic.c, clip], picH)} />}
+      {parts?.snd?.m && <div className="clip-wave" style={{ height: waveH }}><Waveform media={parts.snd.m} clip={parts.snd.c} zoom={zoom} view={view} height={waveH - 2} left={(parts.snd.c.start - clip.start) * zoom} /></div>}
       <div className="clip-label">
         {kind === 'text' && <Icon name="text" size={12} />}
         {kind === 'effect' && <Icon name="effect" size={12} />}
@@ -245,7 +255,7 @@ function ClipView({
       </div>
       {clip.fadeIn > 0 && <div className={`fade fade-in ${kind === 'video' ? 'on-wave' : ''}`} style={{ width: clip.fadeIn * zoom }} />}
       {clip.fadeOut > 0 && <div className={`fade fade-out ${kind === 'video' ? 'on-wave' : ''}`} style={{ width: clip.fadeOut * zoom }} />}
-      {((kind === 'audio' && m) || (kind === 'video' && m?.hasAudio)) && !track.locked && clip.duration * zoom > 40 && (
+      {((kind === 'audio' && m) || hasWave) && !track.locked && clip.duration * zoom > 40 && (
         <>
           <span className={`fade-handle ${kind === 'video' ? 'on-wave' : ''}`} style={{ left: Math.max(7, clip.fadeIn * zoom) }} title="끌어서 소리 페이드 인" onPointerDown={(e) => dragFade(e, clip, 'in', zoom)} />
           <span className={`fade-handle ${kind === 'video' ? 'on-wave' : ''}`} style={{ left: Math.min(clip.duration * zoom - 7, clip.duration * zoom - clip.fadeOut * zoom) }} title="끌어서 소리 페이드 아웃" onPointerDown={(e) => dragFade(e, clip, 'out', zoom)} />
@@ -383,14 +393,15 @@ function Playhead({ zoom, height }: { zoom: number; height: number }) {
   return <div className="playhead" style={{ left: HEAD_W + time * zoom, height }} />;
 }
 
-function Ruler({ zoom, width, onScrub, markers }: { zoom: number; width: number; onScrub: (e: React.PointerEvent) => void; markers?: Marker[] }) {
+function Ruler({ zoom, width, view, onScrub, markers }: { zoom: number; width: number; view: View; onScrub: (e: React.PointerEvent) => void; markers?: Marker[] }) {
   // choose a tick spacing that keeps labels ~80px apart
   const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
   const major = steps.find((s) => s * zoom >= 80) ?? 600;
   const minor = major / 5;
   const ticks: React.ReactNode[] = [];
-  const total = width / zoom;
-  for (let t = 0, i = 0; t <= total; t = ++i * minor) {
+  // only the ticks on screen: an hour of video would need tens of thousands
+  const last = Math.min(width, view.b) / zoom;
+  for (let i = Math.max(0, Math.floor(view.a / zoom / minor)), t = i * minor; t <= last; t = ++i * minor) {
     const isMajor = i % 5 === 0;
     ticks.push(
       <div key={i} className={`tick ${isMajor ? 'major' : ''}`} style={{ left: HEAD_W + t * zoom }}>
@@ -402,7 +413,7 @@ function Ruler({ zoom, width, onScrub, markers }: { zoom: number; width: number;
     <div className="ruler" style={{ width: width + HEAD_W, height: RULER_H }} onPointerDown={onScrub}>
       <div className="ruler-corner" style={{ width: HEAD_W }} />
       {ticks}
-      {markers?.map((m, i) => (
+      {markers?.map((m, i) => m.t * zoom >= view.a && m.t * zoom <= view.b && (
         <div key={'m' + i} className={m.beat ? 'beat-mark' : 'user-mark'} style={{ left: HEAD_W + m.t * zoom }} title={m.beat ? '박자' : '마커 (M으로 지우기)'} />
       ))}
     </div>
@@ -507,6 +518,18 @@ export function Timeline() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // long talking videos have a thousand clips and more: only those near the screen are put on the page
+  const [scrollStep, setScrollStep] = useState(0);
+  const step = Math.max(200, Math.round(viewW / 2));
+  const view = useMemo<View>(() => ({ a: (scrollStep - 2) * step, b: (scrollStep + 5) * step }), [scrollStep, step]);
+  const onScreen = (c: Clip) => (c.start + c.duration) * zoom >= view.a && c.start * zoom <= view.b;
+  useEffect(() => {
+    const el = scrollRef.current!;
+    const on = () => setScrollStep(Math.floor(el.scrollLeft / step));
+    on();
+    el.addEventListener('scroll', on, { passive: true });
+    return () => el.removeEventListener('scroll', on);
+  }, [step]);
   useEffect(() => { if (fitTick) setZoom(viewW / Math.max(5, duration + 2)); }, [fitTick]);
   const contentW = Math.max(viewW, (duration + 20) * zoom);
   // keep the main track around the middle of the timeline, like Final Cut / CapCut
@@ -913,10 +936,15 @@ export function Timeline() {
       setMarquee({ x0, y0, x1, y1 });
       const L = Math.min(x0, x1), R = Math.max(x0, x1), T = Math.min(y0, y1), B = Math.max(y0, y1);
       const hit: string[] = [];
-      content.querySelectorAll<HTMLElement>('.clip[data-clip]').forEach((el) => {
+      // rows from the page, clips from the project: clips far off screen are not on the page
+      const p = useStore.getState().project!;
+      content.querySelectorAll<HTMLElement>('.tl-row[data-track]').forEach((el) => {
         const b = el.getBoundingClientRect();
-        const cl = b.left - r.left, cr = b.right - r.left, ct = b.top - r.top, cb = b.bottom - r.top;
-        if (cr > L && cl < R && cb > T && ct < B) hit.push(el.dataset.clip!);
+        if (b.bottom - r.top <= T || b.top - r.top >= B) return;
+        for (const c of p.tracks.find((t) => t.id === el.dataset.track)?.clips ?? []) {
+          const cl = HEAD_W + c.start * zoom, cr = cl + Math.max(4, c.duration * zoom);
+          if (cr > L && cl < R) hit.push(c.id);
+        }
       });
       useStore.getState().setMulti([...new Set([...before, ...hit])]);
     };
@@ -1024,7 +1052,7 @@ export function Timeline() {
       { label: '복사', hint: '⌘C', onClick: copySelected },
       { label: '잘라내기', hint: '⌘X', onClick: cutSelected },
       { label: '붙여넣기', hint: '⌘V', onClick: paste, disabled: !canPaste },
-      { label: '복제', hint: '⌘D', onClick: duplicateSelected, disabled: many },
+      { label: '복제', hint: '⌘D', onClick: duplicateSelected },
       '-',
       { label: '설정 복사', onClick: copyAttributes, disabled: many },
       { label: '설정 붙여넣기…', hint: '⌘⇧V', onClick: openPasteAttributes, disabled: !st.attrSource },
@@ -1033,7 +1061,7 @@ export function Timeline() {
       { label: '이 음악의 박자 찾기', onClick: () => findBeats(clipId), disabled: many || !(m?.hasAudio || m?.kind === 'audio') },
       { label: '소리 분리', onClick: () => detachAudio(clipId), disabled: many || !isVideo || !m?.hasAudio || f.clip.volume === 0 },
       { label: '거꾸로 재생', onClick: () => reverseClip(clipId), disabled: many || !isVideo },
-      { label: '정지 화면 만들기', hint: '⌥F', onClick: () => freezeFrame(previewCanvasRef.current), disabled: many || !isVideo },
+      { label: '정지 화면 만들기', hint: '⌥F', onClick: () => freezeFrame(), disabled: many || !(isVideo || f.clip.compound) },
       { label: f.clip.disabled ? '클립 켜기' : '클립 끄기', hint: 'V', onClick: toggleDisabled },
       '-',
       { label: many ? `${selectedIds().length}개 클립 묶기` : '클립 묶기', hint: '⌥G', onClick: makeCompound },
@@ -1081,9 +1109,10 @@ export function Timeline() {
         <span className="sep" />
         <AutoCutButton />
         <ShortsButton />
+        {sel?.clip.compound && sel.track.kind === 'video' && <button className="tool-btn ctx" title="현재 화면 멈추기" onClick={() => freezeFrame()}><Icon name="freeze" /> 정지 화면</button>}
         {selMedia?.kind === 'video' && sel?.track.kind === 'video' && (
           <>
-            <button className="tool-btn ctx" title="현재 화면 멈추기" onClick={() => freezeFrame(previewCanvasRef.current)}><Icon name="freeze" /> 정지 화면</button>
+            <button className="tool-btn ctx" title="현재 화면 멈추기" onClick={() => freezeFrame()}><Icon name="freeze" /> 정지 화면</button>
             <button className="tool-btn ctx" title="거꾸로 재생" onClick={() => reverseClip(sel!.clip.id)}><Icon name="reverse" /> 거꾸로</button>
             {selMedia.hasAudio && <button className="tool-btn ctx" title="소리 분리" onClick={() => detachAudio(sel!.clip.id)}><Icon name="detach" /> 소리 분리</button>}
           </>
@@ -1128,7 +1157,7 @@ export function Timeline() {
         }}
       >
         <div className="tl-content" style={{ width: contentW + HEAD_W, height: totalH }}>
-          <Ruler zoom={zoom} width={contentW} onScrub={onScrub} markers={project.markers} />
+          <Ruler zoom={zoom} width={contentW} view={view} onScrub={onScrub} markers={project.markers} />
           <div
             className={`tl-row spacer-row ${dropRow === 'above' ? 'drop' : ''}`}
             style={{ height: spacerH }}
@@ -1179,11 +1208,11 @@ export function Timeline() {
                 </span>
                 <span className="track-resize" title="끌어서 트랙 높이 조절 (두 번 누르면 원래대로)" onPointerDown={(e) => onResizeDown(e, track)} onDoubleClick={() => update((p) => { const t = p.tracks.find((x) => x.id === track.id); if (t) t.height = undefined; })} />
               </div>
-              {track.clips.map((c) => (
-                <ClipView key={c.id} look={look} clip={c} track={track} project={project} zoom={zoom} selected={c.id === selectedId || multi.includes(c.id)} onPointerDown={(e, mode) => onClipDown(e, c, track, mode)} />
+              {track.clips.filter(onScreen).map((c) => (
+                <ClipView key={c.id} look={look} clip={c} track={track} project={project} zoom={zoom} view={view} selected={c.id === selectedId || multi.includes(c.id)} onPointerDown={(e, mode) => onClipDown(e, c, track, mode)} />
               ))}
               {track.kind === 'video' &&
-                track.clips.map((c) =>
+                track.clips.filter(onScreen).map((c) =>
                   prevAdjacent(track, c, project.fps) ? (
                     <button
                       key={'tr' + c.id}

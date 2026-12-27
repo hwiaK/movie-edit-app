@@ -3,7 +3,7 @@ import { mediaUrl } from '../lib/util';
 import { personMask } from '../lib/segment';
 import { AnimProp, Clip, FilterSettings, Project, TextStyle, Track } from '../model/types';
 import { FILTER_PRESETS } from '../model/defaults';
-import { innerView } from '../model/compound';
+import { defOf, innerView } from '../model/compound';
 import { clamp, easeInOut, easeOut, easeOutBack, lerp } from '../lib/util';
 
 export interface Drawable {
@@ -959,11 +959,27 @@ function compoundPicture(clip: Clip, t: number, W: number, H: number, provider: 
   const ctx = cv.getContext('2d')!;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  const lt = Math.min(clip.duration, Math.max(0, t - clip.start));
   const parent = renderingProject;
-  renderFrame(ctx, innerView(parent, clip), clip.in + lt, provider);
+  const length = defOf(parent, clip)?.length ?? Infinity;
+  // past its end (in a transition) the inside plays on, or stays on its last picture
+  const it = Math.min(length - 0.5 / parent.fps, clip.in + Math.max(0, t - clip.start) * clip.speed);
+  renderFrame(ctx, innerView(parent, clip), Math.max(0, it), provider);
   renderingProject = parent;
   return { img: cv, w: W, h: H };
+}
+
+/** the picture for a blurred background: the clip's own video or photo, inside a compound clip the lowest one */
+function backdropOf(p: Project, clip: Clip, t: number, provider: SourceProvider): Drawable | null {
+  if (clip.disabled) return null;
+  if (!clip.compound) return clip.mediaId ? provider.visual(clip, t) : null;
+  const v = innerView(p, clip), it = clip.in + (t - clip.start) * clip.speed;
+  for (const tr of v.tracks) {
+    if (tr.kind === 'audio' || tr.hidden) continue;
+    const c = activeOnTrack(tr, it, p.fps).clip;
+    const d = c && backdropOf(v, c, it, provider);
+    if (d) return d;
+  }
+  return null;
 }
 
 // ---------- frame ----------
@@ -1003,7 +1019,7 @@ export function renderFrame(
   if (bgBlur) {
     const main = project.tracks.find((tr) => tr.kind === 'video' && !tr.hidden);
     const { clip } = main ? activeOnTrack(main, t, project.fps) : { clip: null };
-    const d = clip && clip.mediaId ? provider.visual(clip, t) : null;
+    const d = clip ? backdropOf(project, clip, t, provider) : null;
     if (d) {
       const k = Math.max(W / d.w, H / d.h) * 1.1;
       ctx.filter = `blur(${((Math.min(W, H) / 1080) * 40).toFixed(1)}px) brightness(0.8)`;

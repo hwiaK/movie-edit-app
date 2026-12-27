@@ -2,9 +2,9 @@
 // the clips inside (the timeline shows a path bar, ⌘[ or the bar goes back), ⇧⌘G breaks it apart again.
 import { useStore } from '../model/store';
 import { Clip, CompoundDef, Project, Track } from '../model/types';
-import { defOf } from '../model/compound';
+import { clipWindow, defOf } from '../model/compound';
 import { makeClip, makeTrack, projectDuration } from '../model/defaults';
-import { cleanupTracks, closeGaps, findClip, freeTrack, resolveOverlaps, sortTrack } from '../model/ops';
+import { cleanupTracks, closeGaps, findClip, followMain, freeTrack, resolveOverlaps, sortTrack } from '../model/ops';
 import { uid } from './util';
 
 const S = () => useStore.getState();
@@ -100,23 +100,15 @@ export function breakApart(clipId?: string) {
       const main = mainOf(p)!;
       const onMain = f.track === main;
       f.track.clips.splice(f.index, 1);
-      const shift = c.start - c.in;
-      const from = c.in, to = c.in + c.duration;
+      const from = c.in, to = c.in + c.duration * c.speed;
       (defOf(p, c)?.tracks ?? []).forEach((it, k) => {
         for (const ic of it.clips) {
-          const s = Math.max(ic.start, from), e = Math.min(ic.start + ic.duration, to);
-          if (e - s < 0.05) continue;
-          const cut = s - ic.start;
-          const n: Clip = structuredClone(ic);
+          const moving = !!ic.mediaId && p.media.find((m) => m.id === ic.mediaId)?.kind !== 'image';
+          const n = clipWindow(structuredClone(ic), from, to, c.start, c.speed, '', moving);
+          if (!n || n.duration < 0.05) continue;
           n.id = uid('c_');
-          n.start = s + shift;
-          n.duration = e - s;
           n.volume = ic.volume * c.volume;
-          if (cut > 0) {
-            if (n.mediaId || n.compound) n.in = ic.in + cut * ic.speed;
-            for (const key of Object.keys(n.keyframes) as (keyof Clip['keyframes'])[]) n.keyframes[key] = n.keyframes[key]!.map((x) => ({ ...x, t: x.t - cut }));
-            n.transition = undefined;
-          }
+          if (c.disabled) n.disabled = true;
           back.push(n.id);
           if (k === 0 && onMain) { main.clips.push(n); continue; }
           const kind = it.kind === 'video' && !(n.mediaId || n.compound) ? (n.text || n.board ? 'text' : it.kind) : it.kind;
@@ -148,7 +140,7 @@ export function openCompound(clipId: string) {
   const uses = allClips(p).filter((x) => x.compound?.ref === def.id).length;
   useStore.setState({
     project: inner, past: [], future: [], selectedId: null, multi: [], playing: false, skim: null,
-    time: Math.max(0, Math.min(s.time - c.start + c.in, def.length)),
+    time: Math.max(0, Math.min((s.time - c.start) * c.speed + c.in, def.length)),
     nest: [...s.nest, def.name],
   });
   if (uses > 1) S().showToast(`이 묶음을 쓰는 클립 ${uses}개에 고친 내용이 모두 들어가요`);
@@ -175,12 +167,13 @@ function mergeUp(level: Level, inner: Project): Project {
     let changed = false;
     for (const c of t.clips) {
       if (c.compound?.ref !== def.id) continue;
-      const showedEnd = c.in + c.duration >= oldLen - 0.05;
+      const showedEnd = c.in + c.duration * c.speed >= oldLen - 0.05;
       c.in = Math.min(c.in, Math.max(0, len - 0.1));
-      const d = showedEnd && c.id === level.clipId ? len - c.in : Math.min(c.duration, len - c.in);
+      const left = (len - c.in) / c.speed;
+      const d = showedEnd && c.id === level.clipId ? left : Math.min(c.duration, left);
       if (Math.abs(d - c.duration) > 1e-6) { c.duration = Math.max(0.1, d); changed = true; }
     }
-    if (changed && t === mainOf(parent)) closeGaps(t);
+    if (changed && t === mainOf(parent)) { closeGaps(t); followMain(level.parent, parent); }
   }
   if (f.track !== mainOf(parent)) resolveOverlaps(f.track, f.clip.id);
   parent.updatedAt = Date.now();

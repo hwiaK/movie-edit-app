@@ -1,11 +1,12 @@
 import { create } from 'zustand';
-import { Clip, Project } from './types';
+import { Clip, CompoundDef, Media, Project } from './types';
 import { findClip } from './ops';
 import { skimPref, setSkimPref } from '../lib/prefs';
 import type { TrimViewState } from '../ui/TrimView';
 
 const HISTORY_LIMIT = 100;
 
+export interface ClipFrom { main: string[]; media: Media[]; compounds: Record<string, CompoundDef> }
 export type Screen = 'home' | 'editor';
 /** Final Cut tools: A select, T trim, P position, B blade, Z zoom, H hand */
 export type Tool = 'select' | 'trim' | 'position' | 'blade' | 'zoom' | 'hand';
@@ -26,6 +27,8 @@ interface State {
   /** open compound clips, outermost first (names, for the timeline path bar) */
   nest: string[];
   clipboard: Clip[] | null;
+  /** where the copied clips came from: which were on the main track, and the files / compounds they need */
+  clipFrom: ClipFrom | null;
   /** clip whose settings were copied (속성 복사) */
   attrSource: Clip | null;
   attrDialog: boolean;
@@ -79,7 +82,7 @@ interface State {
   setPlaying: (b: boolean) => void;
   setZoom: (z: number) => void;
   setLeftTab: (t: LeftTab) => void;
-  setClipboard: (c: Clip[] | null) => void;
+  setClipboard: (c: Clip[] | null, from?: ClipFrom) => void;
   showToast: (s: string) => void;
   setBusy: (b: State['busy']) => void;
 }
@@ -99,6 +102,7 @@ export const useStore = create<State>((set, get) => ({
   future: [],
   nest: [],
   clipboard: null,
+  clipFrom: null,
   attrSource: null,
   attrDialog: false,
   setAttrSource: (c) => set({ attrSource: c }),
@@ -156,7 +160,7 @@ export const useStore = create<State>((set, get) => ({
     if (record) {
       const past = [...get().past, cur].slice(-HISTORY_LIMIT);
       set({ project: next, past, future: [], dirty: true });
-    } else set({ project: next, dirty: true });
+    } else set(get().past.at(-1) === cur ? { project: next, dirty: true, future: [] } : { project: next, dirty: true });
     const sel = get().selectedId;
     if (sel && !findClip(next, sel)) set({ selectedId: null });
     const multi = get().multi;
@@ -167,12 +171,17 @@ export const useStore = create<State>((set, get) => ({
   },
   checkpoint: () => {
     const cur = get().project;
-    if (!cur) return;
-    set({ past: [...get().past, cur].slice(-HISTORY_LIMIT), future: [] });
+    // called again before anything changed (clicking into a box and out again): one step is enough
+    if (!cur || get().past.at(-1) === cur) return;
+    set({ past: [...get().past, cur].slice(-HISTORY_LIMIT) });
   },
   undo: () => {
-    const { past, project, future } = get();
-    if (!past.length || !project) return;
+    const { project, future } = get();
+    let { past } = get();
+    // steps where nothing changed after all don't count
+    while (past.length && past[past.length - 1] === project) past = past.slice(0, -1);
+    if (!project) return;
+    if (!past.length) return set({ past });
     const prev = past[past.length - 1];
     set({ project: prev, past: past.slice(0, -1), future: [project, ...future], dirty: true });
   },
@@ -196,7 +205,7 @@ export const useStore = create<State>((set, get) => ({
   setPlaying: (b) => set(b ? { playing: true, skim: null } : { playing: false, playRate: 1, playUntil: null }),
   setZoom: (z) => set({ zoom: Math.min(600, Math.max(4, z)) }),
   setLeftTab: (t) => set({ leftTab: t }),
-  setClipboard: (c) => set({ clipboard: c }),
+  setClipboard: (c, from) => set({ clipboard: c, clipFrom: from ?? null }),
   showToast: (s) => {
     clearTimeout(toastTimer);
     set({ toast: s });

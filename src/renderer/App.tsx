@@ -3,9 +3,9 @@ import { openPasteAttributes } from './lib/attributes';
 import { useStore } from './model/store';
 import { Home } from './ui/Home';
 import { Editor } from './ui/Editor';
-import { startAutosave } from './lib/persist';
+import { saveNow, startAutosave } from './lib/persist';
 import { UpdateBanner } from './ui/UpdateBanner';
-import { isTextEditing } from './lib/keys';
+import { dialogOpen, isTextEditing } from './lib/keys';
 import { copySelected, cutSelected, paste } from './lib/actions';
 import { openProjectFile, saveProjectFile } from './lib/projectFile';
 
@@ -18,7 +18,7 @@ function onMenuCommand(cmd: string) {
     return;
   }
   const s = useStore.getState();
-  if (s.screen !== 'editor') return;
+  if (s.screen !== 'editor' || dialogOpen()) return;
   if (cmd === 'undo') s.undo();
   else if (cmd === 'redo') s.redo();
   else if (cmd === 'copy') copySelected();
@@ -33,6 +33,7 @@ export function App() {
   const toast = useStore((s) => s.toast);
   const busy = useStore((s) => s.busy);
   useEffect(() => startAutosave(), []);
+  useEffect(() => window.moa.onClosing(saveNow), []);
   useEffect(() => window.moa.onMenuCommand(onMenuCommand), []);
   useEffect(() => {
     // a .moa double-clicked in Finder (before or after the app started)

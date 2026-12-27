@@ -9,11 +9,11 @@ import { AnimProp, Clip, MaskSpec, Project } from '../model/types';
 import {
   ANIMATIONS_IN, ANIMATIONS_OUT, ASPECTS, EFFECTS, FILTER_PRESETS, TEXT_PRESETS, TRANSITIONS, defaultFilter,
 } from '../model/defaults';
-import { closeGaps, findClip, maxDuration, mediaOf, prevAdjacent, resolveOverlaps, setSpeed, followMain } from '../model/ops';
+import { closeGaps, findClip, maxDuration, mediaOf, prevAdjacent, resolveOverlaps, followMain } from '../model/ops';
 import { copyAttributes, openPasteAttributes } from '../lib/attributes';
 import { propValue, transitionDefaultDir } from '../render/compositor';
 import {
-  SPEED_CURVES, VOICE_PRESETS, setSpeedCurve, setStabilize, setLut, speakTextClips, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
+  SPEED_CURVES, VOICE_PRESETS, setClipSpeed, setSpeedCurve, setStabilize, setLut, speakTextClips, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
 } from '../lib/actions';
 import { mediaUrl } from '../lib/util';
 import { Icon } from './icons';
@@ -480,7 +480,7 @@ function AudioSection({ clip, project, time }: { clip: Clip; project: Project; t
   const lt = Math.min(clip.duration, Math.max(0, time - clip.start));
   const keys = clip.keyframes.volume;
   const here = inside ? keys?.find((k) => Math.abs(k.t - lt) < 1 / project.fps) : undefined;
-  if (!m || !(m.hasAudio || m.kind === 'audio')) return <p className="muted">이 클립에는 소리가 없어요.</p>;
+  if (!clip.compound && !(m && (m.hasAudio || m.kind === 'audio'))) return <p className="muted">이 클립에는 소리가 없어요.</p>;
   return (
     <section>
       <Slider
@@ -497,10 +497,12 @@ function AudioSection({ clip, project, time }: { clip: Clip; project: Project; t
       <Slider label="페이드 아웃" value={clip.fadeOut} min={0} max={Math.min(5, clip.duration / 2)} step={0.1} onChange={(v) => edit(clip.id, (c) => { c.fadeOut = v; })} unit={U.sec} />
       <div className="btn-row">
         <button onClick={() => edit(clip.id, (c) => { c.volume = c.volume === 0 ? 1 : 0; }, false)}>{clip.volume === 0 ? '소리 켜기' : '음소거'}</button>
-        {m.kind === 'video' && project.tracks.find((t) => t.clips.includes(clip))?.kind === 'video' && (
+        {m?.kind === 'video' && project.tracks.find((t) => t.clips.includes(clip))?.kind === 'video' && (
           <button onClick={() => detachAudio(clip.id)}>소리 분리</button>
         )}
       </div>
+      {clip.compound && <p className="hint">묶음 전체의 소리예요. 목소리 효과나 잡음 없애기는 묶음을 더블클릭해서 안에 있는 소리에 넣어 주세요.</p>}
+      {m && <>
       <h4>목소리 바꾸기</h4>
       <div className="anim-chips">
         {VOICE_PRESETS.map((v) => (
@@ -511,6 +513,7 @@ function AudioSection({ clip, project, time }: { clip: Clip; project: Project; t
         <input type="checkbox" checked={!!clip.voice?.denoise} onChange={(e) => setVoice(clip.id, clip.voice?.preset ?? 'none', e.target.checked)} /> 잡음 없애기 (바람·웅웅 소리 줄이기)
       </label>
       <BeatBox clip={clip} project={project} />
+      </>}
     </section>
   );
 }
@@ -575,21 +578,20 @@ function SpeedCurves({ clip, project }: { clip: Clip; project: Project }) {
 }
 
 function SpeedSection({ clip, project }: { clip: Clip; project: Project }) {
-  const setTo = (v: number) => S().update((p) => { const f = findClip(p, clip.id); if (f) { setSpeed(p, f.clip, v); followMain(S().project!, p); } });
   if (clip.curve) return <section><SpeedCurves clip={clip} project={project} /></section>;
   return (
     <section>
       <div className="speed-chips">
         {SPEEDS.map((s) => (
-          <button key={s} className={Math.abs(clip.speed - s) < 1e-3 ? 'on' : ''} onClick={() => setTo(s)}>{s}x</button>
+          <button key={s} className={Math.abs(clip.speed - s) < 1e-3 ? 'on' : ''} onClick={() => setClipSpeed(clip.id, s)}>{s}x</button>
         ))}
       </div>
       <div className="slider-row">
         <span className="sl-label">직접 설정</span>
-        <input type="range" min={-3.32} max={3.32} step={0.01} value={Math.log2(clip.speed)} onPointerDown={() => S().checkpoint()}
-          onChange={(e) => S().update((p) => { const f = findClip(p, clip.id); if (f) setSpeed(p, f.clip, Math.round(Math.pow(2, +e.target.value) * 100) / 100); }, false)} />
+        <input type="range" min={-3.32} max={3.32} step={0.01} value={Math.log2(clip.speed)} onPointerDown={() => S().checkpoint()} onKeyDown={() => S().checkpoint()}
+          onChange={(e) => setClipSpeed(clip.id, Math.pow(2, +e.target.value), true)} />
         <NumBox value={clip.speed} min={0.1} max={10} step={0.05} unit={{ d: 2, u: 'x' }}
-          onChange={(v) => S().update((p) => { const f = findClip(p, clip.id); if (f) setSpeed(p, f.clip, Math.round(v * 100) / 100); }, false)} />
+          onChange={(v) => setClipSpeed(clip.id, v, true)} />
       </div>
       <p className="hint">속도를 바꾸면 클립 길이도 함께 바뀌어요. 소리는 음 높이를 유지한 채 빨라지거나 느려져요.</p>
       <SpeedCurves clip={clip} project={project} />
@@ -689,7 +691,7 @@ function FilterSection({ clip, project }: { clip: Clip; project: Project }) {
 
 function TransitionSection({ clip, project }: { clip: Clip; project: Project }) {
   const track = project.tracks.find((t) => t.clips.includes(clip))!;
-  if (track.kind === 'audio' || !clip.mediaId || !prevAdjacent(track, clip, project.fps)) {
+  if (track.kind === 'audio' || !(clip.mediaId || clip.compound) || !prevAdjacent(track, clip, project.fps)) {
     return <p className="muted">전환은 바로 앞에 붙어 있는 클립이 있을 때 넣을 수 있어요.</p>;
   }
   const tr = clip.transition;
@@ -881,13 +883,13 @@ export function Inspector() {
     if (c.board) tabs.push({ id: 'board', name: '내용' }, { id: 'boardStyle', name: '디자인' });
     if (c.text) tabs.push({ id: 'text', name: '텍스트' });
     tabs.push({ id: 'basic', name: '화면' });
-    if (m && m.kind === 'video') tabs.push({ id: 'audio', name: '오디오' }, { id: 'speed', name: '속도' });
+    if (c.compound || (m && m.kind === 'video')) tabs.push({ id: 'audio', name: '오디오' }, { id: 'speed', name: '속도' });
     tabs.push({ id: 'anim', name: '애니메이션' });
-    if (c.mediaId || c.sticker?.kind === 'image' || c.sticker?.kind === 'svg') tabs.push({ id: 'filter', name: '필터·조정' });
-    if (c.mediaId) tabs.push({ id: 'transition', name: '전환' });
+    if (c.mediaId || c.compound || c.sticker?.kind === 'image' || c.sticker?.kind === 'svg') tabs.push({ id: 'filter', name: '필터·조정' });
+    if (c.mediaId || c.compound) tabs.push({ id: 'transition', name: '전환' });
   }
   const active = tabs.find((t) => t.id === tab) ? tab : tabs[0].id;
-  const title = c.board ? '표·자료' : c.text ? '텍스트' : c.sticker ? '스티커' : c.effect ? '효과' : m?.name ?? '클립';
+  const title = c.board ? '표·자료' : c.text ? '텍스트' : c.sticker ? '스티커' : c.effect ? '효과' : c.compound ? project.compounds?.[c.compound.ref]?.name ?? '묶음' : m?.name ?? '클립';
   return (
     <div className="inspector">
       <div className="insp-head">
