@@ -1,7 +1,8 @@
 // The transcript the automatic edit works on: words with times → sentences, and what can be found in it without any
 // AI (sentences said again, false starts, fillers). Pure functions, no app state.
 
-export interface Word { t: string; s: number; e: number }
+/** from, to: the time the recogniser gave, before it was pulled in to the sound */
+export interface Word { t: string; s: number; e: number; from?: number; to?: number }
 /** why something is suggested for cutting */
 export type Why = 'retake' | 'restart' | 'filler' | 'repeat' | 'cue' | 'ai' | 'mine';
 /** a part inside a sentence to cut: words [a, b) */
@@ -30,7 +31,20 @@ export const WHY: Record<Why, string> = {
 
 const ENDED = /[.?!…]["'”’)]?$/;
 const SOFT_END = /(다|요|죠|까|네|군|자|음|함)$/;
+/** a sentence can't stop here ("빛을", "켜면"), whatever full stop the recogniser put after it */
+const HANGING = /(을|를|은|는|의|에|에서|으로|고|면|서|와|과|도)$/;
 const joinWords = (w: Word[]) => w.map((x) => x.t).join('').replace(/\s+/g, ' ').trim();
+
+/** two pieces that begin with the same words (four letters or more): how a new try at a sentence begins */
+function sameStart(a: Word[], b: Word[]) {
+  const ends = (w: Word[]) => { let k = 0; return w.slice(0, 2).map((x) => (k += norm(x.t).length)); };
+  const x = a.slice(0, 2).map((w) => norm(w.t)).join(''), y = b.slice(0, 2).map((w) => norm(w.t)).join('');
+  let k = 0;
+  while (k < x.length && x[k] === y[k]) k++;
+  // up to the end of a word in either of them ("첫번째는" may be written "첫 번째는")
+  const same = Math.max(0, ...[...ends(a), ...ends(b)].filter((e) => e <= k));
+  return a.length > 1 && same >= 4 && !a.slice(0, 2).every((w) => COUNT.test(norm(w.t)));
+}
 
 export function makeSentences(words: Word[]): Sentence[] {
   const out: Word[][] = [];
@@ -41,7 +55,7 @@ export function makeSentences(words: Word[]): Sentence[] {
     const gap = next ? next.s - words[i].e : 99;
     const t = words[i].t.trim();
     const len = joinWords(cur).length;
-    if (gap >= 0.7 || ENDED.test(t) || (gap >= 0.3 && SOFT_END.test(t)) || (len > 90 && gap >= 0.15) || len > 160) { out.push(cur); cur = []; }
+    if (gap >= 0.7 || ENDED.test(t) || (gap >= 0.3 && SOFT_END.test(t)) || (gap >= 0.25 && sameStart(cur, words.slice(i + 1, i + 3))) || (len > 90 && gap >= 0.15) || len > 160) { out.push(cur); cur = []; }
   }
   return out.map((w, i) => {
     const heard = joinWords(w);
@@ -99,6 +113,8 @@ const COUNT = /^(하나|둘|셋|넷|다섯|여섯|일곱|여덟|원|투|쓰리|�
 const FILLER = /^(음+|어+|엄+|으+음*|흠+|um+|uh+|hmm+)$/i;
 /** said to the editor, not to the viewer */
 const CUE = /다시\s*(말할게|말씀\s*드릴게|말하겠|말씀드리겠|갈게|가겠습)|잘못\s*말(했|씀드렸)|(^|[^A-Za-z])NG([^A-Za-z]|$)|엔지\s*(요|$)/;
+/** may be said to the editor, or to the viewer who is shown something once more */
+const SOFT_CUE = /다시\s*(할게|하겠|해\s*볼게)/;
 const toks = (t: string) => t.split(/\s+/).map(norm).filter(Boolean);
 
 /** two finished sentences that differ in a word on purpose ("검지로 눌러요 / 중지로 눌러요", "1번 줄 / 2번 줄") */
@@ -116,7 +132,8 @@ export function findMistakes(list: Sentence[], kind: VideoKind) {
     const x = list[i], a = key[i];
     const ws = x.words.map((w) => norm(w.t));
     // the whole piece is "음…", or such sounds in the middle
-    if (ws.every((w) => !w || FILLER.test(w))) { mark(x, 'filler', true); continue; }
+    // ("응 음" too, but not "응" alone: that can be an answer)
+    if (ws.some((w) => FILLER.test(w)) && ws.every((w) => !w || FILLER.test(w) || w === '응')) { mark(x, 'filler', true); continue; }
     ws.forEach((w, k) => { if (FILLER.test(w)) x.parts.push({ a: k, b: k + 1, on: true, why: 'filler' }); });
     // the same two or more words twice in a row inside one sentence: the first try goes
     for (let len = Math.min(8, Math.floor(ws.length / 2)); len >= 2; len--) {
@@ -128,8 +145,10 @@ export function findMistakes(list: Sentence[], kind: VideoKind) {
       }
     }
     if (CUE.test(x.heard) && a.length <= 16) mark(x, 'cue', true);
+    else if (SOFT_CUE.test(x.heard) && a.length <= 10) mark(x, 'cue', false);
     if (a.length < 4 || ws.every((w) => !w || COUNT.test(w))) continue;
-    const done = ENDED.test(x.heard) || SOFT_END.test(x.heard.replace(/[^\p{L}\p{N}]+$/u, ''));
+    const bare = x.heard.replace(/[^\p{L}\p{N}]+$/u, '');
+    const done = SOFT_END.test(bare) || (ENDED.test(x.heard) && !HANGING.test(bare));
     // said again within the next few sentences
     for (let j = i + 1; j <= Math.min(list.length - 1, i + 3); j++) {
       const y = list[j], b = key[j];
@@ -141,10 +160,16 @@ export function findMistakes(list: Sentence[], kind: VideoKind) {
       if (whole >= 0.8) { hit = 'retake'; sure = whole >= 0.85 && !(done && parallel(x.heard, y.heard)); }
       else if (!done && a.length <= b.length && alike(a, b.slice(0, a.length)) >= 0.8) hit = 'restart';
       else if (!done && head >= 5 && alike(a.slice(0, head), b.slice(0, head)) >= 0.85) { hit = 'restart'; sure = a.length < b.length * 1.3; }
+      // stopped in the middle, and the very next thing begins with the same words: said in another way
+      else if (!done && a.length < b.length && y.s - x.e < 4 && sameStart(x.words, y.words) && list.slice(i + 1, j).every((z) => norm(z.heard).length <= 6)) {
+        hit = 'restart';
+        // "빛을 …" was left hanging; "기타를 잡고 …" may well go on
+        sure = /(을|를|의|은|는|이|가)$/.test(bare);
+      }
       if (!hit) continue;
       mark(x, hit, sure);
       // what was said in between belongs to the failed try only when it is a word or two ("아", "다시")
-      if (sure) for (let k = i + 1; k < j; k++) if (key[k].length <= 6 || CUE.test(list[k].heard)) mark(list[k], 'cue', true);
+      if (sure) for (let k = i + 1; k < j; k++) if (key[k].length <= 6 || CUE.test(list[k].heard) || SOFT_CUE.test(list[k].heard)) mark(list[k], 'cue', true);
       break;
     }
     // information videos: the same point again much later. Only shown: it may be meant

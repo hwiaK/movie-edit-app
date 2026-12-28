@@ -7,7 +7,7 @@ import { Clip, Project } from '../model/types';
 import { addTrack } from '../model/ops';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
 import { CUT_STRENGTHS, CutStrength, frameGaps, keptRanges, levelsOf, removeGaps, soundFor } from './autocut';
-import { CaptionOptions, freeRecognizer, isInvented, recognize, speechRegions } from './captions';
+import { CaptionOptions, freeRecognizer, isInvented, recognize, speechRegions, WORD_MIN } from './captions';
 import { findMistakes, makeSentences, Sentence, settleRepeats, timedText, VideoKind, Word } from './transcript';
 
 const S = () => useStore.getState();
@@ -124,15 +124,29 @@ function runsIn(db: Float32Array, a: number, b: number, thr: number, loud: boole
 
 /** the recogniser stretches words over the pauses beside them: pull each one in to where the sound really is */
 export function tightenWords(words: Word[], s: Sound): Word[] {
-  const thr = s.ranges.map((r) => ({ r, t: levelsOf(s.db, ...frames(s, r)).thr }));
-  return words.map((w) => {
-    const t = (thr.find((x) => w.s >= x.r.t0 - 0.1 && w.s <= x.r.t1) ?? thr[0]).t;
+  const thr = s.ranges.map((r) => { const l = levelsOf(s.db, ...frames(s, r)); return { r, t: l.thr, loud: l.loud }; });
+  const given = words.map((w) => ({ ...w }));
+  return given.map((w, i) => {
+    const { t, loud: high } = thr.find((x) => w.s >= x.r.t0 - 0.1 && w.s <= x.r.t1) ?? thr[0];
     const loud = runsIn(s.db, Math.floor(w.s / HOP), Math.ceil(w.e / HOP), t, true);
     const joined: [number, number][] = [];
     for (const r of loud) { const l = joined[joined.length - 1]; if (l && r[0] - l[1] < 0.2 / HOP) l[1] = r[1]; else joined.push([...r]); }
     if (!joined.length) return w;
-    const best = joined.reduce((a, b) => (b[1] - b[0] > a[1] - a[0] ? b : a));
-    return { t: w.t, s: Math.max(w.s, best[0] * HOP), e: Math.min(w.e, best[1] * HOP) };
+    const longest = (rs: [number, number][]) => rs.reduce((a, b) => (b[1] - b[0] > a[1] - a[0] ? b : a));
+    // the word before a pause was timed over the next one too ("나옵니다 … 음"): the last sound is the next word's when that
+    // word got no time of its own, or when the sound runs on into it and is too short for this word
+    const next = given[i + 1], end = joined[joined.length - 1], letters = w.t.replace(/[^\p{L}\p{N}]/gu, '').length;
+    const shared = !!next && (next.e - next.s < 0.08 || ((s.db[Math.ceil(w.e / HOP)] ?? -99) > t && (end[1] - end[0]) * HOP < 0.13 * letters));
+    if (shared && joined.length > 1 && next.s - w.e < 0.1 && joined[0][1] - joined[0][0] >= Math.max(0.16 / HOP, (end[1] - end[0]) * 0.6)) {
+      const last = joined.pop()!;
+      next.s = Math.max(w.s, last[0] * HOP);
+      next.e = Math.max(next.e, last[1] * HOP);
+      w = { ...w, e: joined[joined.length - 1][1] * HOP };
+    }
+    // sound that begins and ends within the word is the word itself; sound that runs on belongs to its neighbour
+    const own = joined.length < 2 ? [] : joined.filter(([a, b]) => a * HOP > w.s + 0.03 && b * HOP < w.e - 0.03 && b - a >= 0.16 / HOP && s.db.subarray(a, b).some((x) => x > high - 15));
+    const best = longest(own.length ? own : joined);
+    return { t: w.t, s: Math.max(w.s, best[0] * HOP), e: Math.min(w.e, best[1] * HOP), from: w.s, to: w.e };
   });
 }
 
@@ -145,7 +159,7 @@ export async function transcribe(opts: CaptionOptions, kind: VideoKind): Promise
     busy(0, '소리 준비하는 중…');
     const sound = await listen(p);
     if (!sound) return '메인 트랙에 말소리가 있는 영상을 먼저 넣어 주세요.';
-    const regions = speechRegions(sound.pcm);
+    const regions = speechRegions(sound.pcm, RATE, WORD_MIN);
     if (!regions.length) return '말소리를 찾지 못했어요.';
     const heard = await recognize(sound.pcm, opts, true, busy, '받아쓰는 중…');
     const voiced = (a: number, b: number) => regions.reduce((s, r) => s + Math.max(0, Math.min(b, r[1]) - Math.max(a, r[0])), 0);
@@ -182,7 +196,11 @@ export function recheck(kind: VideoKind) {
 /** where to cut for the chosen sentences, parts and pauses: sorted, separate, on whole frames */
 export function planCuts(list: Sentence[], s: Sound, pauses: Pauses, fps: number): [number, number][] {
   const st = CUT_STRENGTHS.find((x) => x.id === (pauses === 'off' ? 'normal' : pauses))!;
-  const words = list.flatMap((x) => x.words.map((w, i) => ({ ...w, cut: !!x.cut?.on || x.parts.some((c) => c.on && i >= c.a && i < c.b) })));
+  const words = list.flatMap((x) => x.words.map((w, i) => {
+    // a filler with hardly any sound of its own, right against the next word: there is nothing to cut but that word
+    const after = x.words[i + 1], ghost = !!after && w.e - w.s < 0.08 && after.s - w.e < 0.05;
+    return { ...w, cut: !!x.cut?.on || x.parts.some((c) => c.on && i >= c.a && i < c.b && !(ghost && c.why === 'filler')) };
+  }));
   const gaps: [number, number][] = [];
   const mid = (w: Word) => (w.s + w.e) / 2;
   // the quiet spot between a kept word and a cut word (within a second of the cut word)
@@ -212,7 +230,8 @@ export function planCuts(list: Sentence[], s: Sound, pauses: Pauses, fps: number
   if (pauses !== 'off') {
     const near = new Uint8Array(s.db.length), spoken = new Uint8Array(s.db.length);
     for (const w of words) {
-      near.fill(1, Math.max(0, Math.floor((w.s - 0.12) / HOP)), Math.ceil((w.e + 0.12) / HOP));
+      // also where the recogniser had put the word: speech there that it was not pulled in to is still speech
+      near.fill(1, Math.max(0, Math.floor((Math.min(w.s, w.from ?? w.s) - 0.12) / HOP)), Math.ceil((Math.max(w.e, w.to ?? w.e) + 0.12) / HOP));
       // up to half a second past the word: its ending may be too soft for the line it was measured with
       spoken.fill(1, Math.max(0, Math.floor((w.s - 0.1) / HOP)), Math.ceil((w.e + 0.3) / HOP));
     }

@@ -78,7 +78,13 @@ export function keptRanges(db: Float32Array, a: number, b: number, strength: Cut
     for (let i = 0; i < mask.length; i++) if (mask[i]) { voiced++; if (words[i + a]) covered++; }
     if (!voiced || covered < voiced * 0.7) words = null;
   }
-  if (words) raw = raw.filter(([s, e]) => e - s >= n(NOWORD_LEN) || words!.subarray(s + a, e + a).some((x) => x > 0));
+  const peak = (s: number, e: number) => { let m = -200; for (let i = s + a; i < e + a; i++) m = Math.max(m, db[i] ?? -200); return m; };
+  if (words) {
+    // talking is many short sounds: a whole stretch of them without a word is speech the captions missed, so it stays.
+    // With exact word times also a short one as loud as the talking: a stray cough is better than a lost word
+    const missed = closeRuns(raw, n(0.25)).filter(([s, e]) => (e - s >= n(NOWORD_LEN) || (!!spoken && e - s >= n(0.2) && peak(s, e) > loud - 10)) && !words!.subarray(s + a, e + a).some((x) => x > 0));
+    raw = raw.filter(([s, e]) => e - s >= n(NOWORD_LEN) || words!.subarray(s + a, e + a).some((x) => x > 0) || missed.some((m) => s >= m[0] && e <= m[1]));
+  }
   if (words && spoken) {
     // a word fades in and out below the line ("…ㅂ니다"): follow it down to just above the room noise, 0.3 s at most
     const low = Math.min(thr, Math.max(floor + 4, floor + (loud - floor) * 0.18));
@@ -90,7 +96,6 @@ export function keptRanges(db: Float32Array, a: number, b: number, strength: Cut
     raw = closeRuns(raw, 1);
   }
   const closure = Math.min(0.25, Math.max(0.1, st.minCut + 0.03));
-  const peak = (s: number, e: number) => { let m = -200; for (let i = s + a; i < e + a; i++) m = Math.max(m, db[i] ?? -200); return m; };
   const voiced = closeRuns(raw, n(closure))
     .filter(([s, e]) => e - s >= n(MIN_BLIP))
     // breaths, sniffs and mouth noises between sentences: short and never as loud as words
