@@ -132,7 +132,8 @@ export function findMistakes(list: Sentence[], kind: VideoKind) {
     const x = list[i], a = key[i];
     const ws = x.words.map((w) => norm(w.t));
     // the whole piece is "음…", or such sounds in the middle
-    if (ws.every((w) => !w || FILLER.test(w))) { mark(x, 'filler', true); continue; }
+    // ("응 음" too, but not "응" alone: that can be an answer)
+    if (ws.some((w) => FILLER.test(w)) && ws.every((w) => !w || FILLER.test(w) || w === '응')) { mark(x, 'filler', true); continue; }
     ws.forEach((w, k) => { if (FILLER.test(w)) x.parts.push({ a: k, b: k + 1, on: true, why: 'filler' }); });
     // the same two or more words twice in a row inside one sentence: the first try goes
     for (let len = Math.min(8, Math.floor(ws.length / 2)); len >= 2; len--) {

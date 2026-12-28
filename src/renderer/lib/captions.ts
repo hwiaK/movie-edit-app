@@ -234,7 +234,7 @@ export async function recognize(pcm: Float32Array, opts: CaptionOptions, words: 
       // When someone says the same thing twice, the recogniser likes to write it once and skip the other, or to melt
       // the two into one. Then a stretch of talking has too few words: listen to that stretch again on its own
       const bare = (t: string) => t.replace(/[^\p{L}\p{N}]/gu, '');
-      const hum = (t: string) => /^[음흠엄어으]+$/.test(t);
+      const hum = (t: string) => /^[음흠엄어으응]+$/.test(t);
       // nobody takes longer than this for one word
       const endOf = (w: Heard) => Math.min(w.end, w.start + 0.3 + 0.22 * w.text.trim().length);
       const good = (list: Heard[], len: number) => { const t = list.map((w) => w.text).join('').trim(); return !!bare(t) && !isInvented(t) && t.length / len <= 25; };
