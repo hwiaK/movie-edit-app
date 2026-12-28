@@ -136,7 +136,7 @@ export function tightenWords(words: Word[], s: Sound): Word[] {
     // the word before a pause was timed over the next one too ("나옵니다 … 음"): the last sound is the next word's when that
     // word got no time of its own, or when the sound runs on into it and is too short for this word
     const next = given[i + 1], end = joined[joined.length - 1], letters = w.t.replace(/[^\p{L}\p{N}]/gu, '').length;
-    const shared = !!next && (next.e - next.s < 0.08 || ((s.db[Math.ceil(w.e / HOP)] ?? -99) > t && (end[1] - end[0]) * HOP < 0.1 * letters));
+    const shared = !!next && (next.e - next.s < 0.08 || ((s.db[Math.ceil(w.e / HOP)] ?? -99) > t && (end[1] - end[0]) * HOP < 0.13 * letters));
     if (shared && joined.length > 1 && next.s - w.e < 0.1 && joined[0][1] - joined[0][0] >= Math.max(0.16 / HOP, (end[1] - end[0]) * 0.6)) {
       const last = joined.pop()!;
       next.s = Math.max(w.s, last[0] * HOP);
