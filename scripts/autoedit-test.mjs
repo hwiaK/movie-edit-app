@@ -124,7 +124,7 @@ await win.waitForSelector('.editor');
 
 // --- text rules on their own
 const unit = await win.evaluate(() => {
-  const { makeSentences, findMistakes, parseAnswer, buildPrompts } = window.__moaAutoEdit;
+  const { makeSentences, findMistakes, parseAnswer, buildPrompts, settleRepeats } = window.__moaAutoEdit;
   const mk = (lines) => { let t = 0; return makeSentences(lines.flatMap((l) => { const w = l.split(' ').map((x, i) => ({ t: (i ? ' ' : ' ') + x, s: (t += 0.3), e: t + 0.28 })); t += 1; return w; })); };
   const cuts = (lines, kind) => { const l = mk(lines); findMistakes(l, kind); return l.map((x) => (x.cut ? (x.cut.on ? 'C' : 'm') : '-') + x.parts.filter((p) => p.on).length).join(' '); };
   return {
@@ -135,11 +135,18 @@ const unit = await win.evaluate(() => {
     cue: cuts(['이 회사는 작년에 백억', '아 다시 말할게요', '이 회사는 작년에 이백억을 벌었습니다.'], 'info'),
     english: cuts(['I am playing guitar.', 'It is a nice morning.'], 'info'),
     far: cuts(['물을 하루에 이 리터 드세요 건강에 좋아요.', '운동도 중요합니다.', '잠도 푹 자야 해요.', '밥은 천천히 드세요.', '스트레스를 줄이세요.', '물을 하루에 이 리터 드세요 건강에 좋아요.'], 'info'),
+    // times as the large Whisper model gave them: "목을" of the first try landed after the pause
+    moved: (() => {
+      const l = makeSentences(settleRepeats([['먼저', 4.86, 5.04], ['왼손으로', 5.04, 5.44], ['기타의', 5.48, 5.8], ['목을', 6.98, 7.2], ['먼저', 7.2, 7.48], ['왼손으로', 7.48, 8.06], ['기타의', 8.12, 8.48], ['목을', 8.48, 8.84], ['편하게', 8.84, 9.24]].map(([t, s, e]) => ({ t: ' ' + t, s, e }))));
+      findMistakes(l, 'lesson');
+      return l.map((x) => `${x.cut?.on ? 'C' : '-'}${x.heard}@${x.s}`).join('/');
+    })(),
     parse: [parseAnswer('네! 여기 있어요 {참고}\n```json\n{"part":1,"fix":[],"cut":[{"n":"3","part":"","why":"중복 } 문장"},],"emph":[]}\n```\n도움이 되셨길')?.cut.length, parseAnswer('{“fix”: [], “cut”: [{“n”: 2, “why”: “x”}]}')?.cut[0].n, parseAnswer('없어요')],
     parts: buildPrompts(mk(Array.from({ length: 60 }, (_, i) => `문장 번호 ${i} 입니다 그래서 이렇게 말합니다.`)), 'info', true, 600).map((p) => [p.from, p.to]),
   };
 });
 ok('steps that differ on purpose are not cut', !/C/.test(unit.parallel + unit.fingers), unit.parallel + ' / ' + unit.fingers);
+ok('word on the wrong side of the pause put back', unit.moved === 'C먼저 왼손으로 기타의 목을@4.86/-먼저 왼손으로 기타의 목을 편하게@6.98', unit.moved);
 ok('counting in is not cut', !/C/.test(unit.count), unit.count);
 ok('words said twice: first try cut', unit.twice === '-1', unit.twice);
 ok('failed try + "다시 말할게요" cut', unit.cue === 'C0 C0 -0', unit.cue);

@@ -63,6 +63,38 @@ export function alike(a: string, b: string) {
   return (2 * prev[b.length]) / (a.length + b.length);
 }
 
+/**
+ * When someone stops and starts over ("먼저 왼손으로 기타의 목을 … 먼저 왼손으로 기타의 목을 편하게"), the recogniser
+ * may put a word or two on the wrong side of the pause. The words that repeat show where the pause belongs: right
+ * between the two tries.
+ */
+export function settleRepeats(words: Word[]): Word[] {
+  const w = words.map((x) => ({ ...x })), k = w.map((x) => norm(x.t));
+  for (let i = 0; i < w.length; i++) {
+    for (let len = Math.min(8, Math.floor((w.length - i) / 2)); len >= 2; len--) {
+      const a = k.slice(i, i + len).join(''), b = i + len;
+      if (a.length < 4 || a !== k.slice(b, b + len).join('')) continue;
+      // the longest pause at most two words away from where the second try begins (at = first word after it)
+      let at = b, gap = 0;
+      for (let j = Math.max(i + 1, b - 2); j <= Math.min(w.length - 1, b + 2); j++) if (w[j].s - w[j - 1].e > gap) { gap = w[j].s - w[j - 1].e; at = j; }
+      if (gap >= 0.4 && at !== b) {
+        const from = w[at - 1].e, to = w[at].s;
+        if (at < b) {
+          // words of the first try heard after the pause: they belong just before it
+          for (let j = at; j < b; j++) w[j] = { t: w[j].t, s: from, e: from };
+          w[b].s = to;
+        } else {
+          for (let j = b; j < at; j++) w[j] = { t: w[j].t, s: to, e: to };
+          w[b - 1].e = Math.max(w[b - 1].e, from);
+        }
+      }
+      i = b - 1;
+      break;
+    }
+  }
+  return w;
+}
+
 const COUNT = /^(하나|둘|셋|넷|다섯|여섯|일곱|여덟|원|투|쓰리|포|앤|one|two|three|four|and|\d+)$/i;
 const FILLER = /^(음+|어+|엄+|으+음*|흠+|um+|uh+|hmm+)$/i;
 /** said to the editor, not to the viewer */
@@ -87,7 +119,7 @@ export function findMistakes(list: Sentence[], kind: VideoKind) {
     if (ws.every((w) => !w || FILLER.test(w))) { mark(x, 'filler', true); continue; }
     ws.forEach((w, k) => { if (FILLER.test(w)) x.parts.push({ a: k, b: k + 1, on: true, why: 'filler' }); });
     // the same two or more words twice in a row inside one sentence: the first try goes
-    for (let len = Math.min(6, Math.floor(ws.length / 2)); len >= 2; len--) {
+    for (let len = Math.min(8, Math.floor(ws.length / 2)); len >= 2; len--) {
       for (let k = 0; k + 2 * len <= ws.length; k++) {
         const p = ws.slice(k, k + len), q = ws.slice(k + len, k + 2 * len);
         if (p.join('').length < 4 || p.join('') !== q.join('') || p.every((w) => COUNT.test(w))) continue;

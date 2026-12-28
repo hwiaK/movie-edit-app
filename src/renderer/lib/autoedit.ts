@@ -8,7 +8,7 @@ import { addTrack } from '../model/ops';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
 import { CUT_STRENGTHS, CutStrength, frameGaps, keptRanges, levelsOf, removeGaps, soundFor } from './autocut';
 import { CaptionOptions, freeRecognizer, isInvented, recognize, speechRegions } from './captions';
-import { findMistakes, makeSentences, Sentence, timedText, VideoKind, Word } from './transcript';
+import { findMistakes, makeSentences, Sentence, settleRepeats, timedText, VideoKind, Word } from './transcript';
 
 const S = () => useStore.getState();
 const HOP = 0.02, RATE = 16000;
@@ -151,7 +151,7 @@ export async function transcribe(opts: CaptionOptions, kind: VideoKind): Promise
     const voiced = (a: number, b: number) => regions.reduce((s, r) => s + Math.max(0, Math.min(b, r[1]) - Math.max(a, r[0])), 0);
     const words = tightenWords(heard.map((h) => ({ t: h.text, s: h.start, e: h.end })), sound);
     // made-up text: over silence, faster than anyone talks, or the well-known sign-off lines
-    const list = makeSentences(words).filter((x) => {
+    const list = makeSentences(settleRepeats(words)).filter((x) => {
       const len = Math.max(0.01, x.e - x.s), v = voiced(x.s, x.e);
       return /[\p{L}\p{N}]/u.test(x.heard) && v >= Math.min(0.3, len * 0.25) && x.heard.length / len < 30 && !(isInvented(x.heard) && v < len * 0.6);
     }).map((x, i) => ({ ...x, n: i + 1 }));
