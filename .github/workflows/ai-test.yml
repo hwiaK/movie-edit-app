@@ -14,6 +14,12 @@ jobs:
   autoedit:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [small, base, large-v3-turbo]
+        scene: [easy, hard]
+    continue-on-error: ${{ matrix.model == 'base' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,15 +30,8 @@ jobs:
       - run: npm run build
       - run: sudo apt-get update && sudo apt-get install -y xvfb
       - run: npx playwright install-deps chromium || true
-      - name: Automatic edit (small)
-        run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/autoedit-real-test.mjs onnx-community/whisper-small
-      - name: Automatic edit (base)
-        if: always()
-        continue-on-error: true
-        run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/autoedit-real-test.mjs onnx-community/whisper-base
-      - name: Automatic edit (large turbo)
-        if: always()
-        run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/autoedit-real-test.mjs onnx-community/whisper-large-v3-turbo
+      - name: Automatic edit
+        run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/autoedit-real-test.mjs onnx-community/whisper-${{ matrix.model }} ${{ matrix.scene }}
 
   captions:
     if: ${{ !inputs.only }}

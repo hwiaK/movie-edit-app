@@ -1,12 +1,14 @@
 // The automatic edit with the real speech recogniser (needs internet for the models): the app's own Korean AI voice
 // speaks a lesson with a retake, a false start and pauses; the app writes it down and cuts it.
 // Checks how exact the word times are and that nothing of the good sentences is lost.
-// usage: node scripts/autoedit-real-test.mjs [whisper model]      prints GitHub annotations in CI
+// "hard" is closer to a real recording: about two minutes, room noise, breaths, a line said softly, short stops in the
+// middle of a sentence, "음", a cue to the editor, a retake after a wrong word, and look-alike sentences that must stay.
+// usage: node scripts/autoedit-real-test.mjs [whisper model] [easy|hard]      prints GitHub annotations in CI
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { _electron as electron } from 'playwright';
-const [model = 'onnx-community/whisper-small'] = process.argv.slice(2);
+const [model = 'onnx-community/whisper-small', scene = 'easy'] = process.argv.slice(2);
 const ffmpeg = createRequire(import.meta.url)('ffmpeg-static');
 const ff = (...a) => execFileSync(ffmpeg, ['-v', 'error', '-y', ...a]);
 const gh = !!process.env.GITHUB_ACTIONS;
@@ -15,7 +17,8 @@ let fails = 0;
 const ok = (nm, c, x = '') => { if (!c) fails++; say(c ? 'notice' : 'error', `${c ? 'PASS' : 'FAIL'} ${nm} ${x}`); };
 const D = '/tmp/aer';
 fs.mkdirSync(D, { recursive: true });
-const SAY = [
+// [text, pause after it, what should happen: true = stays, false = goes, 'ask' = may stay but has to be pointed out, more]
+const EASY = [
   ['안녕하세요. 오늘은 기타 코드를 배워 보겠습니다.', 1.1, true],
   ['먼저 왼손으로 기타의 목을', 1.0, false],
   ['먼저 왼손으로 기타의 목을 편하게 잡아 주세요.', 0.9, true],
@@ -25,6 +28,32 @@ const SAY = [
   ['이 코드는 노래에서 정말 자주 나오는 코드입니다.', 0.8, true],
   ['매일 십 분씩 연습하면 금방 익숙해져요.', 1.0, true],
 ];
+const HARD = [
+  ['안녕하세요. 오늘은 사진을 잘 찍는 방법을 알려 드리겠습니다.', 1.2, true, { breath: 1 }],
+  ['첫 번째는 빛을', 0.45, false],
+  ['첫 번째는 빛의 방향을 확인하는 것입니다.', 0.9, true, { breath: 1 }],
+  ['해를 등지고 서면 얼굴이 밝게 나옵니다.', 0.5, true],
+  ['해를 마주 보고 서면 얼굴이 어둡게 나옵니다.', 1.4, true],
+  ['음', 0.6, false],
+  ['두 번째는 수평을 맞추는 것입니다.', 0.7, true, { vol: 0.35 }],
+  ['카메라 설정에서 격자를 켜면', 0.8, false],
+  ['다시 할게요.', 1.0, false],
+  ['카메라 설정에서 격자를 켜면 수평을 쉽게 맞출 수 있습니다.', 0.8, true, { breath: 1 }],
+  ['격자는 화면을 아홉 칸으로 나눠 줍니다.', 1.6, true],
+  ['세 번째는 가까이 다가가는 것입니다.', 0.6, true],
+  ['확대 기능을 쓰면 화질이 좋아집니다.', 0.9, 'ask'],
+  ['확대 기능을 쓰면 화질이 나빠집니다.', 0.7, true],
+  ['그래서 직접 걸어가서 찍는 것이 좋습니다.', 1.1, true, { vol: 0.35 }],
+  ['마지막으로 여러 장을 찍어 두세요.', 0.35, false],
+  ['마지막으로 여러 장을 찍어 두세요.', 0.5, true],
+  ['그중에서 가장 잘 나온 사진을 고르면 됩니다.', 1.3, true, { breath: 1 }],
+  ['오늘 배운 세 가지를', 0.7, false],
+  ['오늘 배운 내용을 정리해 보겠습니다.', 0.8, true],
+  ['빛의 방향, 수평, 그리고 거리입니다.', 1.5, true],
+  ['다음 시간에는 밤에 사진을 찍는 방법을 배워 보겠습니다.', 0.6, true],
+  ['감사합니다.', 1.2, true],
+];
+const SAY = scene === 'hard' ? HARD : EASY, voice = scene === 'hard' ? 'ai:M1' : 'ai:F1';
 const app = await electron.launch({ args: ['--no-sandbox', '--disable-gpu-sandbox', '--use-gl=swiftshader', '--disable-dev-shm-usage', '.'], env: { ...process.env, MOA_USER_DATA: '/tmp/moa-aivoicedata' } });
 const win = await app.firstWindow();
 win.on('pageerror', (e) => say('warning', 'pageerror ' + e.message));
@@ -35,18 +64,21 @@ const truth = [], list = [];
 let at = 0.7;
 ff('-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', String(at), `${D}/lead.wav`);
 list.push('lead.wav');
-for (const [i, [text, pause, good]] of SAY.entries()) {
-  const f = await win.evaluate((t) => window.__moa.actions.synth(t, 'ai:F1', 1, () => {}), text);
+for (const [i, [text, pause, want, more = {}]] of SAY.entries()) {
+  const f = await win.evaluate((t) => window.__moa.actions.synth(t[0], t[1], 1, () => {}), [text, voice]);
   ff('-i', f, '-af', 'silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse', '-ar', '16000', '-ac', '1', '-f', 's16le', `${D}/t${i}.raw`);
   const dur = fs.statSync(`${D}/t${i}.raw`).size / 32000;
-  ff('-f', 's16le', '-ar', '16000', '-ac', '1', '-i', `${D}/t${i}.raw`, '-af', `apad=pad_dur=${pause}`, `${D}/t${i}.wav`);
+  ff('-f', 's16le', '-ar', '16000', '-ac', '1', '-i', `${D}/t${i}.raw`, '-af', `volume=${more.vol ?? 1},apad=pad_dur=${pause}`, `${D}/v${i}.wav`);
+  // a breath in the middle of the pause
+  if (more.breath) ff('-i', `${D}/v${i}.wav`, '-f', 'lavfi', '-i', `anoisesrc=c=pink:a=0.05:r=16000:d=0.3,highpass=f=500,lowpass=f=4000,afade=t=in:d=0.12,afade=t=out:st=0.15:d=0.15,adelay=${Math.round((dur + pause * 0.45) * 1000)}`, '-filter_complex', 'amix=inputs=2:normalize=0:duration=first', '-ar', '16000', '-ac', '1', `${D}/t${i}.wav`);
+  else fs.copyFileSync(`${D}/v${i}.wav`, `${D}/t${i}.wav`);
   list.push(`t${i}.wav`);
-  truth.push({ s: at, e: at + dur, good });
+  truth.push({ s: at, e: at + dur, good: want === true, bad: want === false, ask: want === 'ask', text });
   at += dur + pause;
 }
 fs.writeFileSync(`${D}/list.txt`, list.map((p) => `file '${p}'`).join('\n'));
 ff('-f', 'concat', '-i', `${D}/list.txt`, `${D}/voice.wav`);
-ff('-f', 'lavfi', '-i', `testsrc2=s=640x360:r=30:d=${at}`, '-i', `${D}/voice.wav`, '-f', 'lavfi', '-i', `anoisesrc=c=pink:a=0.002:d=${at}`, '-filter_complex', '[1:a]aresample=48000[v];[2:a]aresample=48000[n];[v][n]amix=inputs=2:normalize=0[a]', '-map', '0:v', '-map', '[a]', '-t', String(at), '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', `${D}/talk.mp4`);
+ff('-f', 'lavfi', '-i', `testsrc2=s=640x360:r=30:d=${at}`, '-i', `${D}/voice.wav`, '-f', 'lavfi', '-i', `anoisesrc=c=pink:a=${scene === 'hard' ? 0.006 : 0.002}:d=${at}`, '-filter_complex', '[1:a]aresample=48000[v];[2:a]aresample=48000[n];[v][n]amix=inputs=2:normalize=0[a]', '-map', '0:v', '-map', '[a]', '-t', String(at), '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', `${D}/talk.mp4`);
 const t0 = Date.now();
 const r = await win.evaluate(async ([file, model]) => {
   const { actions, store } = window.__moa;
@@ -69,8 +101,11 @@ if (!r.err) {
   const has = (t) => r.v.some((c) => t >= c.i - 1e-3 && t <= c.i + c.d + 1e-3);
   const share = (a, b) => { let n = 0, k = 0; for (let t = a; t < b; t += 0.01) { n++; if (has(t)) k++; } return k / n; };
   const s = truth.map((x) => share(x.s + 0.03, x.e - 0.05));
-  ok('good sentences whole', truth.every((x, i) => !x.good || s[i] > 0.98), s.map((x) => x.toFixed(2)).join(' '));
-  ok('failed tries gone', truth.every((x, i) => x.good || s[i] < 0.02), s.map((x) => x.toFixed(2)).join(' '));
+  const bad = (f) => truth.map((x, i) => (f(x, i) ? `"${x.text}" ${s[i].toFixed(2)}` : '')).filter(Boolean).join(', ') || s.map((x) => x.toFixed(2)).join(' ');
+  ok('good sentences whole', truth.every((x, i) => !x.good || s[i] > 0.98), bad((x, i) => x.good && s[i] <= 0.98));
+  ok('failed tries gone', truth.every((x, i) => !x.bad || s[i] < 0.02), bad((x, i) => x.bad && s[i] >= 0.02));
+  const asked = truth.filter((x) => x.ask);
+  if (asked.length) ok('doubtful ones pointed out', asked.every((x) => r.list.some((y) => y.cut && y.s < x.e && y.e > x.s)));
   const left = truth.slice(0, -1).map((x, i) => share(x.e, truth[i + 1].s) * (truth[i + 1].s - x.e));
   ok('pauses short', left.every((x) => x < 0.5), left.map((x) => x.toFixed(2)).join(' '));
   say('notice', 'captions ' + r.caps.join(' | '));
