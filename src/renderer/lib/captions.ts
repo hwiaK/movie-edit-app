@@ -247,8 +247,10 @@ export async function recognize(pcm: Float32Array, opts: CaptionOptions, words: 
         const inside = () => got.filter((w) => (w.start + w.end) / 2 >= r[0] && w.end <= r[1] + 0.1);
         const here = inside();
         const missing = s1 - s0 - here.reduce((t, w) => t + endOf(w) - w.start, 0);
+        // a word drawn out over far more sound than it can fill: two tries melted into one there
+        const drawn = missing > 0.3 && here.some((w) => Math.min(w.end, s1) - Math.max(w.start, s0) > endOf(w) - w.start + 0.4);
         // a short word on its own ("안녕하세요.") may be skipped too; a breath is not loud enough for one
-        if (here.length || missing < 0.2 || peak(r) < loud * 0.1) { if (missing < Math.max(0.5, (s1 - s0) * 0.3)) continue; }
+        if (here.length || missing < 0.2 || peak(r) < loud * 0.1) { if (missing < Math.max(0.5, (s1 - s0) * 0.3) && !drawn) continue; }
         // (this stretch is all there was in the window: asking again would give the same)
         const again = r[0] <= g0 + 0.01 && r[1] >= g1 - 0.01 ? [] : toWords(await hear(r[0], r[1]), r[0], r[1] - r[0]);
         const size = (l: Heard[]) => l.map((w) => w.text).join('').trim().length;
