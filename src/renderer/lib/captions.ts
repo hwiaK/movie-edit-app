@@ -203,6 +203,12 @@ export async function recognize(pcm: Float32Array, opts: CaptionOptions, words: 
     }
     return out;
   };
+  const peak = (r: [number, number]) => {
+    let m = 0;
+    for (let i = Math.floor(r[0] * RATE); i + 320 <= Math.min(pcm.length, r[1] * RATE); i += 320) { let q = 0; for (let k = i; k < i + 320; k++) q += pcm[k] * pcm[k]; m = Math.max(m, Math.sqrt(q / 320)); }
+    return m;
+  };
+  const peaks = regions.map(peak).sort((a, b) => a - b), loud = peaks[Math.floor(peaks.length * 0.5)];
   for (let i = 0; i < groups.length; i++) {
     busy(i / groups.length, `${what} ${Math.round((i / groups.length) * 100)}%`);
     const [g0, g1] = groups[i];
@@ -231,11 +237,15 @@ export async function recognize(pcm: Float32Array, opts: CaptionOptions, words: 
         // regions reach a little past the sound (see speechRegions); nobody takes this long for one word
         const covered = here.reduce((t, w) => t + Math.min(w.end - w.start, 0.3 + 0.22 * w.text.trim().length), 0);
         const missing = r[1] - r[0] - 0.45 - covered;
-        if (missing < Math.max(0.5, (r[1] - r[0] - 0.45) * 0.3)) continue;
+        // a short word on its own ("안녕하세요.") may be skipped too; a breath is not loud enough for one
+        if (here.length || missing < 0.2 || peak(r) < loud * 0.1) { if (missing < Math.max(0.5, (r[1] - r[0] - 0.45) * 0.3)) continue; }
         const again = toWords(await hear(r[0], r[1]), r[0], r[1] - r[0]);
         const text = again.map((w) => w.text).join('').trim(), old = here.map((w) => w.text).join('').trim();
         if (text.length <= old.length || isInvented(text) || text.length / (r[1] - r[0]) > 25) continue;
-        got = [...got.filter((w) => !here.includes(w)).map((w) => (later(w) ? { ...w, start: r[1] } : w)), ...again].sort((x, y) => x.start - y.start);
+        // the word before or after the pause may have been timed across it: don't write it twice
+        const bare = (t: string) => t.replace(/[^\p{L}\p{N}]/gu, '');
+        const twice = (w: Heard) => (later(w) && bare(w.text) === bare(again[again.length - 1].text)) || (w.start < r[0] && w.end > r[0] + 0.1 && bare(w.text) === bare(again[0].text));
+        got = [...got.filter((w) => !here.includes(w) && !twice(w)).map((w) => (later(w) ? { ...w, start: r[1] } : w)), ...again].sort((x, y) => x.start - y.start);
       }
       items.push(...got);
       continue;
