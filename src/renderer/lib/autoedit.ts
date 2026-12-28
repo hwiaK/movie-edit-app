@@ -7,7 +7,7 @@ import { Clip, Project } from '../model/types';
 import { addTrack } from '../model/ops';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
 import { CUT_STRENGTHS, CutStrength, frameGaps, keptRanges, levelsOf, removeGaps, soundFor } from './autocut';
-import { CaptionOptions, freeRecognizer, isInvented, recognize, speechRegions } from './captions';
+import { CaptionOptions, freeRecognizer, isInvented, recognize, speechRegions, WORD_MIN } from './captions';
 import { findMistakes, makeSentences, Sentence, settleRepeats, timedText, VideoKind, Word } from './transcript';
 
 const S = () => useStore.getState();
@@ -148,7 +148,7 @@ export async function transcribe(opts: CaptionOptions, kind: VideoKind): Promise
     busy(0, '소리 준비하는 중…');
     const sound = await listen(p);
     if (!sound) return '메인 트랙에 말소리가 있는 영상을 먼저 넣어 주세요.';
-    const regions = speechRegions(sound.pcm);
+    const regions = speechRegions(sound.pcm, RATE, WORD_MIN);
     if (!regions.length) return '말소리를 찾지 못했어요.';
     const heard = await recognize(sound.pcm, opts, true, busy, '받아쓰는 중…');
     const voiced = (a: number, b: number) => regions.reduce((s, r) => s + Math.max(0, Math.min(b, r[1]) - Math.max(a, r[0])), 0);

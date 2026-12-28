@@ -97,8 +97,9 @@ function splitLine(text: string, start: number, end: number, maxChars: number) {
 /**
  * Finds the parts of the sound where someone is (probably) talking, from loudness against the background level.
  * Whisper invents text in silence or music-only parts, so only these parts are recognised and kept.
+ * shortest: sounds shorter than this (seconds) are left out. A softly said "네" or "안녕하세요" may stand out for less.
  */
-export function speechRegions(pcm: Float32Array, rate = 16000) {
+export function speechRegions(pcm: Float32Array, rate = 16000, shortest = 0.25) {
   const FR = Math.round(rate * 0.02); // 20 ms frames
   const n = Math.floor(pcm.length / FR);
   const rms = new Float32Array(n);
@@ -113,7 +114,7 @@ export function speechRegions(pcm: Float32Array, rate = 16000) {
   const thr = Math.max(0.004, floor * 2, loud * 0.08);
   const on = Array.from(rms, (v) => v > thr);
   // close short pauses inside speech, then drop blips
-  const fill = Math.round(0.35 / 0.02), minLen = Math.round(0.25 / 0.02);
+  const fill = Math.round(0.35 / 0.02), minLen = Math.round(shortest / 0.02);
   const regions: [number, number][] = [];
   let i = 0;
   while (i < n) {
@@ -144,6 +145,9 @@ export const isInvented = (text: string) => HALLUCINATIONS.some((re) => re.test(
 /** the same recogniser, exported so that it also tells when each word was said */
 const wordModel = (id: string) => id + '_timestamped';
 
+/** the shortest sound worth listening to when every word counts */
+export const WORD_MIN = 0.12;
+
 export interface CaptionOptions { model: string; language: string }
 
 /** a heard piece: a phrase, or a single word (with its leading space) when recognised word by word */
@@ -171,7 +175,7 @@ export async function recognize(pcm: Float32Array, opts: CaptionOptions, words: 
   let { asr, device } = await loadModel(model, busy);
   // only recognise where someone talks: group speech parts into windows of up to 25 s
   const RATE = 16000;
-  const regions = speechRegions(pcm, RATE);
+  const regions = speechRegions(pcm, RATE, words ? WORD_MIN : undefined);
   if (!regions.length) return [];
   const groups: [number, number][] = [];
   for (const r of regions) {
@@ -229,26 +233,42 @@ export async function recognize(pcm: Float32Array, opts: CaptionOptions, words: 
       let got = toWords(res, g0, partLen);
       // When someone says the same thing twice, the recogniser likes to write it once and skip the other, or to melt
       // the two into one. Then a stretch of talking has too few words: listen to that stretch again on its own
+      const bare = (t: string) => t.replace(/[^\p{L}\p{N}]/gu, '');
+      const hum = (t: string) => /^[음흠엄어으]+$/.test(t);
+      // nobody takes longer than this for one word
+      const endOf = (w: Heard) => Math.min(w.end, w.start + 0.3 + 0.22 * w.text.trim().length);
+      const good = (list: Heard[], len: number) => { const t = list.map((w) => w.text).join('').trim(); return !!bare(t) && !isInvented(t) && t.length / len <= 25; };
       for (const r of regions) {
-        if (r[0] < g0 - 0.01 || r[1] > g1 + 0.01 || (r[0] <= g0 + 0.01 && r[1] >= g1 - 0.01)) continue;
+        if (r[0] < g0 - 0.01 || r[1] > g1 + 0.01) continue;
+        // regions reach a little past the sound (see speechRegions)
+        const s0 = r[0] + 0.2, s1 = r[1] - 0.25;
         // a word that ends after this stretch was said after it: its start is only stretched back over the skipped part
         const later = (w: Heard) => w.start < r[1] && w.end > r[1] + 0.1;
-        const here = got.filter((w) => (w.start + w.end) / 2 >= r[0] && w.end <= r[1] + 0.1);
-        // regions reach a little past the sound (see speechRegions); nobody takes this long for one word
-        const covered = here.reduce((t, w) => t + Math.min(w.end - w.start, 0.3 + 0.22 * w.text.trim().length), 0);
-        const missing = r[1] - r[0] - 0.45 - covered;
+        const inside = () => got.filter((w) => (w.start + w.end) / 2 >= r[0] && w.end <= r[1] + 0.1);
+        const here = inside();
+        const missing = s1 - s0 - here.reduce((t, w) => t + endOf(w) - w.start, 0);
         // a short word on its own ("안녕하세요.") may be skipped too; a breath is not loud enough for one
-        if (here.length || missing < 0.2 || peak(r) < loud * 0.1) { if (missing < Math.max(0.5, (r[1] - r[0] - 0.45) * 0.3)) continue; }
-        const again = toWords(await hear(r[0], r[1]), r[0], r[1] - r[0]);
-        const text = again.map((w) => w.text).join('').trim(), old = here.map((w) => w.text).join('').trim();
-        if (text.length <= old.length || isInvented(text) || text.length / (r[1] - r[0]) > 25) continue;
-        // the word before or after the pause may have been timed across it: don't write it twice
-        const bare = (t: string) => t.replace(/[^\p{L}\p{N}]/gu, '');
-        // (it may be written differently: "배워보겠습니다" / "보겠습니다", "흠" / "음")
-        const hum = (t: string) => /^[음흠엄어으]+$/.test(t);
-        const same = (long: string, w: string, end: boolean) => !!w && (long === w || (hum(long) && hum(w)) || (w.length >= 3 && (end ? long.endsWith(w) : long.startsWith(w))));
-        const twice = (w: Heard) => (later(w) && same(bare(again[again.length - 1].text), bare(w.text), true)) || (w.start < r[0] && w.end > r[0] + 0.1 && same(bare(again[0].text), bare(w.text), false));
-        got = [...got.filter((w) => !here.includes(w) && !twice(w)).map((w) => (later(w) ? { ...w, start: r[1] } : w)), ...again].sort((x, y) => x.start - y.start);
+        if (here.length || missing < 0.2 || peak(r) < loud * 0.1) { if (missing < Math.max(0.5, (s1 - s0) * 0.3)) continue; }
+        // (this stretch is all there was in the window: asking again would give the same)
+        const again = r[0] <= g0 + 0.01 && r[1] >= g1 - 0.01 ? [] : toWords(await hear(r[0], r[1]), r[0], r[1] - r[0]);
+        const size = (l: Heard[]) => l.map((w) => w.text).join('').trim().length;
+        if (size(again) > size(here) && good(again, r[1] - r[0])) {
+          // the word before or after the pause may have been timed across it: don't write it twice
+          // (it may be written differently: "배워보겠습니다" / "보겠습니다", "흠" / "음")
+          const first = bare(again[0].text), last = bare(again[again.length - 1].text);
+          const same = (long: string, w: string, end: boolean) => !!w && (long === w || (hum(long) && hum(w)) || (w.length >= 3 && (end ? long.endsWith(w) : long.startsWith(w))));
+          const twice = (w: Heard) => (later(w) && same(last, bare(w.text), true)) || (w.start < r[0] && w.end > r[0] + 0.1 && same(first, bare(w.text), false)) || (hum(last) && hum(bare(w.text)) && w.start >= r[1] && w.start < r[1] + 0.6);
+          got = [...got.filter((w) => !here.includes(w) && !twice(w)).map((w) => (later(w) ? { ...w, start: r[1] } : w)), ...again].sort((x, y) => x.start - y.start);
+        }
+        // said twice with hardly a pause between: the second is still missing. Listen to just the part without words
+        const now = inside();
+        const marks = [s0, ...now.flatMap((w) => [w.start, endOf(w)]), s1];
+        let hole: [number, number] = [0, 0];
+        for (let k = 0; k < marks.length; k += 2) if (marks[k + 1] - marks[k] > hole[1] - hole[0]) hole = [marks[k], marks[k + 1]];
+        if (!now.length || hole[1] - hole[0] < 0.7 || peak(hole) < loud * 0.3) continue;
+        const more = toWords(await hear(Math.max(0, hole[0] - 0.05), hole[1] + 0.2), Math.max(0, hole[0] - 0.05), hole[1] - hole[0] + 0.25);
+        if (!good(more, hole[1] - hole[0])) continue;
+        got = [...got.map((w) => (now.includes(w) && w.end > hole[0] && w.start < hole[0] ? { ...w, end: Math.max(w.start, hole[0]) } : w)), ...more].sort((x, y) => x.start - y.start);
       }
       items.push(...got);
       continue;
