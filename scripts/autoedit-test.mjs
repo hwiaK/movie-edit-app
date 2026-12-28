@@ -139,6 +139,11 @@ const unit = await win.evaluate(() => {
     again: cuts(['이제 줄을 튕겨 보세요.', '다시 해 볼게요.', '소리가 잘 나죠.'], 'lesson'),
     // half a second between the tries and no full stop
     close: (() => { let t = 0; const l = makeSentences('첫번째는 빛을 | 첫번째는 빛의 방향을 봅니다'.split(' ').flatMap((w) => { if (w === '|') { t += 0.5; return []; } const s = t; t += 0.3; return [{ t: ' ' + w, s, e: t }]; })); findMistakes(l, 'lesson'); return l.map((x) => (x.cut?.on ? 'C' : '-') + x.heard).join('/'); })(),
+    // "나옵니다" timed over the pause and the "음" after it
+    over: (() => {
+      const db = new Float32Array(200).fill(-70); db.fill(-20, 20, 60); db.fill(-20, 130, 149);
+      return [2.98, 2.86].map((x) => window.__moaAutoEdit.tightenWords([['얼굴이', 0.4, 0.8], ['나옵니다', 0.8, x], ['음', x, 2.98]].map(([t, s, e]) => ({ t, s, e })), { db, pcm: new Float32Array(0), ranges: [{ t0: 0, t1: 4 }], edges: new Set() }).map((w) => `${w.t}@${w.s.toFixed(1)}-${w.e.toFixed(1)}`).join(' ')).join('/');
+    })(),
     english: cuts(['I am playing guitar.', 'It is a nice morning.'], 'info'),
     far: cuts(['물을 하루에 이 리터 드세요 건강에 좋아요.', '운동도 중요합니다.', '잠도 푹 자야 해요.', '밥은 천천히 드세요.', '스트레스를 줄이세요.', '물을 하루에 이 리터 드세요 건강에 좋아요.'], 'info'),
     // times as the large Whisper model gave them: "목을" of the first try landed after the pause
@@ -159,6 +164,7 @@ ok('failed try + "다시 말할게요" cut', unit.cue === 'C0 C0 -0', unit.cue);
 ok('unfinished try cut, whatever full stop it got', unit.hanging === 'C0 -0' && unit.reworded === 'C0 -0', unit.hanging + ' / ' + unit.reworded);
 ok('a sentence that goes on, or is shown again, is not cut', !/C/.test(unit.goesOn + unit.again), unit.goesOn + ' / ' + unit.again);
 ok('new try after half a second is its own sentence', unit.close === 'C첫번째는 빛을/-첫번째는 빛의 방향을 봅니다', unit.close);
+ok('a sound after the pause goes to the word after it', unit.over === Array(2).fill('얼굴이@0.4-0.8 나옵니다@0.8-1.2 음@2.6-3.0').join('/'), unit.over);
 ok('English "-ing" is no NG', !/[Cm]/.test(unit.english), unit.english);
 ok('same point much later: only shown', /m0$/.test(unit.far) && !/C/.test(unit.far), unit.far);
 ok('answers with chatter, commas, curly quotes', unit.parse[0] === 1 && unit.parse[1] === 2 && unit.parse[2] === null, JSON.stringify(unit.parse));

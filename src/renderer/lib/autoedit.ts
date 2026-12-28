@@ -125,13 +125,24 @@ function runsIn(db: Float32Array, a: number, b: number, thr: number, loud: boole
 /** the recogniser stretches words over the pauses beside them: pull each one in to where the sound really is */
 export function tightenWords(words: Word[], s: Sound): Word[] {
   const thr = s.ranges.map((r) => { const l = levelsOf(s.db, ...frames(s, r)); return { r, t: l.thr, loud: l.loud }; });
-  return words.map((w) => {
+  const given = words.map((w) => ({ ...w }));
+  return given.map((w, i) => {
     const { t, loud: high } = thr.find((x) => w.s >= x.r.t0 - 0.1 && w.s <= x.r.t1) ?? thr[0];
     const loud = runsIn(s.db, Math.floor(w.s / HOP), Math.ceil(w.e / HOP), t, true);
     const joined: [number, number][] = [];
     for (const r of loud) { const l = joined[joined.length - 1]; if (l && r[0] - l[1] < 0.2 / HOP) l[1] = r[1]; else joined.push([...r]); }
     if (!joined.length) return w;
     const longest = (rs: [number, number][]) => rs.reduce((a, b) => (b[1] - b[0] > a[1] - a[0] ? b : a));
+    // the word before a pause was timed over the next one too ("나옵니다 … 음"): the last sound is the next word's when that
+    // word got no time of its own, or when the sound runs on into it and is too short for this word
+    const next = given[i + 1], end = joined[joined.length - 1], letters = w.t.replace(/[^\p{L}\p{N}]/gu, '').length;
+    const shared = !!next && (next.e - next.s < 0.08 || ((s.db[Math.ceil(w.e / HOP)] ?? -99) > t && (end[1] - end[0]) * HOP < 0.1 * letters));
+    if (shared && joined.length > 1 && next.s - w.e < 0.1 && joined[0][1] - joined[0][0] >= Math.max(0.16 / HOP, (end[1] - end[0]) * 0.6)) {
+      const last = joined.pop()!;
+      next.s = Math.max(w.s, last[0] * HOP);
+      next.e = Math.max(next.e, last[1] * HOP);
+      w = { ...w, e: joined[joined.length - 1][1] * HOP };
+    }
     // sound that begins and ends within the word is the word itself; sound that runs on belongs to its neighbour
     const own = joined.length < 2 ? [] : joined.filter(([a, b]) => a * HOP > w.s + 0.03 && b * HOP < w.e - 0.03 && b - a >= 0.16 / HOP && s.db.subarray(a, b).some((x) => x > high - 15));
     const best = longest(own.length ? own : joined);
