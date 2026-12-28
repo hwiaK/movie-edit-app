@@ -244,7 +244,10 @@ export async function recognize(pcm: Float32Array, opts: CaptionOptions, words: 
         if (text.length <= old.length || isInvented(text) || text.length / (r[1] - r[0]) > 25) continue;
         // the word before or after the pause may have been timed across it: don't write it twice
         const bare = (t: string) => t.replace(/[^\p{L}\p{N}]/gu, '');
-        const twice = (w: Heard) => (later(w) && bare(w.text) === bare(again[again.length - 1].text)) || (w.start < r[0] && w.end > r[0] + 0.1 && bare(w.text) === bare(again[0].text));
+        // (it may be written differently: "배워보겠습니다" / "보겠습니다", "흠" / "음")
+        const hum = (t: string) => /^[음흠엄어으]+$/.test(t);
+        const same = (long: string, w: string, end: boolean) => !!w && (long === w || (hum(long) && hum(w)) || (w.length >= 3 && (end ? long.endsWith(w) : long.startsWith(w))));
+        const twice = (w: Heard) => (later(w) && same(bare(again[again.length - 1].text), bare(w.text), true)) || (w.start < r[0] && w.end > r[0] + 0.1 && same(bare(again[0].text), bare(w.text), false));
         got = [...got.filter((w) => !here.includes(w) && !twice(w)).map((w) => (later(w) ? { ...w, start: r[1] } : w)), ...again].sort((x, y) => x.start - y.start);
       }
       items.push(...got);

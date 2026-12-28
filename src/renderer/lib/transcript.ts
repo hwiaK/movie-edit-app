@@ -1,7 +1,8 @@
 // The transcript the automatic edit works on: words with times → sentences, and what can be found in it without any
 // AI (sentences said again, false starts, fillers). Pure functions, no app state.
 
-export interface Word { t: string; s: number; e: number }
+/** from, to: the time the recogniser gave, before it was pulled in to the sound */
+export interface Word { t: string; s: number; e: number; from?: number; to?: number }
 /** why something is suggested for cutting */
 export type Why = 'retake' | 'restart' | 'filler' | 'repeat' | 'cue' | 'ai' | 'mine';
 /** a part inside a sentence to cut: words [a, b) */

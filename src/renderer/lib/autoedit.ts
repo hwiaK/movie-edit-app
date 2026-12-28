@@ -124,15 +124,18 @@ function runsIn(db: Float32Array, a: number, b: number, thr: number, loud: boole
 
 /** the recogniser stretches words over the pauses beside them: pull each one in to where the sound really is */
 export function tightenWords(words: Word[], s: Sound): Word[] {
-  const thr = s.ranges.map((r) => ({ r, t: levelsOf(s.db, ...frames(s, r)).thr }));
+  const thr = s.ranges.map((r) => { const l = levelsOf(s.db, ...frames(s, r)); return { r, t: l.thr, loud: l.loud }; });
   return words.map((w) => {
-    const t = (thr.find((x) => w.s >= x.r.t0 - 0.1 && w.s <= x.r.t1) ?? thr[0]).t;
+    const { t, loud: high } = thr.find((x) => w.s >= x.r.t0 - 0.1 && w.s <= x.r.t1) ?? thr[0];
     const loud = runsIn(s.db, Math.floor(w.s / HOP), Math.ceil(w.e / HOP), t, true);
     const joined: [number, number][] = [];
     for (const r of loud) { const l = joined[joined.length - 1]; if (l && r[0] - l[1] < 0.2 / HOP) l[1] = r[1]; else joined.push([...r]); }
     if (!joined.length) return w;
-    const best = joined.reduce((a, b) => (b[1] - b[0] > a[1] - a[0] ? b : a));
-    return { t: w.t, s: Math.max(w.s, best[0] * HOP), e: Math.min(w.e, best[1] * HOP) };
+    const longest = (rs: [number, number][]) => rs.reduce((a, b) => (b[1] - b[0] > a[1] - a[0] ? b : a));
+    // sound that begins and ends within the word is the word itself; sound that runs on belongs to its neighbour
+    const own = joined.length < 2 ? [] : joined.filter(([a, b]) => a * HOP > w.s + 0.03 && b * HOP < w.e - 0.03 && b - a >= 0.16 / HOP && s.db.subarray(a, b).some((x) => x > high - 15));
+    const best = longest(own.length ? own : joined);
+    return { t: w.t, s: Math.max(w.s, best[0] * HOP), e: Math.min(w.e, best[1] * HOP), from: w.s, to: w.e };
   });
 }
 
@@ -212,7 +215,8 @@ export function planCuts(list: Sentence[], s: Sound, pauses: Pauses, fps: number
   if (pauses !== 'off') {
     const near = new Uint8Array(s.db.length), spoken = new Uint8Array(s.db.length);
     for (const w of words) {
-      near.fill(1, Math.max(0, Math.floor((w.s - 0.12) / HOP)), Math.ceil((w.e + 0.12) / HOP));
+      // also where the recogniser had put the word: speech there that it was not pulled in to is still speech
+      near.fill(1, Math.max(0, Math.floor((Math.min(w.s, w.from ?? w.s) - 0.12) / HOP)), Math.ceil((Math.max(w.e, w.to ?? w.e) + 0.12) / HOP));
       // up to half a second past the word: its ending may be too soft for the line it was measured with
       spoken.fill(1, Math.max(0, Math.floor((w.s - 0.1) / HOP)), Math.ceil((w.e + 0.3) / HOP));
     }
