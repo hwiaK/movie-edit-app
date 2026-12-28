@@ -133,6 +133,12 @@ const unit = await win.evaluate(() => {
     count: cuts(['하나 둘 셋 넷', '하나 둘 셋 넷'], 'lesson'),
     twice: cuts(['오늘은 기타를 오늘은 기타를 배워 봅시다.'], 'lesson'),
     cue: cuts(['이 회사는 작년에 백억', '아 다시 말할게요', '이 회사는 작년에 이백억을 벌었습니다.'], 'info'),
+    hanging: cuts(['첫 번째는 빛을.', '첫 번째는 빛의 방향을 확인하는 것입니다.'], 'lesson'),
+    reworded: cuts(['오늘 배운 세 가지를', '오늘 배운 내용을 정리해 보겠습니다.'], 'lesson'),
+    goesOn: cuts(['기타를 이렇게 잡고', '기타를 이렇게 치면 소리가 납니다.'], 'lesson'),
+    again: cuts(['이제 줄을 튕겨 보세요.', '다시 해 볼게요.', '소리가 잘 나죠.'], 'lesson'),
+    // half a second between the tries and no full stop
+    close: (() => { let t = 0; const l = makeSentences('첫번째는 빛을 | 첫번째는 빛의 방향을 봅니다'.split(' ').flatMap((w) => { if (w === '|') { t += 0.5; return []; } const s = t; t += 0.3; return [{ t: ' ' + w, s, e: t }]; })); findMistakes(l, 'lesson'); return l.map((x) => (x.cut?.on ? 'C' : '-') + x.heard).join('/'); })(),
     english: cuts(['I am playing guitar.', 'It is a nice morning.'], 'info'),
     far: cuts(['물을 하루에 이 리터 드세요 건강에 좋아요.', '운동도 중요합니다.', '잠도 푹 자야 해요.', '밥은 천천히 드세요.', '스트레스를 줄이세요.', '물을 하루에 이 리터 드세요 건강에 좋아요.'], 'info'),
     // times as the large Whisper model gave them: "목을" of the first try landed after the pause
@@ -150,6 +156,9 @@ ok('word on the wrong side of the pause put back', unit.moved === 'C먼저 왼�
 ok('counting in is not cut', !/C/.test(unit.count), unit.count);
 ok('words said twice: first try cut', unit.twice === '-1', unit.twice);
 ok('failed try + "다시 말할게요" cut', unit.cue === 'C0 C0 -0', unit.cue);
+ok('unfinished try cut, whatever full stop it got', unit.hanging === 'C0 -0' && unit.reworded === 'C0 -0', unit.hanging + ' / ' + unit.reworded);
+ok('a sentence that goes on, or is shown again, is not cut', !/C/.test(unit.goesOn + unit.again), unit.goesOn + ' / ' + unit.again);
+ok('new try after half a second is its own sentence', unit.close === 'C첫번째는 빛을/-첫번째는 빛의 방향을 봅니다', unit.close);
 ok('English "-ing" is no NG', !/[Cm]/.test(unit.english), unit.english);
 ok('same point much later: only shown', /m0$/.test(unit.far) && !/C/.test(unit.far), unit.far);
 ok('answers with chatter, commas, curly quotes', unit.parse[0] === 1 && unit.parse[1] === 2 && unit.parse[2] === null, JSON.stringify(unit.parse));
@@ -174,8 +183,10 @@ await win.evaluate(async ([file, truth]) => {
     const t0 = off / 16000, t1 = t0 + part.length / 16000;
     const chunks = [];
     let prevEnd = 0;
-    for (const x of truth) {
-      if (x.s < t0 - 0.3 || x.s > t1) continue;
+    const here = truth.filter((x) => x.s >= t0 - 0.3 && x.s <= t1);
+    for (const x of here) {
+      // like Whisper: of a sentence said twice only the first is written down, unless it is heard on its own
+      if (here.length > 1 && x === truth[7]) continue;
       const ws = x.text.split(' '), tot = ws.join('').length;
       let c = 0;
       ws.forEach((w, i) => {

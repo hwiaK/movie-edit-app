@@ -78,6 +78,7 @@ for (const [i, [text, pause, want, more = {}]] of SAY.entries()) {
 }
 fs.writeFileSync(`${D}/list.txt`, list.map((p) => `file '${p}'`).join('\n'));
 ff('-f', 'concat', '-i', `${D}/list.txt`, `${D}/voice.wav`);
+ff('-i', `${D}/voice.wav`, '-ar', '16000', '-ac', '1', '-f', 's16le', `${D}/loud.raw`);
 ff('-f', 'lavfi', '-i', `testsrc2=s=640x360:r=30:d=${at}`, '-i', `${D}/voice.wav`, '-f', 'lavfi', '-i', `anoisesrc=c=pink:a=${scene === 'hard' ? 0.006 : 0.002}:d=${at}`, '-filter_complex', '[1:a]aresample=48000[v];[2:a]aresample=48000[n];[v][n]amix=inputs=2:normalize=0[a]', '-map', '0:v', '-map', '[a]', '-t', String(at), '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', `${D}/talk.mp4`);
 const t0 = Date.now();
 const r = await win.evaluate(async ([file, model]) => {
@@ -100,7 +101,10 @@ if (!r.err) {
   say('notice', 'words ' + r.list.flatMap((x) => x.words).map((w) => `${w.t.trim()}@${w.s.toFixed(2)}-${w.e.toFixed(2)}`).join(' '));
   const has = (t) => r.v.some((c) => t >= c.i - 1e-3 && t <= c.i + c.d + 1e-3);
   const share = (a, b) => { let n = 0, k = 0; for (let t = a; t < b; t += 0.01) { n++; if (has(t)) k++; } return k / n; };
-  const s = truth.map((x) => share(x.s + 0.03, x.e - 0.05));
+  // only where there is sound: a pause inside a line may go
+  const pcm = fs.readFileSync(`${D}/loud.raw`), loud = [];
+  for (let i = 0; i + 640 <= pcm.length; i += 640) { let q = 0; for (let k = 0; k < 640; k += 2) q += pcm.readInt16LE(i + k) ** 2; loud.push(Math.sqrt(q / 320) > 130); }
+  const s = truth.map((x) => { let n = 0, k = 0; for (let f = Math.ceil((x.s + 0.03) * 50); (f + 1) / 50 < x.e - 0.05; f++) if (loud[f]) { n++; if (has((f + 0.5) / 50)) k++; } return k / Math.max(1, n); });
   const bad = (f) => truth.map((x, i) => (f(x, i) ? `"${x.text}" ${s[i].toFixed(2)}` : '')).filter(Boolean).join(', ') || s.map((x) => x.toFixed(2)).join(' ');
   ok('good sentences whole', truth.every((x, i) => !x.good || s[i] > 0.98), bad((x, i) => x.good && s[i] <= 0.98));
   ok('failed tries gone', truth.every((x, i) => !x.bad || s[i] < 0.02), bad((x, i) => x.bad && s[i] >= 0.02));

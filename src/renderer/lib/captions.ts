@@ -186,18 +186,29 @@ export async function recognize(pcm: Float32Array, opts: CaptionOptions, words: 
   }
   const speechIn = (a: number, b: number) => regions.reduce((s, r) => s + Math.max(0, Math.min(b, r[1]) - Math.max(a, r[0])), 0);
   const items: Heard[] = [];
+  const ask = {
+    return_timestamps: words ? 'word' : true,
+    task: 'transcribe',
+    ...(opts.language !== 'auto' ? { language: opts.language } : {}),
+  };
+  const hear = (from: number, to: number) => asr(pcm.slice(Math.floor(from * RATE), Math.ceil(to * RATE)), ask);
+  const toWords = (res: { chunks?: Chunk[] }, from: number, len: number) => {
+    const out: Heard[] = [];
+    for (const ch of res.chunks ?? []) {
+      if (!ch.text.trim()) continue;
+      const s = from + Math.min(len, ch.timestamp[0] ?? 0);
+      const e = from + Math.min(len, ch.timestamp[1] ?? (ch.timestamp[0] ?? 0) + 0.4);
+      // the first word of a window has no space before it
+      out.push({ start: s, end: Math.max(s, e), text: !out.length && !/^\s/.test(ch.text) ? ' ' + ch.text : ch.text });
+    }
+    return out;
+  };
   for (let i = 0; i < groups.length; i++) {
     busy(i / groups.length, `${what} ${Math.round((i / groups.length) * 100)}%`);
     const [g0, g1] = groups[i];
-    const part = pcm.slice(Math.floor(g0 * RATE), Math.ceil(g1 * RATE));
-    const ask = {
-      return_timestamps: words ? 'word' : true,
-      task: 'transcribe',
-      ...(opts.language !== 'auto' ? { language: opts.language } : {}),
-    };
     let res;
     try {
-      res = await asr(part, ask);
+      res = await hear(g0, g1);
     } catch (e) {
       // some graphics chips can't run the word-by-word model: do it on the processor instead (slower)
       if (device !== 'webgpu' || i > 0) throw e;
@@ -205,17 +216,28 @@ export async function recognize(pcm: Float32Array, opts: CaptionOptions, words: 
       await loaded?.asr.dispose?.().catch(() => {});
       loaded = null;
       ({ asr, device } = await loadModel(model, busy, true));
-      res = await asr(part, ask);
+      res = await hear(g0, g1);
     }
-    const partLen = part.length / RATE;
+    const partLen = g1 - g0;
     if (words) {
-      for (const ch of res.chunks ?? []) {
-        if (!ch.text.trim()) continue;
-        const s = g0 + Math.min(partLen, ch.timestamp[0] ?? 0);
-        const e = g0 + Math.min(partLen, ch.timestamp[1] ?? (ch.timestamp[0] ?? 0) + 0.4);
-        // the first word of a window has no space before it
-        items.push({ start: s, end: Math.max(s, e), text: items.length && ch === res.chunks![0] && !/^\s/.test(ch.text) ? ' ' + ch.text : ch.text });
+      let got = toWords(res, g0, partLen);
+      // When someone says the same thing twice, the recogniser likes to write it once and skip the other, or to melt
+      // the two into one. Then a stretch of talking has too few words: listen to that stretch again on its own
+      for (const r of regions) {
+        if (r[0] < g0 - 0.01 || r[1] > g1 + 0.01 || (r[0] <= g0 + 0.01 && r[1] >= g1 - 0.01)) continue;
+        // a word that ends after this stretch was said after it: its start is only stretched back over the skipped part
+        const later = (w: Heard) => w.start < r[1] && w.end > r[1] + 0.1;
+        const here = got.filter((w) => (w.start + w.end) / 2 >= r[0] && w.end <= r[1] + 0.1);
+        // regions reach a little past the sound (see speechRegions); nobody takes this long for one word
+        const covered = here.reduce((t, w) => t + Math.min(w.end - w.start, 0.3 + 0.22 * w.text.trim().length), 0);
+        const missing = r[1] - r[0] - 0.45 - covered;
+        if (missing < Math.max(0.5, (r[1] - r[0] - 0.45) * 0.3)) continue;
+        const again = toWords(await hear(r[0], r[1]), r[0], r[1] - r[0]);
+        const text = again.map((w) => w.text).join('').trim(), old = here.map((w) => w.text).join('').trim();
+        if (text.length <= old.length || isInvented(text) || text.length / (r[1] - r[0]) > 25) continue;
+        got = [...got.filter((w) => !here.includes(w)).map((w) => (later(w) ? { ...w, start: r[1] } : w)), ...again].sort((x, y) => x.start - y.start);
       }
+      items.push(...got);
       continue;
     }
     for (const ch of res.chunks ?? [{ timestamp: [0, partLen], text: res.text } as Chunk]) {
