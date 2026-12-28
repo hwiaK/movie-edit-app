@@ -53,21 +53,22 @@ function closeRuns(rs: [number, number][], g: number) {
  * background noise up to the loud speech. A clip-on mic in a quiet room gives about -50 dB (the auto-edit tool's
  * fixed value); a camera mic in a noisy room gets a higher line so the hum between sentences counts as a pause.
  */
-function levelsOf(db: Float32Array, a: number, b: number) {
+export function levelsOf(db: Float32Array, a: number, b: number) {
   const v = Array.from(db.subarray(a, b)).sort((x, y) => x - y);
-  if (!v.length) return { thr: -50, loud: -20 };
+  if (!v.length) return { thr: -50, loud: -20, floor: -70 };
   const floor = v[Math.floor(v.length * 0.1)], loud = v[Math.floor(v.length * 0.95)];
   const thr = Math.min(loud - 12, Math.max(floor + 6, floor + (loud - floor) * 0.35));
-  return { thr, loud };
+  return { thr, loud, floor };
 }
 
 /**
  * parts of [a, b) (frame indices) to keep.
  * words: optional, frames (same indexing as db) where captions say someone talks; short sounds outside them are dropped.
+ * spoken: optional, frames where a word was heard (exact word times): quiet word starts and endings there are kept.
  */
-export function keptRanges(db: Float32Array, a: number, b: number, strength: CutStrength, words?: Uint8Array | null): [number, number][] {
+export function keptRanges(db: Float32Array, a: number, b: number, strength: CutStrength, words?: Uint8Array | null, spoken?: Uint8Array): [number, number][] {
   const st = CUT_STRENGTHS.find((x) => x.id === strength)!;
-  const { thr, loud } = levelsOf(db, a, b);
+  const { thr, loud, floor } = levelsOf(db, a, b);
   const mask: boolean[] = [];
   for (let i = a; i < b; i++) mask.push((db[i] ?? -200) > thr);
   let raw = runs(mask);
@@ -78,6 +79,16 @@ export function keptRanges(db: Float32Array, a: number, b: number, strength: Cut
     if (!voiced || covered < voiced * 0.7) words = null;
   }
   if (words) raw = raw.filter(([s, e]) => e - s >= n(NOWORD_LEN) || words!.subarray(s + a, e + a).some((x) => x > 0));
+  if (words && spoken) {
+    // a word fades in and out below the line ("…ㅂ니다"): follow it down to just above the room noise, 0.3 s at most
+    const low = Math.min(thr, Math.max(floor + 4, floor + (loud - floor) * 0.18));
+    const more = (i: number) => i >= 0 && i < mask.length && (db[i + a] ?? -200) > low && spoken[i + a] > 0;
+    for (const r of raw) {
+      for (let k = 0; k < n(0.3) && more(r[0] - 1); k++) r[0]--;
+      for (let k = 0; k < n(0.3) && more(r[1]); k++) r[1]++;
+    }
+    raw = closeRuns(raw, 1);
+  }
   const closure = Math.min(0.25, Math.max(0.1, st.minCut + 0.03));
   const peak = (s: number, e: number) => { let m = -200; for (let i = s + a; i < e + a; i++) m = Math.max(m, db[i] ?? -200); return m; };
   const voiced = closeRuns(raw, n(closure))
@@ -101,7 +112,7 @@ export function keptRanges(db: Float32Array, a: number, b: number, strength: Cut
 }
 
 /** the sound we listen to for a main clip: its own sound, or (when it is muted) the recording under it */
-function soundFor(p: Project, c: Clip): { clip: Clip; media: Media; track: Track } | null {
+export function soundFor(p: Project, c: Clip): { clip: Clip; media: Media; track: Track } | null {
   const mainTrack = p.tracks.find((t) => t.kind === 'video')!;
   if (c.compound) {
     // a compound clip (e.g. original video + its mic): listen to the loudest-overlapping sound inside it
@@ -181,6 +192,25 @@ export function rippleDelete(p: Project, a: number, b: number) {
 }
 
 /**
+ * cuts on whole video frames (like the tool's frame-exact cuts): no half frames, no doubled or skipped frame at a cut.
+ * Rounds outwards from the speech, so the kept parts only grow. edges: clip starts/ends, where a cut goes right to it.
+ */
+export function frameGaps(gaps: [number, number][], edges: Set<number>, fps: number): [number, number][] {
+  return gaps
+    .map(([s, e]) => [edges.has(s) ? s : Math.ceil(s * fps - 1e-6) / fps, edges.has(e) ? e : Math.floor(e * fps + 1e-6) / fps] as [number, number])
+    // a single-frame cut only makes the picture twitch: leave those
+    .filter(([s, e]) => e - s >= Math.max(0.06, 2 / fps) - 1e-6)
+    .sort((x, y) => x[0] - y[0]);
+}
+
+/** takes the (sorted, separate) time ranges out of every track */
+export function removeGaps(p: Project, gaps: [number, number][]) {
+  // from the last one to the first, so earlier times stay valid
+  for (let i = gaps.length - 1; i >= 0; i--) rippleDelete(p, gaps[i][0], gaps[i][1]);
+  closeGaps(p.tracks.find((t) => t.kind === 'video')!);
+}
+
+/**
  * cuts the pauses out of main-track clips (the selected ones, or all of them).
  * Every other track is cut the same way, so separate voice tracks, captions and music stay in sync.
  */
@@ -242,21 +272,10 @@ export async function cutPauses(strength: CutStrength, onlySelected: boolean) {
     return S().showToast('소리를 읽지 못했어요');
   }
   S().setBusy(null);
-  // cut on whole video frames (like the tool's frame-exact cuts): no half frames, no doubled or skipped frame at a cut.
-  // Round outwards from the speech, so the kept parts only grow.
-  const fps = p0.fps || 30;
-  const gaps = gapsAll
-    .map(([s, e]) => [edges.has(s) ? s : Math.ceil(s * fps - 1e-6) / fps, edges.has(e) ? e : Math.floor(e * fps + 1e-6) / fps] as [number, number])
-    // a single-frame cut only makes the picture twitch: leave those
-    .filter(([s, e]) => e - s >= Math.max(0.06, 2 / fps) - 1e-6)
-    .sort((x, y) => x[0] - y[0]);
+  const gaps = frameGaps(gapsAll, edges, p0.fps || 30);
   const total = gaps.reduce((s, [a, b]) => s + b - a, 0);
   if (!gaps.length) return S().showToast('자를 만한 쉬는 구간이 없어요');
-  S().update((p) => {
-    // from the last pause to the first, so earlier times stay valid
-    for (let i = gaps.length - 1; i >= 0; i--) rippleDelete(p, gaps[i][0], gaps[i][1]);
-    closeGaps(p.tracks.find((t) => t.kind === 'video')!);
-  });
+  S().update((p) => removeGaps(p, gaps));
   S().select(null);
   S().showToast(`쉬는 곳 ${gaps.length}군데, 모두 ${total.toFixed(1)}초를 잘랐어요 (되돌리기 ⌘Z)`);
 }

@@ -9,6 +9,8 @@ import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { atempoChain, mixAudio, AudioSegment } from './audioMix';
 import { checkForUpdate, installUpdate, UpdateInfo } from './updater';
+import { aiAsk, aiModels, aiOpen, aiSetGeminiKey, aiStatus } from './ai';
+import { cancelSignIn, signIn as chatgptSignIn, signOut as chatgptSignOut } from './chatgpt';
 import { keyStatus as claudeKeyStatus, pickShorts, setKey as claudeSetKey, ShortsAsk } from './claude';
 
 // ffmpeg binary that ships with the app. When packaged, it lives outside the asar archive.
@@ -638,6 +640,14 @@ function registerIpc() {
   ipcMain.handle('claude:keyStatus', () => claudeKeyStatus());
   ipcMain.handle('claude:setKey', (_e, key: string | null) => claudeSetKey(key));
   ipcMain.handle('claude:openConsole', () => shell.openExternal('https://console.anthropic.com/settings/keys'));
+  ipcMain.handle('ai:status', () => aiStatus());
+  ipcMain.handle('ai:models', (_e, provider: string) => aiModels(provider));
+  ipcMain.handle('ai:ask', (_e, provider: string, prompt: string, model?: string) => aiAsk(provider, prompt, model));
+  ipcMain.handle('ai:setGeminiKey', (_e, key: string | null) => aiSetGeminiKey(key));
+  ipcMain.handle('ai:open', (_e, page: string) => aiOpen(page));
+  ipcMain.handle('ai:chatgptSignIn', () => chatgptSignIn());
+  ipcMain.handle('ai:chatgptCancel', () => cancelSignIn());
+  ipcMain.handle('ai:chatgptSignOut', () => chatgptSignOut());
   ipcMain.handle('claude:pickShorts', (_e, ask: ShortsAsk) => pickShorts(ask));
   ipcMain.handle('media:levels', async (_e, file: string) => {
     const st = await fsp.stat(file);

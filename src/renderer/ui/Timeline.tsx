@@ -5,6 +5,7 @@ import { applyClipFx } from '../lib/clipFx';
 import { applyTextStyle } from '../lib/textStyles';
 import { ShortsButton } from './ShortsDialog';
 import { AutoCutButton } from './AutoCutButton';
+import { AutoEditButton } from './AutoEditDialog';
 import { getFilmstrip, onFilmstripReady } from '../lib/filmstrip';
 import { addMarkerAtPlayhead, clearMarkers, cutAtBeats, findBeats, fitClipsToBeats } from '../lib/beats';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -1107,6 +1108,7 @@ export function Timeline() {
         <button className="tool-btn" title="삭제 (Delete)" disabled={!sel} onClick={() => deleteSelected()}><Icon name="trash" /> 삭제</button>
         <button className="tool-btn" title="복제 (Ctrl+D)" disabled={!sel} onClick={duplicateSelected}><Icon name="copy" /> 복제</button>
         <span className="sep" />
+        <AutoEditButton />
         <AutoCutButton />
         <ShortsButton />
         {sel?.clip.compound && sel.track.kind === 'video' && <button className="tool-btn ctx" title="현재 화면 멈추기" onClick={() => freezeFrame()}><Icon name="freeze" /> 정지 화면</button>}

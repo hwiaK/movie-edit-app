@@ -2,33 +2,12 @@
 // Electron safeStorage) is used to read the captions and pick the best parts + titles. Nothing is sent
 // unless the user presses the button.
 import Anthropic from '@anthropic-ai/sdk';
-import { app, safeStorage } from 'electron';
-import fs from 'node:fs';
-import path from 'node:path';
+import { readSecret, secretStatus, writeSecret } from './secrets';
 
-const keyFile = () => path.join(app.getPath('userData'), 'claude-key.bin');
-
-function readKey(): string | null {
-  try {
-    const b = fs.readFileSync(keyFile());
-    return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(b) : b.toString('utf8');
-  } catch {
-    return null;
-  }
-}
-
-export function keyStatus() {
-  const k = readKey();
-  return { hasKey: !!k, hint: k ? `…${k.slice(-4)}` : '' };
-}
-
+const readKey = () => readSecret('claude-key');
+export const keyStatus = () => secretStatus('claude-key');
 export function setKey(key: string | null) {
-  if (!key) {
-    fs.rmSync(keyFile(), { force: true });
-    return keyStatus();
-  }
-  const k = key.trim();
-  fs.writeFileSync(keyFile(), safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(k) : Buffer.from(k, 'utf8'), { mode: 0o600 });
+  writeSecret('claude-key', key?.trim() || null);
   return keyStatus();
 }
 
@@ -92,11 +71,37 @@ export async function pickShorts(ask: ShortsAsk): Promise<{ picks?: ClaudePick[]
     const data = JSON.parse(text) as { picks: ClaudePick[] };
     return { picks: Array.isArray(data.picks) ? data.picks : [] };
   } catch (e) {
-    if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) return { error: 'auth' };
-    if (e instanceof Anthropic.RateLimitError) return { error: 'rate' };
-    if (e instanceof Anthropic.APIConnectionError) return { error: 'network' };
-    if (e instanceof Anthropic.APIError) return { error: `api:${e.status ?? ''} ${e.message}`.slice(0, 200) };
-    if (e instanceof SyntaxError) return { error: 'parse' };
-    return { error: String((e as Error)?.message ?? e).slice(0, 200) };
+    return { error: errorCode(e) };
+  }
+}
+
+function errorCode(e: unknown): string {
+  if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) return 'auth';
+  if (e instanceof Anthropic.RateLimitError) return 'rate';
+  if (e instanceof Anthropic.APIConnectionError) return 'network';
+  if (e instanceof Anthropic.APIError) return `api:${e.status ?? ''} ${e.message}`.slice(0, 200);
+  if (e instanceof SyntaxError) return 'parse';
+  return String((e as Error)?.message ?? e).slice(0, 200);
+}
+
+/** one question, one answer in plain text (used by the automatic edit) */
+export async function askClaude(prompt: string): Promise<{ text?: string; error?: string }> {
+  const apiKey = readKey();
+  if (!apiKey) return { error: 'nokey' };
+  const client = new Anthropic({ apiKey, authToken: null, timeout: 600_000 });
+  try {
+    const res = await client.beta.messages.stream({
+      model: 'claude-opus-5-6',
+      max_tokens: 64000,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      output_config: { effort: 'medium' },
+      messages: [{ role: 'user', content: prompt }],
+    }).finalMessage();
+    if (res.stop_reason === 'refusal') return { error: 'refusal' };
+    if (res.stop_reason === 'max_tokens') return { error: 'parse' };
+    return { text: res.content.map((b) => (b.type === 'text' ? b.text : '')).join('') };
+  } catch (e) {
+    return { error: errorCode(e) };
   }
 }
