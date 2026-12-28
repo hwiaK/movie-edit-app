@@ -3,11 +3,39 @@ name: AI features test
 # Runs the on-device AI features (auto captions) against real speech, with internet for the model download.
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: run a single job (autoedit), empty = all
+        default: ''
   push:
     branches: ['test/ai-*']
 
 jobs:
+  autoedit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: npx playwright install-deps chromium || true
+      - name: Automatic edit (small)
+        run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/autoedit-real-test.mjs onnx-community/whisper-small
+      - name: Automatic edit (base)
+        if: always()
+        continue-on-error: true
+        run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/autoedit-real-test.mjs onnx-community/whisper-base
+      - name: Automatic edit (large turbo)
+        if: always()
+        run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/autoedit-real-test.mjs onnx-community/whisper-large-v3-turbo
+
   captions:
+    if: ${{ !inputs.only }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -48,6 +76,7 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/caption-test.mjs /tmp/speech-ko.mp4 korean onnx-community/whisper-small 
 
   ai-voice:
+    if: ${{ !inputs.only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -80,6 +109,7 @@ jobs:
           path: /tmp/aivoice/*.wav
 
   ffmpeg-filters:
+    if: ${{ !inputs.only }}
     # checks that the bundled ffmpeg on each OS has the filters stabilization and speed curves use
     strategy:
       matrix:

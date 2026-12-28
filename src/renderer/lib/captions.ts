@@ -38,7 +38,7 @@ async function webGPUInfo(): Promise<{ ok: boolean; f16: boolean }> {
   }
 }
 
-async function loadModel(id: string, onProgress: (p: number, label: string) => void): Promise<{ asr: Asr; device: string }> {
+async function loadModel(id: string, onProgress: (p: number, label: string) => void, noGpu = false): Promise<{ asr: Asr; device: string }> {
   if (loaded?.id === id || loaded?.id === 'test') return loaded!;
   const tf = await import('@huggingface/transformers');
   tf.env.allowLocalModels = false;
@@ -68,7 +68,7 @@ async function loadModel(id: string, onProgress: (p: number, label: string) => v
     return { asr, device };
   };
   let r: { asr: Asr; device: string };
-  if (gpu.ok && !localStorage.getItem('moa.asrWasm')) r = await tryLoad('webgpu').catch((e) => { console.warn('webgpu asr failed, using wasm', e); return tryLoad('wasm'); });
+  if (gpu.ok && !noGpu && !localStorage.getItem('moa.asrWasm')) r = await tryLoad('webgpu').catch((e) => { console.warn('webgpu asr failed, using wasm', e); return tryLoad('wasm'); });
   else r = await tryLoad('wasm');
   loaded = { id, ...r };
   return loaded;
@@ -139,7 +139,113 @@ const HALLUCINATIONS = [
   /^thanks? (you )?for watching/i, /^please subscribe/i, /^subtitles by/i, /^(♪|\.\.\.)+$/,
 ];
 
+export const isInvented = (text: string) => HALLUCINATIONS.some((re) => re.test(text));
+
+/** the same recogniser, exported so that it also tells when each word was said */
+const wordModel = (id: string) => id + '_timestamped';
+
 export interface CaptionOptions { model: string; language: string }
+
+/** a heard piece: a phrase, or a single word (with its leading space) when recognised word by word */
+export interface Heard { start: number; end: number; text: string }
+
+/** the best place to split a long stretch of talking: the quietest moment between a and b (seconds) */
+function quietestIn(pcm: Float32Array, a: number, b: number, rate: number) {
+  const w = Math.round(rate * 0.1), step = Math.round(rate * 0.02);
+  let best = b, low = Infinity;
+  for (let i = Math.floor(a * rate); i + w <= Math.min(pcm.length, b * rate); i += step) {
+    let s = 0;
+    for (let k = i; k < i + w; k++) s += pcm[k] * pcm[k];
+    if (s < low) { low = s; best = (i + w / 2) / rate; }
+  }
+  return best;
+}
+
+/**
+ * recognises the talking in 16 kHz sound. words = true gives every word with its own time (needs a model made for
+ * that, see wordModel); otherwise phrases.
+ */
+export async function recognize(pcm: Float32Array, opts: CaptionOptions, words: boolean, busy: (p: number, label: string) => void, what = '자막 만드는 중…'): Promise<Heard[]> {
+  const model = words ? wordModel(opts.model) : opts.model;
+  busy(0, '음성 인식 준비 중…');
+  let { asr, device } = await loadModel(model, busy);
+  // only recognise where someone talks: group speech parts into windows of up to 25 s
+  const RATE = 16000;
+  const regions = speechRegions(pcm, RATE);
+  if (!regions.length) return [];
+  const groups: [number, number][] = [];
+  for (const r of regions) {
+    const g = groups[groups.length - 1];
+    if (g && r[0] - g[1] < 1.2 && r[1] - g[0] <= 25) g[1] = r[1];
+    else {
+      // talking without a pause for long: split at the quietest moment, not in the middle of a word
+      let t = r[0];
+      while (r[1] - t > 28) { const m = quietestIn(pcm, t + 18, t + 26, RATE); groups.push([t, m]); t = m; }
+      groups.push([t, r[1]]);
+    }
+  }
+  const speechIn = (a: number, b: number) => regions.reduce((s, r) => s + Math.max(0, Math.min(b, r[1]) - Math.max(a, r[0])), 0);
+  const items: Heard[] = [];
+  for (let i = 0; i < groups.length; i++) {
+    busy(i / groups.length, `${what} ${Math.round((i / groups.length) * 100)}%`);
+    const [g0, g1] = groups[i];
+    const part = pcm.slice(Math.floor(g0 * RATE), Math.ceil(g1 * RATE));
+    const ask = {
+      return_timestamps: words ? 'word' : true,
+      task: 'transcribe',
+      ...(opts.language !== 'auto' ? { language: opts.language } : {}),
+    };
+    let res;
+    try {
+      res = await asr(part, ask);
+    } catch (e) {
+      // some graphics chips can't run the word-by-word model: do it on the processor instead (slower)
+      if (device !== 'webgpu' || i > 0) throw e;
+      console.warn('webgpu recognition failed, using wasm', e);
+      await loaded?.asr.dispose?.().catch(() => {});
+      loaded = null;
+      ({ asr, device } = await loadModel(model, busy, true));
+      res = await asr(part, ask);
+    }
+    const partLen = part.length / RATE;
+    if (words) {
+      for (const ch of res.chunks ?? []) {
+        if (!ch.text.trim()) continue;
+        const s = g0 + Math.min(partLen, ch.timestamp[0] ?? 0);
+        const e = g0 + Math.min(partLen, ch.timestamp[1] ?? (ch.timestamp[0] ?? 0) + 0.4);
+        // the first word of a window has no space before it
+        items.push({ start: s, end: Math.max(s, e), text: items.length && ch === res.chunks![0] && !/^\s/.test(ch.text) ? ' ' + ch.text : ch.text });
+      }
+      continue;
+    }
+    for (const ch of res.chunks ?? [{ timestamp: [0, partLen], text: res.text } as Chunk]) {
+      const text = ch.text.trim();
+      if (!text || /^[\s.,!?…\-]*$/.test(text) || /^\[.*\]$|^\(.*\)$/.test(text)) continue;
+      let s = g0 + (ch.timestamp[0] ?? 0);
+      let e = g0 + Math.min(partLen, ch.timestamp[1] ?? partLen);
+      if (e - s < 0.1) continue;
+      // typical invented sign-off lines: keep them only when clearly spoken
+      if (isInvented(text) && speechIn(s, e) < (e - s) * 0.6) continue;
+      // text over (mostly) silence is invented: drop it; otherwise trim it to the talking part
+      if (speechIn(s, e) < Math.min(0.3, (e - s) * 0.25)) continue;
+      const inside = regions.filter((r) => r[1] > s && r[0] < e);
+      if (inside.length) { s = Math.max(s, inside[0][0]); e = Math.min(e, inside[inside.length - 1][1]); }
+      if (e - s < 0.1) continue;
+      // the same line over and over is a known failure: keep it once
+      const last = items[items.length - 1];
+      if (last && last.text === text && s - last.end < 1) { last.end = e; continue; }
+      items.push({ start: s, end: e, text });
+    }
+  }
+  return items;
+}
+
+/** frees the recogniser's memory (graphics memory too): the model stays saved on disk, so the next run loads quickly */
+export async function freeRecognizer() {
+  if (loaded && loaded.id !== 'test') { const l = loaded; loaded = null; await l.asr.dispose?.().catch(() => {}); }
+  // the preview's video/sound players can stall after such heavy work: start them fresh
+  reloadPreviewMedia();
+}
 
 /** recognises speech on the whole timeline and adds caption clips on a new "자막" track */
 export async function autoCaptions(opts: CaptionOptions) {
@@ -153,50 +259,8 @@ export async function autoCaptions(opts: CaptionOptions) {
     busy(0, '소리 준비하는 중…');
     const pcm = await window.moa.timelinePcm(duration, segs);
     if (!pcm || !pcm.length) return S().showToast('소리를 읽지 못했어요');
-    busy(0, '음성 인식 준비 중…');
-    const { asr } = await loadModel(opts.model, busy);
-    // only recognise where someone talks: group speech parts into windows of up to 25 s
-    const RATE = 16000;
-    const regions = speechRegions(pcm, RATE);
-    if (!regions.length) return S().showToast('말소리를 찾지 못했어요');
-    const groups: [number, number][] = [];
-    for (const r of regions) {
-      const g = groups[groups.length - 1];
-      if (g && r[0] - g[1] < 1.2 && r[1] - g[0] <= 25) g[1] = r[1];
-      else if (r[1] - r[0] > 28) for (let t = r[0]; t < r[1]; t += 25) groups.push([t, Math.min(r[1], t + 25)]);
-      else groups.push([r[0], r[1]]);
-    }
-    const speechIn = (a: number, b: number) => regions.reduce((s, r) => s + Math.max(0, Math.min(b, r[1]) - Math.max(a, r[0])), 0);
-    const items: { start: number; end: number; text: string }[] = [];
-    for (let i = 0; i < groups.length; i++) {
-      busy(i / groups.length, `자막 만드는 중… ${Math.round((i / groups.length) * 100)}%`);
-      const [g0, g1] = groups[i];
-      const part = pcm.slice(Math.floor(g0 * RATE), Math.ceil(g1 * RATE));
-      const res = await asr(part, {
-        return_timestamps: true,
-        task: 'transcribe',
-        ...(opts.language !== 'auto' ? { language: opts.language } : {}),
-      });
-      const partLen = part.length / RATE;
-      for (const ch of res.chunks ?? [{ timestamp: [0, partLen], text: res.text } as Chunk]) {
-        const text = ch.text.trim();
-        if (!text || /^[\s.,!?…\-]*$/.test(text) || /^\[.*\]$|^\(.*\)$/.test(text)) continue;
-        let s = g0 + (ch.timestamp[0] ?? 0);
-        let e = g0 + Math.min(partLen, ch.timestamp[1] ?? partLen);
-        if (e - s < 0.1) continue;
-        // typical invented sign-off lines: keep them only when clearly spoken
-        if (HALLUCINATIONS.some((re) => re.test(text)) && speechIn(s, e) < (e - s) * 0.6) continue;
-        // text over (mostly) silence is invented: drop it; otherwise trim it to the talking part
-        if (speechIn(s, e) < Math.min(0.3, (e - s) * 0.25)) continue;
-        const inside = regions.filter((r) => r[1] > s && r[0] < e);
-        if (inside.length) { s = Math.max(s, inside[0][0]); e = Math.min(e, inside[inside.length - 1][1]); }
-        if (e - s < 0.1) continue;
-        // the same line over and over is a known failure: keep it once
-        const last = items[items.length - 1];
-        if (last && last.text === text && s - last.end < 1) { last.end = e; continue; }
-        items.push({ start: s, end: e, text });
-      }
-    }
+    if (!speechRegions(pcm).length) return S().showToast('말소리를 찾지 못했어요');
+    const items = await recognize(pcm, opts, false, busy);
     if (!items.length) return S().showToast('알아들은 말이 없어요');
     const maxChars = project.height > project.width ? 16 : 26;
     const lines = items.flatMap((it) => splitLine(it.text, it.start, it.end, maxChars));
@@ -221,10 +285,7 @@ export async function autoCaptions(opts: CaptionOptions) {
     console.error(e);
     S().showToast('자동 자막을 만들지 못했어요: ' + (e instanceof Error ? e.message : String(e)).slice(0, 80));
   } finally {
-    // free the recogniser's memory (graphics memory too): the model stays saved on disk, so the next run loads quickly
-    if (loaded && loaded.id !== 'test') { const l = loaded; loaded = null; await l.asr.dispose?.().catch(() => {}); }
-    // the preview's video/sound players can stall after such heavy work: start them fresh
-    reloadPreviewMedia();
+    await freeRecognizer();
     S().setBusy(null);
   }
 }
