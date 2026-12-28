@@ -255,7 +255,7 @@ export async function recognize(pcm: Float32Array, opts: CaptionOptions, words: 
         if (size(again) > size(here) && good(again, r[1] - r[0])) {
           // the word before or after the pause may have been timed across it: don't write it twice
           // (it may be written differently: "배워보겠습니다" / "보겠습니다", "흠" / "음")
-          const first = bare(again[0].text), last = bare(again[again.length - 1].text);
+          const said = again.map((w) => bare(w.text)).filter(Boolean), first = said[0], last = said[said.length - 1];
           const same = (long: string, w: string, end: boolean) => !!w && (long === w || (hum(long) && hum(w)) || (w.length >= 3 && (end ? long.endsWith(w) : long.startsWith(w))));
           const twice = (w: Heard) => (later(w) && same(last, bare(w.text), true)) || (w.start < r[0] && w.end > r[0] + 0.1 && same(first, bare(w.text), false)) || (hum(last) && hum(bare(w.text)) && w.start >= r[1] && w.start < r[1] + 0.6);
           got = [...got.filter((w) => !here.includes(w) && !twice(w)).map((w) => (later(w) ? { ...w, start: r[1] } : w)), ...again].sort((x, y) => x.start - y.start);

@@ -196,7 +196,11 @@ export function recheck(kind: VideoKind) {
 /** where to cut for the chosen sentences, parts and pauses: sorted, separate, on whole frames */
 export function planCuts(list: Sentence[], s: Sound, pauses: Pauses, fps: number): [number, number][] {
   const st = CUT_STRENGTHS.find((x) => x.id === (pauses === 'off' ? 'normal' : pauses))!;
-  const words = list.flatMap((x) => x.words.map((w, i) => ({ ...w, cut: !!x.cut?.on || x.parts.some((c) => c.on && i >= c.a && i < c.b) })));
+  const words = list.flatMap((x) => x.words.map((w, i) => {
+    // a filler with hardly any sound of its own, right against the next word: there is nothing to cut but that word
+    const after = x.words[i + 1], ghost = !!after && w.e - w.s < 0.08 && after.s - w.e < 0.05;
+    return { ...w, cut: !!x.cut?.on || x.parts.some((c) => c.on && i >= c.a && i < c.b && !(ghost && c.why === 'filler')) };
+  }));
   const gaps: [number, number][] = [];
   const mid = (w: Word) => (w.s + w.e) / 2;
   // the quiet spot between a kept word and a cut word (within a second of the cut word)
