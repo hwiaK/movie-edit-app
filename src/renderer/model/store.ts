@@ -3,6 +3,7 @@ import { Clip, CompoundDef, Media, Project } from './types';
 import { findClip } from './ops';
 import { skimPref, setSkimPref } from '../lib/prefs';
 import type { TrimViewState } from '../ui/TrimView';
+import type { SyncPlan } from '../lib/folderSync';
 
 const HISTORY_LIMIT = 100;
 
@@ -32,6 +33,9 @@ interface State {
   /** clip whose settings were copied (속성 복사) */
   attrSource: Clip | null;
   attrDialog: boolean;
+  /** a folder's videos and recordings lined up by sound, waiting for the user's OK */
+  syncPlan: SyncPlan | null;
+  setSyncPlan: (p: SyncPlan | null) => void;
   setAttrSource: (c: Clip | null) => void;
   setAttrDialog: (b: boolean) => void;
   dirty: boolean;
@@ -105,6 +109,8 @@ export const useStore = create<State>((set, get) => ({
   clipFrom: null,
   attrSource: null,
   attrDialog: false,
+  syncPlan: null,
+  setSyncPlan: (p) => set({ syncPlan: p }),
   setAttrSource: (c) => set({ attrSource: c }),
   setAttrDialog: (b) => set({ attrDialog: b }),
   dirty: false,
@@ -148,8 +154,8 @@ export const useStore = create<State>((set, get) => ({
   requestFit: () => set({ fitTick: get().fitTick + 1 }),
   setExportOpen: (b) => set({ exportOpen: b }),
 
-  open: (p) => set({ nest: [], skim: null, trimView: null, project: p, screen: 'editor', selectedId: null, multi: [], time: 0, playing: false, past: [], future: [], dirty: false }),
-  close: () => set({ nest: [], skim: null, trimView: null, project: null, screen: 'home', playing: false, selectedId: null, multi: [], past: [], future: [] }),
+  open: (p) => set({ syncPlan: null, nest: [], skim: null, trimView: null, project: p, screen: 'editor', selectedId: null, multi: [], time: 0, playing: false, past: [], future: [], dirty: false }),
+  close: () => set({ syncPlan: null, nest: [], skim: null, trimView: null, project: null, screen: 'home', playing: false, selectedId: null, multi: [], past: [], future: [] }),
 
   update: (fn, record = true) => {
     const cur = get().project;

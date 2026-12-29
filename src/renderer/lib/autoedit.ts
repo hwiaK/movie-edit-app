@@ -6,7 +6,7 @@ import { useStore } from '../model/store';
 import { Clip, Project } from '../model/types';
 import { addTrack } from '../model/ops';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
-import { CUT_STRENGTHS, CutStrength, frameGaps, keptRanges, levelsOf, removeGaps, soundFor } from './autocut';
+import { CUT_STRENGTHS, CutStrength, frameGaps, keptRanges, levelsOf, otherSounds, removeGaps, soundFor, without } from './autocut';
 import { CaptionOptions, freeRecognizer, isInvented, recognize, speechRegions, WORD_MIN } from './captions';
 import { findMistakes, makeSentences, Sentence, settleRepeats, timedText, VideoKind, Word } from './transcript';
 
@@ -22,6 +22,8 @@ interface Sound {
   ranges: { t0: number; t1: number }[];
   /** clip starts and ends */
   edges: Set<number>;
+  /** where a second recording (a guitar line) can be heard, timeline seconds */
+  played?: [number, number][];
 }
 interface State {
   projectId: string | null;
@@ -80,6 +82,7 @@ async function listen(p: Project): Promise<Sound | null> {
   const used = new Map<string, { clip: Clip; path: string }>();
   const ranges: (Sound['ranges'][0] & { from: string })[] = [];
   const edges = new Set<number>();
+  const played: [number, number][] = [];
   for (const c of clips) {
     const snd = soundFor(p, c);
     if (!snd) continue;
@@ -87,6 +90,7 @@ async function listen(p: Project): Promise<Sound | null> {
     used.set(o.id, { clip: o, path: o.voice?.file ?? snd.media.playPath });
     const t0 = Math.max(c.start, o.start), t1 = Math.min(c.start + c.duration, o.start + o.duration);
     if (t1 - t0 < 0.05) continue;
+    played.push(...(await otherSounds(p, c, o, 'normal')));
     edges.add(t0).add(t1).add(c.start).add(c.start + c.duration);
     const last = ranges[ranges.length - 1];
     if (last && last.from === snd.media.id && t0 - last.t1 < 0.05) last.t1 = t1;
@@ -102,7 +106,7 @@ async function listen(p: Project): Promise<Sound | null> {
     for (let k = i * hop; k < (i + 1) * hop; k++) s += pcm[k] * pcm[k];
     db[i] = 20 * Math.log10(Math.sqrt(s / hop) + 1e-7);
   }
-  return { pcm, db, ranges, edges };
+  return { pcm, db, ranges, edges, played };
 }
 
 const frames = (s: Sound, r: { t0: number; t1: number }) => [Math.floor(r.t0 / HOP), Math.min(s.db.length, Math.ceil(r.t1 / HOP))] as const;
@@ -235,15 +239,18 @@ export function planCuts(list: Sentence[], s: Sound, pauses: Pauses, fps: number
       // up to half a second past the word: its ending may be too soft for the line it was measured with
       spoken.fill(1, Math.max(0, Math.floor((w.s - 0.1) / HOP)), Math.ceil((w.e + 0.3) / HOP));
     }
+    const quietGaps: [number, number][] = [];
     for (const r of s.ranges) {
       const [a, b] = frames(s, r);
       let pos = r.t0;
       for (const [x, y] of keptRanges(s.db, a, b, pauses, near, spoken)) {
-        if (x * HOP > pos + 1e-6) gaps.push([pos, Math.min(r.t1, x * HOP)]);
+        if (x * HOP > pos + 1e-6) quietGaps.push([pos, Math.min(r.t1, x * HOP)]);
         pos = Math.max(pos, Math.min(r.t1, y * HOP));
       }
-      if (r.t1 > pos + 1e-6) gaps.push([pos, r.t1]);
+      if (r.t1 > pos + 1e-6) quietGaps.push([pos, r.t1]);
     }
+    // a guitar playing on its own is no pause
+    gaps.push(...without(quietGaps, s.played ?? []));
   }
   gaps.sort((x, y) => x[0] - y[0]);
   const out: [number, number][] = [];

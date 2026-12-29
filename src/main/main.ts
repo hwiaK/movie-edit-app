@@ -1,4 +1,5 @@
 import { detectBeats } from './beats';
+import { Curves, matchSounds, readCurves } from './soundSync';
 import { listVoices, speak } from './tts';
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, screen, shell } from 'electron';
 import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -366,7 +367,7 @@ function registerIpc() {
     const r = await dialog.showOpenDialog(win!, {
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Media', extensions: ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif', 'srt', 'vtt'] },
+        { name: 'Media', extensions: ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'aif', 'aiff', 'caf', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif', 'srt', 'vtt'] },
         { name: 'All files', extensions: ['*'] },
       ],
     });
@@ -374,6 +375,46 @@ function registerIpc() {
   });
 
   ipcMain.handle('media:probe', (_e, file: string) => probe(file));
+
+  // a folder of videos and separately recorded sound
+  ipcMain.handle('media:pickFolder', async () => {
+    const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'], title: '영상과 녹음 파일이 들어 있는 폴더 고르기' });
+    return r.canceled || !r.filePaths[0] ? null : { folder: r.filePaths[0], files: await mediaInFolder(r.filePaths[0]) };
+  });
+  // dropped files: a folder among them is replaced by the media in it
+  ipcMain.handle('media:expand', async (_e, paths: string[]) => {
+    let folder = '';
+    const files: string[] = [];
+    for (const p of paths) {
+      if (await fsp.stat(p).then((s) => s.isDirectory(), () => false)) { folder ||= p; files.push(...(await mediaInFolder(p))); } else files.push(p);
+    }
+    return { folder, files };
+  });
+  // finds where in the recordings each video was filmed, by their sound
+  ipcMain.handle('media:matchSound', async (_e, videos: string[], audios: string[]) => {
+    const all = [...videos, ...audios];
+    const curves: (Curves | null)[] = all.map(() => null);
+    let next = 0, done = 0;
+    const worker = async () => {
+      while (next < all.length) {
+        const i = next++;
+        curves[i] = await readCurves(ffmpegPath(), all[i]).catch(() => null);
+        send('media:matchProgress', (++done / all.length) * 0.6);
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    return matchSounds(curves.slice(0, videos.length), curves.slice(videos.length), (p) => send('media:matchProgress', 0.6 + p * 0.4));
+  });
+  // sound files the built-in player can't play (AIFF, Apple Lossless…): a lossless copy it can play
+  ipcMain.handle('media:audioCopy', async (_e, file: string) => {
+    const st = await fsp.stat(file);
+    const out = path.join(dirs.cache(), `sound-${hashKey(file, st.size, st.mtimeMs)}.flac`);
+    if (fs.existsSync(out)) return out;
+    const r = await run(['-y', '-i', file, '-map', '0:a:0', '-c:a', 'flac', out + '.part.flac']);
+    if (r.code !== 0) throw new Error('소리 변환 실패: ' + r.stderr.slice(-400));
+    await fsp.rename(out + '.part.flac', out);
+    return out;
+  });
 
   // Converts formats Chromium can't play (e.g. some HEVC/ProRes/AVI) into an H.264 proxy.
   ipcMain.handle('media:proxy', async (_e, file: string) => {
@@ -1123,6 +1164,22 @@ async function saveProjectFile(json: string, name: string, archive: boolean): Pr
 }
 
 /** finds a file by name in a folder (a few levels deep) */
+const FOLDER_MEDIA = /\.(mp4|mov|m4v|webm|mkv|avi|mp3|wav|m4a|aac|ogg|flac|opus|aif|aiff|caf|png|jpe?g|gif|webp|heic|heif)$/i;
+const FOLDER_SOUND = /\.(mp3|wav|m4a|aac|ogg|flac|opus|aif|aiff|caf)$/i;
+const FOLDER_VIDEO = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;
+/** the media in a folder, by name (01, 2, 10 in counting order); its subfolders only when it has no video or no sound itself */
+async function mediaInFolder(dir: string): Promise<string[]> {
+  const read = async (d: string) => (await fsp.readdir(d, { withFileTypes: true }).catch(() => [] as import('node:fs').Dirent[])).filter((e) => !e.name.startsWith('.'));
+  const media = (d: string, list: import('node:fs').Dirent[]) => list.filter((e) => !e.isDirectory() && FOLDER_MEDIA.test(e.name)).map((e) => path.join(d, e.name));
+  const top = await read(dir);
+  const files = media(dir, top);
+  if (!files.some((f) => FOLDER_SOUND.test(f)) || !files.some((f) => FOLDER_VIDEO.test(f))) {
+    // 편집결과 = what the auto-edit tool made from this folder
+    for (const e of top) if (e.isDirectory() && e.name.normalize('NFC') !== '편집결과') { const sub = path.join(dir, e.name); files.push(...media(sub, await read(sub))); }
+  }
+  return files.sort((a, b) => path.basename(a).localeCompare(path.basename(b), 'ko', { numeric: true }));
+}
+
 async function findByName(dir: string, names: Set<string>, found: Map<string, string>, depth = 0): Promise<void> {
   if (depth > 4 || found.size >= names.size) return;
   let entries: import('node:fs').Dirent[] = [];

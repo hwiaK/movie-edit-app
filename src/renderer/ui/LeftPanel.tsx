@@ -9,6 +9,7 @@ import {
   addEffect, addMediaToTimeline, addSticker, addText, applyFilterPreset, applyTransition, exportSrt, importMedia, importSrt,
   isRecording, toggleRecording,
 } from '../lib/actions';
+import { syncFolder } from '../lib/folderSync';
 import { findClip } from '../model/ops';
 import { Icon } from './icons';
 import { ASR_LANGS, ASR_MODELS, autoCaptions } from '../lib/captions';
@@ -79,6 +80,11 @@ function MediaTab({ audioOnly = false }: { audioOnly?: boolean }) {
         <span>{audioOnly ? '음악·효과음 가져오기' : '사진·영상 가져오기'}</span>
         <small>파일을 여기로 끌어와도 돼요</small>
       </button>
+      {!audioOnly && (
+        <button className="wide-btn folder-btn" onClick={() => syncFolder()} title="폴더를 끌어다 놓아도 돼요">
+          <Icon name="folder" /> 폴더 가져와서 소리·영상 싱크 맞추기
+        </button>
+      )}
       <div className="media-grid">
         {media.map((m) => (
           <div

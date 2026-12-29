@@ -17,6 +17,8 @@ export interface AudioSegment {
 
 /** atempo only accepts 0.5..2 per stage (older builds), so chain stages. */
 export function atempoChain(speed: number): string[] {
+  // a recorder's clock against the camera's (a few hundredths of a percent): play it that much faster or slower
+  if (speed !== 1 && Math.abs(speed - 1) < 0.002) return ['aresample=384000', `asetrate=${Math.round(384000 * speed)}`, 'aresample=48000'];
   const out: string[] = [];
   let s = speed;
   while (s > 2) { out.push('atempo=2'); s /= 2; }

@@ -250,7 +250,7 @@ function ClipView({
         {kind === 'text' && <Icon name="text" size={12} />}
         {kind === 'effect' && <Icon name="effect" size={12} />}
         <span>{label}</span>
-        {clip.speed !== 1 && <em className="badge">{clip.speed}x</em>}
+        {Math.abs(clip.speed - 1) > 0.002 && <em className="badge">{clip.speed}x</em>}
         {clip.volume === 0 && (kind === 'video' || kind === 'audio') && m?.hasAudio && <em className="badge"><Icon name="mute" size={10} /></em>}
         {clip.filter.preset && <em className="badge">필터</em>}
       </div>
