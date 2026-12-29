@@ -64,8 +64,9 @@ await win.screenshot({ path: '/tmp/look/flipped.png' });
 const waveH = () => win.evaluate(() => document.querySelector('.clip .clip-wave')?.getBoundingClientRect().height ?? 0);
 const stripH = () => win.evaluate(() => document.querySelector('.clip canvas.filmstrip')?.getBoundingClientRect().height ?? 0);
 const hs = {};
+await win.click('.clip-look-btn');
 for (const v of ['video', 'half', 'audio']) {
-  await win.selectOption('select.clip-look', v);
+  await win.click(`.look-modes [data-look="${v}"]`);
   await win.waitForTimeout(300);
   hs[v] = [await waveH(), await stripH()];
   await win.screenshot({ path: `/tmp/look/look-${v}.png`, clip: { x: 0, y: 560, width: 900, height: 340 } });

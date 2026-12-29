@@ -1,6 +1,6 @@
 // Compound clips, like Final Cut: ⌥G groups the selected clips into one clip, double-click opens it to edit
-// the clips inside (the timeline shows a path bar, ⌘[ or the bar goes back), ⇧⌘G breaks it apart again.
-import { useStore } from '../model/store';
+// the clips inside (the timeline shows a path bar, ‹ › or ⌘[ ⌘] go out and in again), ⇧⌘G breaks it apart again.
+import { TimelineView, useStore } from '../model/store';
 import { Clip, CompoundDef, Project, Track } from '../model/types';
 import { clipWindow, defOf } from '../model/compound';
 import { makeClip, makeTrack, projectDuration } from '../model/defaults';
@@ -10,9 +10,15 @@ import { uid } from './util';
 const S = () => useStore.getState();
 
 /** parents of the compound clips that are open, outermost first */
-interface Level { parent: Project; clipId: string; past: Project[]; future: Project[]; time: number }
+interface Level { parent: Project; clipId: string; past: Project[]; future: Project[]; time: number; view: TimelineView }
 let stack: Level[] = [];
 const levels = () => (stack = stack.slice(0, S().nest.length));
+
+/** set by the timeline: which part of it is on screen */
+export const timelineScroll = { get: () => 0, set: (_left: number) => {} };
+const viewNow = (): TimelineView => ({ zoom: S().zoom, left: timelineScroll.get() });
+/** the name of the timeline that holds the open compound clip */
+export const outerName = () => levels().at(-1)?.parent.name;
 
 const mainOf = (p: { tracks: Track[] }) => p.tracks.find((t) => t.kind === 'video');
 
@@ -126,24 +132,28 @@ export function breakApart(clipId?: string) {
   S().showToast('묶음을 풀었어요');
 }
 
-/** double-click: edit the clips inside a compound clip */
-export function openCompound(clipId: string) {
+/** double-click: edit the clips inside a compound clip (`back`: going in again with ›, to where it was left) */
+export function openCompound(clipId: string, back?: { time: number; view: TimelineView }) {
   const s = S();
   const p = s.project;
   const c = p ? findClip(p, clipId)?.clip : null;
   const def = p && c ? defOf(p, c) : undefined;
   if (!p || !c || !def) return;
   levels();
-  stack.push({ parent: p, clipId, past: s.past, future: s.future, time: s.time });
+  stack.push({ parent: p, clipId, past: s.past, future: s.future, time: s.time, view: viewNow() });
   const inner: Project = { ...p, name: def.name, tracks: structuredClone(def.tracks), markers: [] };
   if (!mainOf(inner)) inner.tracks.unshift(makeTrack('video', '메인'));
   const uses = allClips(p).filter((x) => x.compound?.ref === def.id).length;
   useStore.setState({
     project: inner, past: [], future: [], selectedId: null, multi: [], playing: false, skim: null,
-    time: Math.max(0, Math.min((s.time - c.start) * c.speed + c.in, def.length)),
-    nest: [...s.nest, def.name],
+    range: null,
+    time: back ? Math.min(back.time, def.length) : Math.max(0, Math.min((s.time - c.start) * c.speed + c.in, def.length)),
+    nest: [...s.nest, def.name], nestNext: back ? s.nestNext.slice(0, -1) : [],
+    ...(back ? { zoom: back.view.zoom } : {}),
   });
-  if (uses > 1) S().showToast(`이 묶음을 쓰는 클립 ${uses}개에 고친 내용이 모두 들어가요`);
+  // the playhead in view, or the place it was left at
+  timelineScroll.set(back ? back.view.left : S().time * S().zoom - 200);
+  if (uses > 1 && !back) S().showToast(`이 묶음을 쓰는 클립 ${uses}개에 고친 내용이 모두 들어가요`);
 }
 
 function allClips(p: Project): Clip[] {
@@ -186,6 +196,7 @@ export function closeCompound() {
   const level = ls.pop();
   const s = S();
   if (!level || !s.project) return;
+  const left = { clipId: level.clipId, name: s.project.name, time: s.time, view: viewNow() };
   const changed = s.past.length > 0;
   const parent = mergeUp(level, s.project);
   const f = findClip(parent, level.clipId);
@@ -196,9 +207,24 @@ export function closeCompound() {
     future: changed ? [] : level.future,
     dirty: s.dirty || changed,
     selectedId: f ? level.clipId : null, multi: [], playing: false, skim: null,
+    range: null,
     time: level.time,
-    nest: s.nest.slice(0, -1),
+    zoom: level.view.zoom,
+    nest: s.nest.slice(0, -1), nestNext: [...s.nestNext, left],
   });
+  timelineScroll.set(level.view.left);
+}
+
+/** the compound clip › goes into: the one that was just left, if it is still there */
+export function nextCompound() {
+  const s = S();
+  const n = s.nestNext.at(-1);
+  const c = n && s.project ? findClip(s.project, n.clipId)?.clip : null;
+  return n && c && defOf(s.project!, c) ? n : null;
+}
+export function reopenCompound() {
+  const n = nextCompound();
+  if (n) openCompound(n.clipId, n);
 }
 
 export function closeAllCompounds() {

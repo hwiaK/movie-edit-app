@@ -25,10 +25,20 @@ export interface SavedTextStyle {
 export const savedTextStyles = () => get<SavedTextStyle[]>('textStyles', []);
 export const setSavedTextStyles = (list: SavedTextStyle[]) => put('textStyles', list);
 
-/** timeline clip look, like Final Cut's clip appearance: bigger picture, half and half, or bigger sound wave */
-export type ClipLook = 'video' | 'half' | 'audio';
+/** timeline clip look, like Final Cut's clip appearance: from only the sound wave to only the picture, or just names */
+export type ClipLook = 'wave' | 'audio' | 'half' | 'video' | 'pic' | 'name';
 export const clipLook = () => get<ClipLook>('clipLook', 'half');
 export const setClipLook = (v: ClipLook) => { put('clipLook', v); window.dispatchEvent(new Event('moa-clip-look')); };
+
+/** how tall the clips on the timeline are (1 = normal) */
+export const MIN_CLIP_SCALE = 0.5, MAX_CLIP_SCALE = 4;
+export const clipScale = () => Math.min(MAX_CLIP_SCALE, Math.max(MIN_CLIP_SCALE, get<number>('clipScale', 1)));
+export const setClipScale = (v: number) => {
+  put('clipScale', Math.min(MAX_CLIP_SCALE, Math.max(MIN_CLIP_SCALE, v)));
+  window.dispatchEvent(new Event('moa-clip-look'));
+};
+export const clipNames = () => get<boolean>('clipNames', true);
+export const setClipNames = (v: boolean) => { put('clipNames', v); window.dispatchEvent(new Event('moa-clip-look')); };
 
 /** skimming on the timeline (S), on by default like Final Cut */
 export const skimPref = () => get<boolean>('skim', true);

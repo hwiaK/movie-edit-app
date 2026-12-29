@@ -204,6 +204,37 @@ export function moveTrackTo(p: Project, id: string, targetId: string): boolean {
   return true;
 }
 
+/**
+ * puts sound clips that came from track `fromId` on track `targetId`. When something already plays there at that time
+ * they get their own row just past it, so dragging one long recording over another swaps the two rows.
+ * targetId null = a row of their own at the very bottom.
+ */
+export function moveAudioClips(p: Project, ids: string[], fromId: string, targetId: string | null) {
+  const src = p.tracks.find((t) => t.id === fromId);
+  const dst = targetId ? p.tracks.find((t) => t.id === targetId) : undefined;
+  if (!src || src === dst || src.kind !== 'audio' || (dst && dst.kind !== 'audio')) return;
+  const clips: Clip[] = [];
+  for (const t of p.tracks) {
+    if (t.kind !== 'audio') continue;
+    clips.push(...t.clips.filter((c) => ids.includes(c.id)));
+    t.clips = t.clips.filter((c) => !ids.includes(c.id));
+  }
+  const clash = dst && clips.some((c) => dst.clips.some((o) => o.start < c.start + c.duration - 1e-4 && o.start + o.duration > c.start + 1e-4));
+  if (dst && !clash) {
+    dst.clips.push(...clips);
+    sortTrack(dst);
+  } else {
+    const down = !dst || p.tracks.indexOf(src) < p.tracks.indexOf(dst);
+    // the whole row moves when nothing stays behind on it (keeps its name, height and mute)
+    const row = src.clips.length ? { ...makeTrack('audio'), muted: src.muted, height: src.height } : src;
+    row.clips.push(...clips);
+    sortTrack(row);
+    p.tracks = p.tracks.filter((t) => t !== row);
+    p.tracks.splice(dst ? p.tracks.indexOf(dst) + (down ? 1 : 0) : p.tracks.length, 0, row);
+  }
+  cleanupTracks(p);
+}
+
 /** can this clip go on that track? Visual clips can share any layer; the main track takes only videos and photos. */
 export function trackAccepts(p: Project, track: Track, clip: Clip, fromKind: TrackKind): boolean {
   if (track.locked) return false;

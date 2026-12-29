@@ -7,6 +7,8 @@ import type { SyncPlan } from '../lib/folderSync';
 
 const HISTORY_LIMIT = 100;
 
+/** which part of a timeline is on screen */
+export interface TimelineView { zoom: number; left: number }
 export interface ClipFrom { main: string[]; media: Media[]; compounds: Record<string, CompoundDef> }
 export type Screen = 'home' | 'editor';
 /** Final Cut tools: A select, T trim, P position, B blade, Z zoom, H hand */
@@ -27,6 +29,8 @@ interface State {
   future: Project[];
   /** open compound clips, outermost first (names, for the timeline path bar) */
   nest: string[];
+  /** compound clips that were just left, the last one left at the end (the timeline's › goes back in) */
+  nestNext: { clipId: string; name: string; time: number; view: TimelineView }[];
   clipboard: Clip[] | null;
   /** where the copied clips came from: which were on the main track, and the files / compounds they need */
   clipFrom: ClipFrom | null;
@@ -105,6 +109,7 @@ export const useStore = create<State>((set, get) => ({
   past: [],
   future: [],
   nest: [],
+  nestNext: [],
   clipboard: null,
   clipFrom: null,
   attrSource: null,
@@ -154,8 +159,8 @@ export const useStore = create<State>((set, get) => ({
   requestFit: () => set({ fitTick: get().fitTick + 1 }),
   setExportOpen: (b) => set({ exportOpen: b }),
 
-  open: (p) => set({ syncPlan: null, nest: [], skim: null, trimView: null, project: p, screen: 'editor', selectedId: null, multi: [], time: 0, playing: false, past: [], future: [], dirty: false }),
-  close: () => set({ syncPlan: null, nest: [], skim: null, trimView: null, project: null, screen: 'home', playing: false, selectedId: null, multi: [], past: [], future: [] }),
+  open: (p) => set({ syncPlan: null, nest: [], nestNext: [], skim: null, trimView: null, project: p, screen: 'editor', selectedId: null, multi: [], time: 0, playing: false, past: [], future: [], dirty: false }),
+  close: () => set({ syncPlan: null, nest: [], nestNext: [], skim: null, trimView: null, project: null, screen: 'home', playing: false, selectedId: null, multi: [], past: [], future: [] }),
 
   update: (fn, record = true) => {
     const cur = get().project;

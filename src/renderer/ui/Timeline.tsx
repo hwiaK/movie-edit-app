@@ -1,5 +1,7 @@
 import { BOARD_KINDS } from '../render/board';
-import { breakApart, closeCompound, makeCompound, openCompound } from '../lib/compound';
+import { breakApart, makeCompound, openCompound, timelineScroll } from '../lib/compound';
+import { TimelineNav } from './TimelineNav';
+import { ClipLookButton, useClipLook } from './ClipLookButton';
 import { partsOf } from '../model/compound';
 import { applyClipFx } from '../lib/clipFx';
 import { applyTextStyle } from '../lib/textStyles';
@@ -15,7 +17,7 @@ import { projectDuration, EFFECTS } from '../model/defaults';
 import { STICKERS } from '../model/stickers';
 
 const STICKER_NAME = (id: string) => STICKERS.find((s) => s.id === id)?.name ?? '스티커';
-import { addTrack, cleanupTracks, moveTrackTo, trackAccepts, closeGaps, findClip, freeTrack, maxDuration, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, followMain, positionPlace, shiftVolumeKeys, snap, snapPoints, sortTrack } from '../model/ops';
+import { addTrack, cleanupTracks, moveAudioClips, moveTrackTo, trackAccepts, closeGaps, findClip, freeTrack, maxDuration, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, followMain, positionPlace, shiftVolumeKeys, snap, snapPoints, sortTrack } from '../model/ops';
 import { fmtTime } from '../lib/util';
 import { getPeaks, onWaveformReady, PEAKS_PER_SEC } from '../lib/waveform';
 import {
@@ -25,7 +27,7 @@ import {
 import { ContextMenu, MenuEntry } from './ContextMenu';
 import { copyAttributes, openPasteAttributes } from '../lib/attributes';
 import { Icon } from './icons';
-import { photoDuration, clipLook, setClipLook, ClipLook } from '../lib/prefs';
+import { photoDuration, clipLook, clipScale, setClipScale, ClipLook, MAX_CLIP_SCALE, MIN_CLIP_SCALE } from '../lib/prefs';
 import { cssFilter, resolveFilter } from '../render/compositor';
 import { dragLine, levelAt, levelText, MAX_VOLUME, putKey, removeKey } from '../model/volume';
 
@@ -33,9 +35,12 @@ const HEAD_W = 150;
 const RULER_H = 26;
 /** row height from what the track holds (layers can mix videos, text, stickers and effects) */
 function rowH(t: Track) {
+  const media = t.kind === 'audio' || t.kind === 'video' || t.clips.some((c) => c.mediaId || c.compound);
+  if (media) {
+    if (clipLook() === 'name') return 24;
+    return Math.max(24, Math.round((t.height ?? (t.kind === 'audio' ? 44 : 72)) * clipScale()));
+  }
   if (t.height) return t.height;
-  if (t.kind === 'audio') return 44;
-  if (t.kind === 'video' || t.clips.some((c) => c.mediaId)) return 72;
   return t.clips.some((c) => c.sticker) ? 34 : 30;
 }
 /** track name shown in the header: what it holds, not a fixed category */
@@ -68,8 +73,11 @@ function shownPart(clip: Clip, zoom: number, view: View, grid = 1) {
   return { x0, width: Math.max(1, Math.round(Math.min(full, view.b - at) - x0)) };
 }
 
+/** a piece of a file shown inside a clip: the clip itself, or one of the clips inside a compound clip */
+interface Part { media: Media; clip: Clip }
+
 // ---------- waveform ----------
-function Waveform({ media, clip, zoom, view, height = 40, left = 0 }: { media: Media; clip: Clip; zoom: number; view: View; height?: number; left?: number }) {
+function Waveform({ parts, clip, zoom, view, height }: { parts: Part[]; clip: Clip; zoom: number; view: View; height: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [, force] = useState(0);
   useEffect(() => { const off = onWaveformReady(() => force((x) => x + 1)); return () => { off(); }; }, []);
@@ -77,22 +85,33 @@ function Waveform({ media, clip, zoom, view, height = 40, left = 0 }: { media: M
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
-    const peaks = getPeaks(media);
     c.width = width;
     c.height = height;
     const ctx = c.getContext('2d')!;
-    ctx.clearRect(0, 0, width, height);
-    if (!peaks) return;
+    // several sounds at once (mic, guitar…): the loudest one at each moment
+    const loud = new Float32Array(width);
+    for (const { media, clip: pc } of parts) {
+      const at = (pc.start - clip.start) * zoom - x0;
+      const a = Math.max(0, Math.floor(at)), b = Math.min(width, Math.ceil(at + pc.duration * zoom));
+      if (b <= a) continue;
+      const peaks = getPeaks(media);
+      if (!peaks) continue;
+      const per = (pc.speed / zoom) * PEAKS_PER_SEC;
+      for (let x = a; x < b; x++) {
+        const lt = Math.max(0, (x - at) / zoom);
+        const i = Math.floor((pc.in + lt * pc.speed) * PEAKS_PER_SEC);
+        let v = 0;
+        for (let k = i, end = Math.max(i + 1, Math.floor(i + per)); k < end; k++) if (peaks[k] > v) v = peaks[k];
+        if (v > 0) loud[x] = Math.max(loud[x], v * Math.min(MAX_VOLUME, levelAt(pc, lt)));
+      }
+    }
     ctx.fillStyle = 'rgba(255,255,255,0.6)';
     for (let x = 0; x < width; x++) {
-      const st = clip.in + ((x0 + x) / zoom) * clip.speed;
-      const i = Math.floor(st * PEAKS_PER_SEC);
-      const v = (peaks[i] ?? 0) * Math.min(MAX_VOLUME, levelAt(clip, (x0 + x) / zoom));
-      const h = Math.max(1, Math.min(1, v) * (height - 4));
+      const h = Math.max(1, Math.min(1, loud[x]) * (height - 4));
       ctx.fillRect(x, height / 2 - h / 2, 1, h);
     }
   });
-  return <canvas ref={ref} className="wave" style={{ width, height, left: left + x0 }} />;
+  return <canvas ref={ref} className="wave" style={{ width, height, left: x0 }} />;
 }
 
 // ---------- filmstrip (frames along a video clip) ----------
@@ -115,46 +134,61 @@ function lookOf(clips: Clip[], height: number): StripLook {
   return { flipH, flipV, rot: ((Math.round(rot) % 360) + 360) % 360, filter: fs.join(' ') || 'none' };
 }
 
-function Filmstrip({ media, clip, zoom, view, height, left = 0, look }: { media: Media; clip: Clip; zoom: number; view: View; height: number; left?: number; look?: StripLook }) {
+/** `parts` from the bottom layer up; where two overlap the lower one (the main picture) is shown */
+function Filmstrip({ parts, clip, zoom, view, height }: { parts: Part[]; clip: Clip; zoom: number; view: View; height: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [, force] = useState(0);
   useEffect(() => { const off = onFilmstripReady(() => force((x) => x + 1)); return off; }, []);
-  const strip = getFilmstrip(media);
-  const { x0, width } = shownPart(clip, zoom, view, strip ? height * (strip.tileW / strip.tileH) : 1);
+  const { x0, width } = shownPart(clip, zoom, view);
+  const near = parts.filter(({ clip: c }) => (c.start - clip.start) * zoom < x0 + width && (c.start + c.duration - clip.start) * zoom > x0);
+  const strips = near.map((x) => ({ ...x, strip: getFilmstrip(x.media) }));
+  const ready = strips.some((x) => x.strip);
   useEffect(() => {
-    const c = ref.current;
-    if (!c || !strip) return;
+    const cv = ref.current;
+    if (!cv || !ready) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    c.width = Math.round(width * dpr);
-    c.height = Math.round(height * dpr);
-    const ctx = c.getContext('2d')!;
+    cv.width = Math.round(width * dpr);
+    cv.height = Math.round(height * dpr);
+    const ctx = cv.getContext('2d')!;
     ctx.scale(dpr, dpr);
-    const tw = height * (strip.tileW / strip.tileH);
-    for (let x = 0; x < width; x += tw) {
-      const st = clip.in + ((x0 + x + tw / 2) / zoom) * clip.speed;
-      const i = Math.max(0, Math.min(strip.count - 1, Math.floor(st / strip.interval)));
-      const sx = (i % strip.cols) * strip.tileW, sy = Math.floor(i / strip.cols) * strip.tileH;
-      if (!look || (!look.flipH && !look.flipV && !look.rot && look.filter === 'none')) {
-        ctx.drawImage(strip.img, sx, sy, strip.tileW, strip.tileH, x, 0, tw, height);
-        continue;
-      }
+    for (const { clip: pc, strip } of [...strips].reverse()) {
+      if (!strip) continue;
+      const look = lookOf(pc === clip ? [pc] : [pc, clip], height);
+      const at = (pc.start - clip.start) * zoom - x0; // where this piece starts on the canvas
+      const from = Math.max(0, at), to = Math.min(width, at + pc.duration * zoom);
+      if (to - from < 0.5) continue;
+      const tw = height * (strip.tileW / strip.tileH);
       ctx.save();
       ctx.beginPath();
-      ctx.rect(x, 0, tw, height);
+      ctx.rect(from, 0, to - from, height);
       ctx.clip();
-      ctx.filter = look.filter;
-      ctx.translate(x + tw / 2, height / 2);
-      if (look.rot) ctx.rotate((look.rot * Math.PI) / 180);
-      ctx.scale(look.flipH ? -1 : 1, look.flipV ? -1 : 1);
-      // a quarter turn shows the picture standing up inside the tile
-      const side = look.rot % 180 !== 0;
-      const w = side ? height : tw, h = side ? (height * height) / tw : height;
-      ctx.drawImage(strip.img, sx, sy, strip.tileW, strip.tileH, -w / 2, -h / 2, w, h);
+      for (let x = at + Math.floor((from - at) / tw) * tw; x < to; x += tw) {
+        const st = pc.in + ((x - at + tw / 2) / zoom) * pc.speed;
+        const i = Math.max(0, Math.min(strip.count - 1, Math.floor(st / strip.interval)));
+        const sx = (i % strip.cols) * strip.tileW, sy = Math.floor(i / strip.cols) * strip.tileH;
+        if (!look.flipH && !look.flipV && !look.rot && look.filter === 'none') {
+          ctx.drawImage(strip.img, sx, sy, strip.tileW, strip.tileH, x, 0, tw, height);
+          continue;
+        }
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, 0, tw, height);
+        ctx.clip();
+        ctx.filter = look.filter;
+        ctx.translate(x + tw / 2, height / 2);
+        if (look.rot) ctx.rotate((look.rot * Math.PI) / 180);
+        ctx.scale(look.flipH ? -1 : 1, look.flipV ? -1 : 1);
+        // a quarter turn shows the picture standing up inside the tile
+        const side = look.rot % 180 !== 0;
+        const w = side ? height : tw, h = side ? (height * height) / tw : height;
+        ctx.drawImage(strip.img, sx, sy, strip.tileW, strip.tileH, -w / 2, -h / 2, w, h);
+        ctx.restore();
+      }
       ctx.restore();
     }
   });
-  if (!strip) return null;
-  return <canvas ref={ref} className="filmstrip" style={{ width, height, left: left + x0 }} />;
+  if (!ready) return null;
+  return <canvas ref={ref} className="filmstrip" style={{ width, height, left: x0 }} />;
 }
 
 // ---------- clip ----------
@@ -186,9 +220,9 @@ function dragFade(e: React.PointerEvent, clip: Clip, which: 'in' | 'out', zoom: 
 }
 
 function ClipView({
-  clip, track, project, zoom, view, selected, onPointerDown, look = 'half',
+  clip, track, project, zoom, view, selected, onPointerDown, look, names, rh,
 }: {
-  clip: Clip; track: Track; project: Project; zoom: number; view: View; selected: boolean; look?: ClipLook;
+  clip: Clip; track: Track; project: Project; zoom: number; view: View; selected: boolean; look: ClipLook; names: boolean; rh: number;
   onPointerDown: (e: React.PointerEvent, mode: 'move' | 'left' | 'right') => void;
 }) {
   const m = project.media.find((x) => x.id === clip.mediaId);
@@ -199,20 +233,28 @@ function ClipView({
     return [...s];
   }, [clip.keyframes]);
   const def = clip.compound ? project.compounds?.[clip.compound.ref] : undefined;
-  // a compound clip shows the picture and the sound inside it (like Final Cut)
-  const parts = useMemo(() => {
-    if (!clip.compound) return null;
-    const flat = partsOf(project, clip.id).map(({ c, t }) => ({ c, t, m: project.media.find((x) => x.id === c.mediaId) }));
-    const pic = flat.find((x) => x.t.kind === 'video' && x.m?.kind === 'video');
-    const snd = flat.filter((x) => !x.t.muted && !x.c.disabled && x.c.volume > 0.05 && (x.m?.hasAudio || x.m?.kind === 'audio'))
-      .sort((a, b) => b.c.duration - a.c.duration)[0];
-    return { pic, snd };
-  }, [project, clip]);
-  const rh = rowH(track);
-  // clip appearance: wave height under the picture
-  const waveH = look === 'video' ? 12 : look === 'audio' ? Math.max(22, Math.round(rh * 0.65)) : 22;
-  const hasWave = kind === 'video' && !!(m?.hasAudio || parts?.snd);
-  const picH = Math.max(10, rh - (hasWave ? waveH : 0));
+  // what the clip shows; a compound clip shows every picture and sound inside it (like Final Cut)
+  const { pics, sounds } = useMemo<{ pics: Part[]; sounds: Part[] }>(() => {
+    const own = m ? [{ media: m, clip }] : [];
+    if (!clip.compound) return { pics: m?.kind === 'video' && track.kind !== 'audio' ? own : [], sounds: m?.hasAudio || m?.kind === 'audio' ? own : [] };
+    const byId = new Map(project.media.map((x) => [x.id, x]));
+    const pics: Part[] = [], sounds: Part[] = [];
+    for (const { c, t } of partsOf(project, clip.id)) {
+      const media = byId.get(c.mediaId ?? '');
+      if (!media) continue;
+      if (t.kind !== 'audio' && media.kind === 'video') pics.push({ media, clip: c });
+      // a muted row outside still shows its waves; rows muted inside do not sound at all
+      if ((media.hasAudio || media.kind === 'audio') && (track.muted || !t.muted) && (clip.disabled || !c.disabled)) sounds.push({ media, clip: c });
+    }
+    return { pics, sounds };
+  }, [project, clip, track, m]);
+  // clip appearance: how much of the clip the wave under the picture takes
+  const share = { wave: 1, audio: 0.7, half: 0.45, video: 0.2, pic: 0, name: 0 }[look];
+  const inH = rh - 3; // without the border
+  const waveH = kind === 'audio' ? (look === 'name' ? 0 : inH) : share && sounds.length ? Math.max(12, Math.round(inH * share)) : 0;
+  const hasWave = kind === 'video' && waveH > 0;
+  const picH = look === 'name' ? 0 : inH - (hasWave ? waveH : 0);
+  const canFade = (kind === 'audio' ? sounds.length > 0 : hasWave) && waveH > 0 && !track.locked;
   const inner = def ? def.tracks.flatMap((t) => t.clips).map((c) => project.media.find((x) => x.id === c.mediaId)).find((x) => x?.thumb) : undefined;
   const label = clip.gap
     ? '빈 공간'
@@ -234,36 +276,34 @@ function ClipView({
         left: HEAD_W + clip.start * zoom,
         width: Math.max(4, clip.duration * zoom),
         ['--wave-h' as string]: waveH + 'px',
-        backgroundImage: kind === 'video' && m?.thumb && !(m.kind === 'video' && getFilmstrip(m)) ? `url(${m.thumb})` : inner?.thumb ? `url(${inner.thumb})` : undefined,
+        backgroundImage: picH < 8 ? undefined : kind === 'video' && m?.thumb && !(m.kind === 'video' && getFilmstrip(m)) ? `url(${m.thumb})` : inner?.thumb ? `url(${inner.thumb})` : undefined,
       }}
       onPointerDown={(e) => onPointerDown(e, 'move')}
       onDoubleClick={clip.compound ? (e) => { e.stopPropagation(); openCompound(clip.id); } : undefined}
       title={clip.compound ? '묶음 클립: 더블클릭하면 안을 고칠 수 있어요' : undefined}
       data-clip={clip.id}
     >
-      {kind === 'video' && m?.kind === 'video' && <Filmstrip media={m} clip={clip} zoom={zoom} view={view} height={picH} look={lookOf([clip], picH)} />}
-      {kind === 'audio' && m && <Waveform media={m} clip={clip} zoom={zoom} view={view} />}
-      {kind === 'video' && m?.hasAudio && <div className="clip-wave" style={{ height: waveH }}><Waveform media={m} clip={clip} zoom={zoom} view={view} height={waveH - 2} /></div>}
-      {parts?.pic?.m && <Filmstrip media={parts.pic.m} clip={parts.pic.c} zoom={zoom} view={view} left={(parts.pic.c.start - clip.start) * zoom} height={picH} look={lookOf([parts.pic.c, clip], picH)} />}
-      {parts?.snd?.m && <div className="clip-wave" style={{ height: waveH }}><Waveform media={parts.snd.m} clip={parts.snd.c} zoom={zoom} view={view} height={waveH - 2} left={(parts.snd.c.start - clip.start) * zoom} /></div>}
-      <div className="clip-label">
+      {kind === 'video' && pics.length > 0 && picH >= 8 && <Filmstrip parts={pics} clip={clip} zoom={zoom} view={view} height={picH} />}
+      {kind === 'audio' && sounds.length > 0 && waveH > 0 && <Waveform parts={sounds} clip={clip} zoom={zoom} view={view} height={waveH} />}
+      {hasWave && <div className="clip-wave" style={{ height: waveH }}><Waveform parts={sounds} clip={clip} zoom={zoom} view={view} height={waveH - 2} /></div>}
+      {(names || !(kind === 'video' || kind === 'audio')) && <div className="clip-label">
         {kind === 'text' && <Icon name="text" size={12} />}
         {kind === 'effect' && <Icon name="effect" size={12} />}
         <span>{label}</span>
         {Math.abs(clip.speed - 1) > 0.002 && <em className="badge">{clip.speed}x</em>}
         {clip.volume === 0 && (kind === 'video' || kind === 'audio') && m?.hasAudio && <em className="badge"><Icon name="mute" size={10} /></em>}
         {clip.filter.preset && <em className="badge">필터</em>}
-      </div>
+      </div>}
       {clip.fadeIn > 0 && <div className={`fade fade-in ${kind === 'video' ? 'on-wave' : ''}`} style={{ width: clip.fadeIn * zoom }} />}
       {clip.fadeOut > 0 && <div className={`fade fade-out ${kind === 'video' ? 'on-wave' : ''}`} style={{ width: clip.fadeOut * zoom }} />}
-      {((kind === 'audio' && m) || hasWave) && !track.locked && clip.duration * zoom > 40 && (
+      {canFade && clip.duration * zoom > 40 && (
         <>
           <span className={`fade-handle ${kind === 'video' ? 'on-wave' : ''}`} style={{ left: Math.max(7, clip.fadeIn * zoom) }} title="끌어서 소리 페이드 인" onPointerDown={(e) => dragFade(e, clip, 'in', zoom)} />
           <span className={`fade-handle ${kind === 'video' ? 'on-wave' : ''}`} style={{ left: Math.min(clip.duration * zoom - 7, clip.duration * zoom - clip.fadeOut * zoom) }} title="끌어서 소리 페이드 아웃" onPointerDown={(e) => dragFade(e, clip, 'out', zoom)} />
         </>
       )}
-      {((kind === 'audio' && m) || hasWave) && !track.locked && clip.duration * zoom > 24 && (
-        <VolumeLine clip={clip} zoom={zoom} height={kind === 'audio' ? Math.min(40, rh) : waveH} onMove={(e) => onPointerDown(e, 'move')} />
+      {canFade && clip.duration * zoom > 24 && (
+        <VolumeLine clip={clip} zoom={zoom} height={waveH} onMove={(e) => onPointerDown(e, 'move')} />
       )}
       {kfTimes.map((t) => (
         <span key={t} className="kf" style={{ left: t * zoom }} />
@@ -426,9 +466,7 @@ export function Timeline() {
   const zoom = useStore((s) => s.zoom);
   const selectedId = useStore((s) => s.selectedId);
   const multi = useStore((s) => s.multi);
-  const nest = useStore((s) => s.nest);
   const skimOn = useStore((s) => s.skimOn);
-  const rootName = '프로젝트';
   const [menu, setMenu] = useState<{ x: number; y: number; clipId: string | null } | null>(null);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const { update, select, setTime, setZoom, checkpoint, undo, redo, setLeftTab } = useStore.getState();
@@ -439,8 +477,7 @@ export function Timeline() {
   const setSnapOn = useStore((s) => s.setSnap);
   const fitTick = useStore((s) => s.fitTick);
   const tool = useStore((s) => s.tool);
-  const [look, setLook] = useState<ClipLook>(clipLook());
-  useEffect(() => { const on = () => setLook(clipLook()); window.addEventListener('moa-clip-look', on); return () => window.removeEventListener('moa-clip-look', on); }, []);
+  const { look, names } = useClipLook(); // rowH reads the height itself
   const setTool = useStore((s) => s.setTool);
   const [bladeX, setBladeX] = useState<number | null>(null);
   // Option/Alt held: the zoom tool zooms out (cursor shows a minus)
@@ -471,7 +508,8 @@ export function Timeline() {
     checkpoint();
     const y0 = e.clientY, h0 = rowH(track);
     const move = (ev: PointerEvent) => {
-      const h = Math.round(Math.max(24, Math.min(180, h0 + ev.clientY - y0)));
+      const media = track.kind !== 'text' || track.clips.some((c) => c.mediaId || c.compound);
+      const h = Math.round(Math.max(24, Math.min(400, h0 + ev.clientY - y0)) / (media ? clipScale() : 1));
       update((p) => { const t = p.tracks.find((x) => x.id === track.id); if (t) t.height = h; }, false);
     };
     const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
@@ -518,6 +556,12 @@ export function Timeline() {
     const ro = new ResizeObserver(() => { setViewW(el.clientWidth - HEAD_W); setViewH(el.clientHeight); });
     ro.observe(el);
     return () => ro.disconnect();
+  }, []);
+  // ‹ › between a compound clip and its timeline: each comes back scrolled to where it was
+  useEffect(() => {
+    timelineScroll.get = () => scrollRef.current?.scrollLeft ?? 0;
+    timelineScroll.set = (x) => requestAnimationFrame(() => { if (scrollRef.current) scrollRef.current.scrollLeft = Math.max(0, x); });
+    return () => { timelineScroll.get = () => 0; timelineScroll.set = () => {}; };
   }, []);
   // long talking videos have a thousand clips and more: only those near the screen are put on the page
   const [scrollStep, setScrollStep] = useState(0);
@@ -638,6 +682,14 @@ export function Timeline() {
     s.showToast(`클립 ${new Set([...keep, ...ids]).size}개 선택`);
   };
 
+  /** rows above or below the visible part come into view while a clip is dragged to the edge */
+  const edgeScroll = (ev: PointerEvent) => {
+    const el = scrollRef.current!;
+    const b = el.getBoundingClientRect();
+    if (ev.clientY > b.bottom - 24) el.scrollTop += 10;
+    else if (ev.clientY < b.top + RULER_H + 12) el.scrollTop -= 10;
+  };
+
   const onClipDown = (e: React.PointerEvent, clip: Clip, track: Track, mode: 'move' | 'left' | 'right') => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -688,6 +740,7 @@ export function Timeline() {
     /** set while the pointer is over the empty area above the tracks / the "new track" row */
     let toNewTrack = false;
     const move = (ev: PointerEvent) => {
+      if (moved && mode === 'move') edgeScroll(ev);
       const dt = (ev.clientX - x0) / zoom;
       if (!moved && Math.abs(ev.clientX - x0) < 3 && mode === 'move' && Math.abs(ev.movementY) < 3) return;
       if (!moved) {
@@ -719,7 +772,9 @@ export function Timeline() {
         const c = f.clip;
         if (mode === 'move') {
           let ns = Math.max(0, orig.start + dt);
-          if (snapOn) {
+          // a sound taken to another row stays in sync unless it is clearly moved sideways too
+          if (track.kind === 'audio' && (toNewTrack || targetId !== origTrack) && Math.abs(ev.clientX - x0) < SNAP_PX) ns = orig.start;
+          else if (snapOn) {
             const a = snap(ns, pts, thr);
             const b = snap(ns + c.duration, pts, thr) - c.duration;
             const da = a !== ns ? Math.abs(a - ns) : Infinity, db = b !== ns ? Math.abs(b - ns) : Infinity;
@@ -802,6 +857,10 @@ export function Timeline() {
           }
           if (main && origTrack === main.id) closeGaps(main); // clip left the main track
           const c = f.clip;
+          if (mode === 'move' && track.kind === 'audio' && (toNewTrack || f.track.id !== origTrack)) {
+            moveAudioClips(p, [c.id], origTrack, toNewTrack ? null : f.track.id);
+            return;
+          }
           const clash = f.track.clips.some((o) => o !== c && o.start < c.start + c.duration - 1e-4 && o.start + o.duration > c.start + 1e-4);
           if (clash && mode === 'move') {
             // overlapping another clip: stack it on a free layer of the same kind instead of pushing clips away
@@ -884,22 +943,35 @@ export function Timeline() {
 
   /** moves several selected clips together (each stays on its own track) */
   const moveGroup = (e: React.PointerEvent, leadId: string, others: string[]) => {
-    const x0 = e.clientX;
+    const x0 = e.clientX, y0 = e.clientY;
     const p0 = useStore.getState().project!;
     const ids = [leadId, ...others];
     const starts = new Map(ids.map((id) => [id, findClip(p0, id)?.clip.start ?? 0]));
     const minStart = Math.min(...starts.values());
     let moved = false;
+    // pieces of one sound row can be taken to another row together
+    const from = findClip(p0, leadId)!.track;
+    const rowMove = from.kind === 'audio' && !from.locked && ids.every((id) => findClip(p0, id)?.track === from);
+    let row: string | 'new' | null = null;
     const move = (ev: PointerEvent) => {
-      if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+      if (!moved && Math.abs(ev.clientX - x0) < 3 && !(rowMove && Math.abs(ev.clientY - y0) >= 4)) return;
       if (!moved) { checkpoint(); moved = true; }
-      const dt = Math.max(-minStart, (ev.clientX - x0) / zoom);
+      edgeScroll(ev);
+      if (rowMove) {
+        const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-track],[data-newtrack]') as HTMLElement | null;
+        const t = p0.tracks.find((x) => x.id === el?.dataset.track);
+        row = el?.dataset.newtrack === 'audio' ? 'new' : t && t !== from && t.kind === 'audio' && !t.locked ? t.id : null;
+        setDropRow(row);
+      }
+      const dt = row && Math.abs(ev.clientX - x0) < SNAP_PX ? 0 : Math.max(-minStart, (ev.clientX - x0) / zoom);
       update((p) => { for (const id of ids) { const f = findClip(p, id); if (f && !f.track.locked) f.clip.start = starts.get(id)! + dt; } }, false);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      setDropRow(null);
       if (!moved) { select(leadId); return; }
+      if (row) { update((p) => moveAudioClips(p, ids, from.id, row === 'new' ? null : row), false); return; }
       const before = useStore.getState().past.at(-1);
       if (tool === 'position' && before) { update((p) => positionPlace(before, p, ids.filter((id) => !findClip(p, id)?.track.locked), true), false); return; }
       update((p) => {
@@ -1017,14 +1089,37 @@ export function Timeline() {
     }
   };
 
-  const onWheel = (e: React.WheelEvent) => {
-    if (!(e.ctrlKey || e.metaKey)) return;
+  /** ⌘ (or a pinch) + scroll: longer / shorter in time. ⌥ + scroll: taller / lower clips, waves and pictures */
+  const onWheel = (e: WheelEvent) => {
     const el = scrollRef.current!;
+    if (e.altKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      const d = e.deltaY || e.deltaX;
+      const next = Math.min(MAX_CLIP_SCALE, Math.max(MIN_CLIP_SCALE, clipScale() * Math.exp(-Math.max(-60, Math.min(60, d)) * 0.0025)));
+      // the row under the mouse stays under it
+      const rowEl = (e.target as HTMLElement).closest?.('.tl-row') as HTMLElement | null;
+      const r0 = rowEl?.getBoundingClientRect();
+      const part = r0 ? (e.clientY - r0.top) / r0.height : 0;
+      setClipScale(next);
+      if (rowEl) requestAnimationFrame(() => { const r1 = rowEl.getBoundingClientRect(); el.scrollTop += r1.top + part * r1.height - e.clientY; });
+      return;
+    }
+    if (!(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
     const t = timeAt(e.clientX);
     const nz = Math.min(600, Math.max(4, zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
     setZoom(nz);
     requestAnimationFrame(() => { el.scrollLeft = t * nz - (e.clientX - el.getBoundingClientRect().left - HEAD_W); });
   };
+  // added by hand: React's own wheel events can't stop the timeline from scrolling at the same time
+  const wheelRef = useRef(onWheel);
+  wheelRef.current = onWheel;
+  useEffect(() => {
+    const el = scrollRef.current!;
+    const on = (e: WheelEvent) => wheelRef.current(e);
+    el.addEventListener('wheel', on, { passive: false });
+    return () => el.removeEventListener('wheel', on);
+  }, []);
 
   const sel = findClip(project, selectedId);
   const selMedia = sel?.clip.mediaId ? project.media.find((m) => m.id === sel.clip.mediaId) : undefined;
@@ -1083,14 +1178,7 @@ export function Timeline() {
 
   return (
     <div className="timeline">
-      {nest.length > 0 && (
-        <div className="tl-path">
-          <button className="tool-btn" title="묶음 밖으로 (⌘[)" onClick={closeCompound}>← 돌아가기</button>
-          <span>{rootName}</span>
-          {nest.map((n, i) => <span key={i}> › <b>{n}</b></span>)}
-          <small className="muted">묶음 클립 안을 고치는 중이에요. 돌아가면 바뀐 내용이 묶음에 들어가요.</small>
-        </div>
-      )}
+      <TimelineNav />
       <div className="tl-toolbar">
         <button className="icon-btn" title="실행 취소 (Ctrl+Z)" disabled={!past} onClick={undo}><Icon name="undo" /></button>
         <button className="icon-btn" title="다시 실행 (Ctrl+Shift+Z)" disabled={!future} onClick={redo}><Icon name="redo" /></button>
@@ -1120,11 +1208,7 @@ export function Timeline() {
           </>
         )}
         <span className="grow" />
-        <select className="clip-look" title="클립 모양: 영상을 크게 볼지, 소리 파형을 크게 볼지" value={look} onChange={(e) => setClipLook(e.target.value as ClipLook)}>
-          <option value="video">영상 크게</option>
-          <option value="half">반반</option>
-          <option value="audio">소리 파형 크게</option>
-        </select>
+        <ClipLookButton />
         <button className={`icon-btn ${skimOn ? 'on' : ''}`} title="훑어보기 (S): 마우스를 클립 위로 움직이면 그 장면이 바로 보여요" onClick={() => useStore.getState().setSkimOn(!skimOn)}><Icon name="skim" /></button>
         <button className={`icon-btn ${snapOn ? 'on' : ''}`} title="자석 (N)" onClick={() => setSnapOn(!snapOn)}><Icon name="magnet" /></button>
         <button className="icon-btn" title="축소 (Ctrl/⌘ -)" onClick={() => setZoom(zoom / 1.4)}><Icon name="zoomOut" /></button>
@@ -1135,7 +1219,6 @@ export function Timeline() {
       <div
         className={`tl-scroll tool-${tool} ${altDown ? 'alt-down' : ''}`}
         ref={scrollRef}
-        onWheel={onWheel}
         onContextMenu={(e) => {
           e.preventDefault();
           if ((e.target as HTMLElement).closest('.track-head,.ruler')) return;
@@ -1211,7 +1294,7 @@ export function Timeline() {
                 <span className="track-resize" title="끌어서 트랙 높이 조절 (두 번 누르면 원래대로)" onPointerDown={(e) => onResizeDown(e, track)} onDoubleClick={() => update((p) => { const t = p.tracks.find((x) => x.id === track.id); if (t) t.height = undefined; })} />
               </div>
               {track.clips.filter(onScreen).map((c) => (
-                <ClipView key={c.id} look={look} clip={c} track={track} project={project} zoom={zoom} view={view} selected={c.id === selectedId || multi.includes(c.id)} onPointerDown={(e, mode) => onClipDown(e, c, track, mode)} />
+                <ClipView key={c.id} look={look} names={names} rh={rowH(track)} clip={c} track={track} project={project} zoom={zoom} view={view} selected={c.id === selectedId || multi.includes(c.id)} onPointerDown={(e, mode) => onClipDown(e, c, track, mode)} />
               ))}
               {track.kind === 'video' &&
                 track.clips.filter(onScreen).map((c) =>

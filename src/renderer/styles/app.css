@@ -293,7 +293,7 @@ body.num-dragging, body.num-dragging * { cursor: ew-resize !important; user-sele
 }
 .clip-label span { overflow: hidden; text-overflow: ellipsis; }
 .badge { background: rgba(0, 0, 0, 0.55); border-radius: 4px; padding: 0 4px; font-style: normal; font-size: 10px; display: inline-flex; align-items: center; }
-.wave { position: absolute; left: 0; bottom: 0; height: 40px; pointer-events: none; }
+.wave { position: absolute; left: 0; bottom: 0; pointer-events: none; }
 .fade { position: absolute; top: 0; bottom: 0; pointer-events: none; }
 .fade-in { left: 0; background: linear-gradient(to bottom right, rgba(0, 0, 0, 0.45) 50%, transparent 50%); }
 .fade-out { right: 0; background: linear-gradient(to bottom left, rgba(0, 0, 0, 0.45) 50%, transparent 50%); }
@@ -423,9 +423,9 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .tl-row.track-dragging { opacity: .55; }
 .tl-row.track-over { box-shadow: inset 0 0 0 2px var(--accent); }
 /* sound fade handles (drag the dot) */
-.fade.on-wave { top: auto; height: 22px; }
+.fade.on-wave { top: auto; height: var(--wave-h, 22px); }
 .fade-handle { position: absolute; top: 3px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: #fff; border: 2px solid #1c7ed6; box-shadow: 0 0 0 1px rgba(0,0,0,.5); cursor: ew-resize; z-index: 3; opacity: 0; transition: opacity .12s; }
-.fade-handle.on-wave { top: auto; bottom: 14px; }
+.fade-handle.on-wave { top: auto; bottom: calc(var(--wave-h, 22px) - 9px); }
 .clip:hover .fade-handle, .clip.selected .fade-handle { opacity: 1; }
 .cursor-kick { position: absolute; left: 0; right: 0; top: 0; z-index: 50; background: transparent; }
 /* track drag: a see-through copy follows the pointer, the target row is outlined */
@@ -551,9 +551,24 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 /* compound clips */
 .clip.clip-compound { outline: 2px solid rgba(255,255,255,.35); outline-offset: -2px; background-color: #3d4a7a; }
 .clip.clip-compound .clip-label span { font-weight: 700; }
-.tl-path { display: flex; align-items: center; gap: 6px; padding: 4px 10px; background: rgba(140,110,255,.18); border-bottom: 1px solid var(--line, #333); font-size: 12.5px; }
-.tl-path small { margin-left: 10px; }
-.tl-toolbar select.clip-look { font-size: 12px; padding: 2px 4px; margin-right: 6px; background: var(--panel2, #222); color: inherit; border: 1px solid rgba(255,255,255,.15); border-radius: 5px; }
+/* ‹ name time › over the timeline: out of a compound clip and back in */
+.tl-nav { display: flex; align-items: center; justify-content: center; gap: 14px; height: 28px; flex-shrink: 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.tl-nav.tl-path { background: rgba(140,110,255,.18); }
+.tl-nav button { background: transparent; border-color: transparent; width: 30px; height: 24px; padding: 0; display: grid; place-items: center; color: var(--text); }
+.tl-nav button:hover:not(:disabled) { background: var(--panel-3); }
+.tl-nav button:disabled { opacity: .25; }
+.tl-nav b { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-nav span { color: var(--muted); font-variant-numeric: tabular-nums; }
+/* clip appearance window */
+.look-box { position: relative; }
+.look-pop { position: absolute; top: 34px; right: 0; z-index: 50; width: 300px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; box-shadow: 0 12px 40px rgba(0,0,0,.5); font-size: 12px; }
+.look-slide { display: flex; align-items: center; gap: 8px; }
+.look-slide > span { width: 60px; color: var(--muted); }
+.look-slide input { flex: 1; min-width: 0; }
+.look-modes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin: 12px 0; }
+.look-modes button { background: transparent; padding: 5px 0; display: grid; place-items: center; color: var(--muted); }
+.look-modes button.on { color: var(--accent); background: var(--panel-3); }
+.look-pop .hint { margin: 8px 0 0; }
 
 /* preview grid (눈금) and centre guides */
 .pv-grid, .pv-guides { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
