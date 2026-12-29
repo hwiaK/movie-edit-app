@@ -1,5 +1,5 @@
 import { addMarkerAtPlayhead } from '../lib/beats';
-import { breakApart, closeAllCompounds, closeCompound, makeCompound } from '../lib/compound';
+import { breakApart, closeAllCompounds, closeCompound, makeCompound, nextCompound, reopenCompound } from '../lib/compound';
 import React, { useEffect, useState } from 'react';
 import { useStore } from '../model/store';
 import { LeftPanel } from './LeftPanel';
@@ -63,6 +63,7 @@ export function Editor() {
       if (cmd && !opt) {
         if (code === 'KeyG' && shift) { stop(); breakApart(); }
         else if (code === 'BracketLeft' && s.nest.length) { stop(); closeCompound(); }
+        else if (code === 'BracketRight' && nextCompound()) { stop(); reopenCompound(); }
         else if (code === 'KeyB' && shift) { stop(); s.atSkim(bladeAll); }
         else if (code === 'KeyB') { stop(); s.atSkim(splitAtPlayhead); }
         else if (code === 'KeyD') { stop(); duplicateSelected(); }

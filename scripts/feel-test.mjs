@@ -81,7 +81,8 @@ await win.keyboard.press('KeyS');
 // ---------- volume line ----------
 await setup(); s = await S();
 b = await boxOf(s.main[0].id);
-const lineY = b.y + b.height - 11;
+const volY = async (id) => { const v = await win.locator(`.clip[data-clip="${id}"] .vol-area`).boundingBox(); return v.y + v.height / 2; };
+const lineY = await volY(s.main[0].id);
 await drag(b.x + b.width / 2, lineY, 0, 25);
 s = await S();
 ok('dragging the line down lowers the volume', near(s.main[0].vol, 0.5, 0.05) && near(s.main[0].s, 0), `vol ${s.main[0].vol}`);
@@ -95,7 +96,7 @@ ok('sideways drag on the line moves the clip', s.main[0].in === 2 && s.main.ever
 // ⌥-click adds points, dragging a point
 await setup(); s = await S(); b = await boxOf(s.main[0].id);
 await win.keyboard.down('Alt');
-for (const f of [0.25, 0.75]) { await win.mouse.click(b.x + b.width * f, b.y + b.height - 11); await win.waitForTimeout(80); }
+for (const f of [0.25, 0.75]) { await win.mouse.click(b.x + b.width * f, await volY(s.main[0].id)); await win.waitForTimeout(80); }
 await win.keyboard.up('Alt');
 s = await S();
 ok('⌥-click adds points', s.main[0].keys?.length === 2, JSON.stringify(s.main[0].keys));
@@ -113,7 +114,7 @@ ok('double-click removes a point', (await S()).main[0].keys?.length === 1, JSON.
 // a range: only that part changes; exported loudness follows
 await setup(); s = await S(); b = await boxOf(s.main[1].id);
 await win.evaluate(() => window.__moa.store.getState().setRange({ a: 2.5, b: 3.5 }));
-await drag(b.x + b.width / 2, b.y + b.height - 11, 0, 40);
+await drag(b.x + b.width / 2, await volY(s.main[0].id), 0, 40);
 s = await S();
 ok('range + drag makes four points', s.main[1].keys?.length === 4 && near(at(s.main[1], 1), 0.2, 0.05) && near(at(s.main[1], 0.2), 1), JSON.stringify(s.main[1].keys));
 const exp = (out) => win.evaluate(async (out) => { const p = window.__moa.store.getState().project; await window.__moaExport(p, { outPath: out, width: 320, height: 180, fps: 30, quality: 'low' }, () => {}).promise; }, out);
