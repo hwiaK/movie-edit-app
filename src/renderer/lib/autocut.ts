@@ -152,6 +152,46 @@ export function soundFor(p: Project, c: Clip): { clip: Clip; media: Media; track
 }
 
 /**
+ * where the other recordings inside a compound clip (a guitar line beside the voice, the camera's sound where nothing
+ * was recorded) can be heard, in timeline seconds: a pause in the talking is no pause while something is played.
+ * Like the auto-edit tool's "both", with its -55 dB line for instruments.
+ */
+export async function otherSounds(p: Project, c: Clip, main: Clip, strength: CutStrength): Promise<[number, number][]> {
+  if (!c.compound) return [];
+  const st = CUT_STRENGTHS.find((x) => x.id === strength)!;
+  const out: [number, number][] = [];
+  for (const t of flatten(p).tracks) {
+    if (t.muted) continue;
+    for (const o of t.clips) {
+      const m = mediaOf(p, o);
+      if (o.id === main.id || !o.id.startsWith(c.id + SEP) || !m || o.disabled || o.volume <= 0.05 || !(m.hasAudio || m.kind === 'audio') || o.reversedPath || o.curve) continue;
+      // the camera's own sound next to a recording of the same thing says nothing new
+      if (t.kind === 'video' && main.start < o.start + o.duration && main.start + main.duration > o.start) continue;
+      const db = await window.moa.levels(o.voice?.file || m.playPath || m.path);
+      const a = Math.max(0, Math.floor(o.in / HOP)), b = Math.min(db.length, Math.ceil((o.in + o.duration * o.speed) / HOP));
+      const { loud, floor } = levelsOf(db, a, b);
+      if (b - a < n(0.2) || loud < -45) continue; // nothing but hiss
+      const thr = Math.max(-55, Math.min(floor + 6, loud - 25));
+      const mask: boolean[] = [];
+      for (let i = a; i < b; i++) mask.push(db[i] > thr);
+      for (const [s, e] of closeRuns(runs(mask), n(0.25))) {
+        if (e - s < n(MIN_BLIP)) continue;
+        const at = (f: number) => Math.min(o.start + o.duration, Math.max(o.start, o.start + ((f + a) * HOP - o.in) / o.speed));
+        out.push([at(s) - st.padBefore, at(e) + st.padAfter]);
+      }
+    }
+  }
+  return out;
+}
+
+/** takes the ranges `keep` out of the ranges `gaps` */
+export function without(gaps: [number, number][], keep: [number, number][]): [number, number][] {
+  let out = gaps;
+  for (const [a, b] of keep) out = out.flatMap(([s, e]) => (b <= s || a >= e ? [[s, e]] : [[s, a], [b, e]].filter(([x, y]) => y - x > 1e-6)) as [number, number][]);
+  return out;
+}
+
+/**
  * removes the timeline range [a, b) from every track and pulls everything after it left (ripple delete).
  * Video/audio clips are split so their sound stays in sync; titles, captions and stickers are shortened or moved.
  */
@@ -268,7 +308,7 @@ export async function cutPauses(strength: CutStrength, onlySelected: boolean) {
       const cs = c.start, ce = c.start + c.duration;
       if (mine.length && Math.abs(mine[mine.length - 1][1] - t1) < 1e-6 && ce - t1 < 0.3) mine[mine.length - 1][1] = ce;
       if (mine.length && Math.abs(mine[0][0] - t0) < 1e-6 && t0 - cs < 0.3) mine[0][0] = cs;
-      gapsAll.push(...mine);
+      gapsAll.push(...without(mine, await otherSounds(p0, c, sc, strength)));
       edges.add(t0).add(t1).add(cs).add(ce);
     }
   } catch (e) {

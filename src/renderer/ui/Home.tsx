@@ -5,6 +5,7 @@ import { Project } from '../model/types';
 import { TemplateGallery } from './TemplatePanels';
 import { Icon, Logo } from './icons';
 import { openProjectFile } from '../lib/projectFile';
+import { startFromFolder } from '../lib/folderSync';
 
 interface ProjectInfo { id: string; name: string; updatedAt: number; thumbnail: string | null; aspect: number }
 
@@ -54,6 +55,7 @@ export function Home() {
               </div>
               <div className="new-actions">
                 <button className="big-create" onClick={create}><Icon name="plus" size={28} /> 새 프로젝트</button>
+                <button className="ghost folder-start-btn" onClick={() => startFromFolder()} title="영상과 따로 녹음한 소리가 든 폴더를 고르면, 소리를 듣고 영상에 맞춰 줘요. 화면 크기는 첫 영상을 따라가요"><Icon name="audio" /> 폴더로 시작 (소리·영상 싱크 맞추기)</button>
                 <button className="ghost" onClick={() => setTab('templates')}><Icon name="template" /> 템플릿으로 빠르게 만들기</button>
                 <button className="ghost open-file-btn" onClick={() => openProjectFile()} title="저장해 둔 .moa 파일이나 보관함 폴더 안의 .moa를 열어요 (⌘O)"><Icon name="folder" /> 프로젝트 파일 열기…</button>
               </div>

@@ -8,6 +8,7 @@ import { Inspector } from './Inspector';
 import { Timeline } from './Timeline';
 import { ExportDialog } from './ExportDialog';
 import { AttrPasteDialog } from './AttrPasteDialog';
+import { SyncDialog } from './SyncDialog';
 import { Icon, Logo } from './icons';
 import {
   addTitle, applyTransition, bladeAll, changeVolumeDb, deleteLeaveGap, deleteRange, deleteSelected, markClip, markIn, markOut, duplicateSelected, editSelectedMedia, freezeFrame,
@@ -201,6 +202,7 @@ export function Editor() {
       <div className="tl-wrap" style={{ height: tlHeight }}><Timeline /></div>
       {exporting && <ExportDialog onClose={() => setExporting(false)} />}
       <AttrPasteDialog />
+      <SyncDialog />
     </div>
   );
 }

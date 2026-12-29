@@ -8,6 +8,7 @@ import {
 import { baseName, kindFromPath, uid } from './util';
 import { usedBy } from '../model/compound';
 import { importFiles } from './mediaImport';
+import { syncFolder } from './folderSync';
 import { aiSpeak, isAiVoice } from './aiVoice';
 import { propValue } from '../render/compositor';
 import { captureClip } from '../ui/Preview';
@@ -15,8 +16,14 @@ import { captureClip } from '../ui/Preview';
 const S = () => useStore.getState();
 
 export async function importMedia(paths?: string[]) {
-  const picked = paths ?? (await window.moa.openMedia());
+  let picked = paths ?? (await window.moa.openMedia());
   if (!picked.length) return [];
+  if (paths) {
+    // a dropped folder: its sound recordings are lined up with its videos
+    const x = await window.moa.expandPaths(paths);
+    if (x.folder) { await syncFolder(x); return []; }
+    picked = x.files;
+  }
   // subtitle files (.srt/.vtt) become caption clips instead of media, like Final Cut
   const subs = picked.filter((f) => /\.(srt|vtt)$/i.test(f));
   for (const f of subs) {

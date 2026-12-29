@@ -19,6 +19,18 @@ function loadVideo(src: string): Promise<HTMLVideoElement | null> {
   });
 }
 
+function canPlaySound(src: string) {
+  return new Promise<boolean>((resolve) => {
+    const a = new Audio();
+    const done = (ok: boolean) => { clearTimeout(timer); a.onloadeddata = a.onerror = null; a.removeAttribute('src'); resolve(ok); };
+    const timer = setTimeout(() => done(true), 8000); // slow disk: leave the file as it is
+    a.preload = 'auto';
+    a.onloadeddata = () => done(true);
+    a.onerror = () => done(false);
+    a.src = src;
+  });
+}
+
 function seek(v: HTMLVideoElement, t: number) {
   return new Promise<void>((res) => {
     const timer = setTimeout(res, 3000);
@@ -99,8 +111,9 @@ export async function importFiles(paths: string[]): Promise<Media[]> {
           media.thumb = await videoThumb(media.playPath, Math.min(1, media.duration / 3));
         }
       }
+      if (kind === 'audio' && !(await canPlaySound(mediaUrl(path)))) media.playPath = await window.moa.audioCopy(path);
       if (media.kind === 'audio' && (!media.duration || !isFinite(media.duration))) {
-        const a = new Audio(mediaUrl(path));
+        const a = new Audio(mediaUrl(media.playPath));
         await new Promise((r) => { a.onloadedmetadata = r; a.onerror = r; });
         if (isFinite(a.duration)) media.duration = a.duration;
       }

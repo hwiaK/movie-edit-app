@@ -29,7 +29,7 @@ export function baseName(p: string) {
 }
 
 export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'heic', 'heif'];
-export const AUDIO_EXT = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus'];
+export const AUDIO_EXT = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus', 'aif', 'aiff', 'caf'];
 export function kindFromPath(p: string): 'video' | 'audio' | 'image' {
   const ext = p.split('.').pop()?.toLowerCase() ?? '';
   if (IMAGE_EXT.includes(ext)) return 'image';

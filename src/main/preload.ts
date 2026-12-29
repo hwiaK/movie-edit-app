@@ -2,6 +2,15 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 const api = {
   openMedia: (): Promise<string[]> => ipcRenderer.invoke('dialog:openMedia'),
+  pickFolder: (): Promise<{ folder: string; files: string[] } | null> => ipcRenderer.invoke('media:pickFolder'),
+  expandPaths: (paths: string[]): Promise<{ folder: string; files: string[] }> => ipcRenderer.invoke('media:expand', paths),
+  matchSound: (videos: string[], audios: string[]): Promise<{ video: number; audio: number; offset: number; speed: number; sure: number; ok: boolean; drift: number }[]> => ipcRenderer.invoke('media:matchSound', videos, audios),
+  onMatchProgress: (cb: (p: number) => void) => {
+    const fn = (_: unknown, p: number) => cb(p);
+    ipcRenderer.on('media:matchProgress', fn);
+    return () => { ipcRenderer.removeListener('media:matchProgress', fn); };
+  },
+  audioCopy: (file: string): Promise<string> => ipcRenderer.invoke('media:audioCopy', file),
   probe: (file: string) => ipcRenderer.invoke('media:probe', file),
   makeProxy: (file: string): Promise<string> => ipcRenderer.invoke('media:proxy', file),
   makeReverse: (file: string, inT: number, outT: number): Promise<string> => ipcRenderer.invoke('media:reverse', file, inT, outT),

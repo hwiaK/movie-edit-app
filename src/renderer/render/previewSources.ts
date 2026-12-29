@@ -55,6 +55,8 @@ export class PreviewSources implements SourceProvider {
   private videos = new Map<string, HTMLVideoElement>();
   /** for tests: every media element currently playing or ready */
   elements(): HTMLMediaElement[] { return [...this.videos.values(), ...this.audios.values()]; }
+  /** players that are being brought back on time */
+  private catching = new WeakSet<HTMLMediaElement>();
   private hasFrame = new WeakSet<HTMLMediaElement>();
   private audios = new Map<string, HTMLAudioElement>();
   readonly images = new ImageCache();
@@ -195,18 +197,29 @@ export class PreviewSources implements SourceProvider {
           const level = active && withSound ? this.volumeAt(c, track, Math.min(t, c.start + c.duration - 0.001)) : 0;
           this.setLevel(el, level);
           el.muted = !active || !withSound || c === prev || level === 0;
-          el.playbackRate = Math.min(16, Math.max(0.0625, c.speed * rate));
+          let speed = c.speed * rate;
           if (playing && active) {
             if (el.paused) {
               el.currentTime = st;
               el.play().catch(() => {});
-            } else if (Math.abs(el.currentTime - st) > 0.25 * rate) {
-              el.currentTime = st;
+              this.catching.delete(el);
+            } else {
+              const late = (st - el.currentTime) / rate;
+              if (Math.abs(late) > 0.25) { el.currentTime = st; this.catching.delete(el); }
+              else if (!el.seeking) {
+                // a player that woke up late runs a little faster until it is back on time: a separate
+                // recording must stay on the lips (more than 0.04 s off starts it, less than 0.01 s ends it)
+                if (Math.abs(late) > 0.04) this.catching.add(el);
+                else if (Math.abs(late) < 0.01) this.catching.delete(el);
+                if (this.catching.has(el)) speed *= 1 + Math.max(-0.06, Math.min(0.06, late * 1.5));
+              }
             }
           } else {
             if (!el.paused) el.pause();
             if (el.readyState >= 1 && Math.abs(el.currentTime - st) > 0.5 / project.fps && !el.seeking) el.currentTime = st;
           }
+          speed = Math.min(16, Math.max(0.0625, speed));
+          if (el.playbackRate !== speed) el.playbackRate = speed;
         };
         let el = map.get(c.id) as HTMLMediaElement | undefined;
         if (el && !isVideo && el.dataset.file !== soundFile) { this.release(map, c.id); el = undefined; }
