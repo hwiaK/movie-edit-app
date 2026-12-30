@@ -154,7 +154,11 @@ export function keptRanges(db: Float32Array, a: number, b: number, strength: Cut
     const mask: boolean[] = [];
     for (let i = a; i < b; i++) mask.push(db[i] < speech - 13);
     const cuts: [number, number][] = [];
-    for (const [s, e] of closeRuns(runs(mask), n(0.06))) {
+    for (const [s0, e] of closeRuns(runs(mask), n(0.06))) {
+      // a short sound right behind the talking is the word's own ending ("…ks", a soft "…다"): the pause starts after it
+      let s = s0, till = s0;
+      for (let i = s0; i < Math.min(e, s0 + n(0.4)) && i - till <= n(0.08); i++) if (db[i + a] > thr) till = i + 1;
+      if (till - s0 < n(0.3)) s = till;
       let air = 0;
       if (hiss) for (let i = s; i < e; i++) if (hiss[i + a] && db[i + a] > floor + 4) air++;
       const cut: [number, number] | null =
