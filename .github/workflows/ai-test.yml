@@ -77,8 +77,80 @@ jobs:
           git commit -qm "Voice lab results"
           git push
 
+  # one-off trial: outside code runs here with read-only access; only trendlab-save may write, and only to lab/out3
+  trendlab:
+    if: ${{ inputs.only == 'trendlab' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Engine
+        run: |
+          mkdir -p /tmp/out /tmp/bin /tmp/m
+          git clone --recurse-submodules https://github.com/ServeurpersoCom/qwentts.cpp /tmp/q
+          cd /tmp/q
+          git checkout -q f7e9ad5 && git submodule update --init --recursive
+          (git log -3 --format='%H %ci %an %s'; git submodule status; cat .gitmodules; ls; cat buildcpu.sh; head -30 LICENSE) > /tmp/out/engine${{ matrix.shard }}.txt || true
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release -j4
+          B=$(find $PWD/build -name qwen-tts -type f -perm -u+x | head -1)
+          test -n "$B"
+          ln -s "$(dirname "$B")"/* /tmp/bin/
+          (/tmp/bin/qwen-tts --help; /tmp/bin/qwen-codec --help) >> /tmp/out/engine${{ matrix.shard }}.txt 2>&1 || true
+          cd /tmp/m
+          R=968442208ea86f312b6b67ac8ef0c1b551967e35
+          for f in qwen-talker-1.7b-voicedesign-Q8_0 qwen-talker-1.7b-customvoice-Q8_0 qwen-tokenizer-12hz-Q8_0; do
+            curl -sSfL --retry 5 -o $f.gguf https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/$R/$f.gguf \
+              || curl -sSfL --retry 5 -o $f.gguf https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/main/$f.gguf
+          done
+          ls -l
+      - run: python3 lab/trend.py ${{ matrix.shard }} 5 /tmp/bin /tmp/m /tmp/out
+      - name: Measure
+        continue-on-error: true
+        run: |
+          pip install -q faster-whisper librosa
+          python3 lab/measure.py /tmp/out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trendlab-${{ matrix.shard }}
+          path: /tmp/out
+
+  trendlab-save:
+    needs: trendlab
+    if: ${{ always() && inputs.only == 'trendlab' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: trendlab-*
+          merge-multiple: true
+          path: /tmp/out
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg >/dev/null
+          mkdir -p lab/out3
+          cp /tmp/out/*.json /tmp/out/*.txt lab/out3/ || true
+          for f in /tmp/out/*.wav; do ffmpeg -v error -y -i "$f" -c:a flac "lab/out3/$(basename "$f" .wav).flac" || true; done
+          git config user.name trendlab
+          git config user.email trendlab@users.noreply.github.com
+          git add lab/out3
+          git commit -qm "Voice lab results"
+          git pull -q --rebase
+          git push
+
   autoedit:
-    if: ${{ inputs.only != 'voicelab' }}
+    if: ${{ inputs.only != 'voicelab' && inputs.only != 'trendlab' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:

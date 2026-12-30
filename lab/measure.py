@@ -19,7 +19,7 @@ for f in sorted(glob.glob(d + "/log*.json")):
         if r.get("code") or not os.path.exists(w): continue
         y, sr = librosa.load(w, sr=16000)
         h = "".join(s.text for s in W.transcribe(y, language="ko", beam_size=5)[0])
-        f0 = librosa.pyin(y, fmin=60, fmax=600, sr=sr)[0]; f0 = f0[~np.isnan(f0)]
+        f0 = librosa.pyin(y, fmin=60, fmax=600, sr=sr)[0]; r["voiced"] = round(float(np.mean(~np.isnan(f0))), 2); f0 = f0[~np.isnan(f0)]
         r.update(heard=h.strip(), cer=round(cer(r["text"], h), 3), cps=round(len(norm(r["text"])) / max(.1, r["sec"]), 2))
         if len(f0): r.update(f0=round(float(np.median(f0))), f0_move=round(float(np.std(12 * np.log2(f0 / np.median(f0)))), 2))
         print(r, flush=True)
