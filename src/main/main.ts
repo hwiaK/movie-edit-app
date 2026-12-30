@@ -13,6 +13,7 @@ import { checkForUpdate, installUpdate, UpdateInfo } from './updater';
 import { aiAsk, aiModels, aiOpen, aiSetGeminiKey, aiStatus } from './ai';
 import { cancelSignIn, signIn as chatgptSignIn, signOut as chatgptSignOut } from './chatgpt';
 import { keyStatus as claudeKeyStatus, pickShorts, setKey as claudeSetKey, ShortsAsk } from './claude';
+import { HISS_N, isHiss } from './hiss';
 
 // ffmpeg binary that ships with the app. When packaged, it lives outside the asar archive.
 function ffmpegPath(): string {
@@ -690,15 +691,17 @@ function registerIpc() {
   ipcMain.handle('ai:chatgptCancel', () => cancelSignIn());
   ipcMain.handle('ai:chatgptSignOut', () => chatgptSignOut());
   ipcMain.handle('claude:pickShorts', (_e, ask: ShortsAsk) => pickShorts(ask));
-  ipcMain.handle('media:levels', async (_e, file: string) => {
+  // and, from the same reading, which of those pieces are only air (breaths)
+  const listenTo = async (file: string, what: 'levels' | 'hiss') => {
     const st = await fsp.stat(file);
-    const cacheFile = path.join(dirs.cache(), `levels-${hashKey(file, st.size, st.mtimeMs)}.bin`);
+    const cache = (k: string) => path.join(dirs.cache(), `${k}-${hashKey(file, st.size, st.mtimeMs)}.bin`);
+    const cacheFile = cache(what);
     if (fs.existsSync(cacheFile)) {
       const b = await fsp.readFile(cacheFile);
-      return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+      return what === 'hiss' ? new Uint8Array(b) : new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
     }
-    const RATE = 16000, HOPN = 320; // 20 ms
-    const out: number[] = [];
+    const RATE = 16000, HOPN = HISS_N; // 20 ms
+    const out: number[] = [], air: number[] = [], piece = new Float32Array(HOPN);
     let carry: Buffer = Buffer.alloc(0);
     let sum = 0, n = 0;
     await new Promise<void>((resolve, reject) => {
@@ -709,7 +712,8 @@ function registerIpc() {
         for (let i = 0; i < usable; i += 2) {
           const v = buf.readInt16LE(i) / 32768;
           sum += v * v;
-          if (++n === HOPN) { out.push(20 * Math.log10(Math.sqrt(sum / HOPN) + 1e-7)); sum = 0; n = 0; }
+          piece[n] = v;
+          if (++n === HOPN) { air.push(isHiss(piece) ? 1 : 0); out.push(20 * Math.log10(Math.sqrt(sum / HOPN) + 1e-7)); sum = 0; n = 0; }
         }
         carry = buf.subarray(usable);
       });
@@ -719,9 +723,13 @@ function registerIpc() {
     });
     const db = new Float32Array(out.length);
     for (let i = 0; i < out.length; i++) db[i] = Math.max(out[i], out[i - 1] ?? -200, out[i + 1] ?? -200);
-    await fsp.writeFile(cacheFile, Buffer.from(db.buffer)).catch(() => {});
-    return db;
-  });
+    const hiss = Uint8Array.from(air);
+    await fsp.writeFile(cache('levels'), Buffer.from(db.buffer)).catch(() => {});
+    await fsp.writeFile(cache('hiss'), hiss).catch(() => {});
+    return what === 'hiss' ? hiss : db;
+  };
+  ipcMain.handle('media:levels', (_e, file: string) => listenTo(file, 'levels'));
+  ipcMain.handle('media:hiss', (_e, file: string) => listenTo(file, 'hiss'));
 
   ipcMain.handle('media:peaks', async (_e, file: string) => {
     const st = await fsp.stat(file);

@@ -68,7 +68,9 @@ export function levelsOf(db: Float32Array, a: number, b: number) {
   }
   // pauses made silent by a noise gate: what is left is nearly all talking, and its quiet word endings are not noise
   if (v.length < (b - a) * 0.95) floor = Math.min(floor, loud - 35);
-  const thr = Math.min(loud - 12, Math.max(floor + 6, floor + (loud - floor) * 0.35));
+  // never under the auto-edit tool's -50 dB when people talk at a normal level: in a very quiet recording the line
+  // would sink to -60 dB, and breaths and rustling between the sentences would count as talking
+  const thr = Math.min(loud - 12, Math.max(floor + 6, floor + (loud - floor) * 0.35, Math.min(-50, loud - 22)));
   return { thr, loud, floor };
 }
 
@@ -82,8 +84,9 @@ function hissOf(db: Float32Array) {
  * parts of [a, b) (frame indices) to keep.
  * words: optional, frames (same indexing as db) where captions say someone talks; short sounds outside them are dropped.
  * spoken: optional, frames where a word was heard (exact word times): quiet word starts and endings there are kept.
+ * hiss: optional, frames that are only air: breaths right beside or between words are cut too.
  */
-export function keptRanges(db: Float32Array, a: number, b: number, strength: CutStrength, words?: Uint8Array | null, spoken?: Uint8Array): [number, number][] {
+export function keptRanges(db: Float32Array, a: number, b: number, strength: CutStrength, words?: Uint8Array | null, spoken?: Uint8Array, hiss?: Uint8Array | null): [number, number][] {
   const st = CUT_STRENGTHS.find((x) => x.id === strength)!;
   const { thr, loud, floor } = levelsOf(db, a, b);
   const mask: boolean[] = [];
@@ -117,6 +120,16 @@ export function keptRanges(db: Float32Array, a: number, b: number, strength: Cut
     .filter(([s, e]) => e - s >= n(MIN_BLIP))
     // breaths, sniffs and mouth noises between sentences: short and never as loud as words
     .filter(([s, e]) => e - s >= n(BREATH_LEN) || peak(s, e) > Math.max(thr + 6, loud - BREATH_DB));
+  if (!spoken) {
+    // without exact word times: follow a fading word ending ("…ㅂ니다") down below the line, as long as it only gets quieter
+    const room = Array.from(db.subarray(a, b)).sort((x, y) => x - y)[Math.floor((b - a) * 0.3)] ?? -90;
+    const low = Math.max(thr - 12, room + 6);
+    for (const r of voiced) {
+      let m = Infinity;
+      for (let k = 0; k < n(0.6) && r[1] < b - a && db[r[1] + a] > low && db[r[1] + a] <= m + 3; k++) { m = Math.min(m, db[r[1] + a]); r[1]++; }
+      for (let k = 0; k < n(0.25) && r[0] > 0 && db[r[0] - 1 + a] > low; k++) r[0]--;
+    }
+  }
   const len = b - a, pb = n(st.padBefore), pa = n(st.padAfter), mc = n(st.minCut);
   let merged: [number, number][] = [];
   for (const [s0, e0] of voiced) {
@@ -130,7 +143,45 @@ export function keptRanges(db: Float32Array, a: number, b: number, strength: Cut
     if (merged[0][0] < mc) merged[0][0] = 0;
     if (len - merged[merged.length - 1][1] < mc) merged[merged.length - 1][1] = len;
   }
+  merged = cutQuiet(merged);
   return merged.filter(([s, e]) => e - s >= n(MIN_KEEP)).map(([s, e]) => [s + a, e + a]);
+
+  /** pauses that are not silent (a breath, rustling, room echo), so they ended up inside the kept parts: like the tool */
+  function cutQuiet(kept: [number, number][]) {
+    const talk = Array.from(db.subarray(a, b)).filter((x) => x > thr).sort((x, y) => x - y);
+    if (!talk.length) return kept;
+    const speech = talk[Math.floor(talk.length * 0.75)];
+    const mask: boolean[] = [];
+    for (let i = a; i < b; i++) mask.push(db[i] < speech - 13);
+    const cuts: [number, number][] = [];
+    for (const [s0, e] of closeRuns(runs(mask), n(0.06))) {
+      // a short sound right behind the talking is the word's own ending ("…ks", a soft "…다"): the pause starts after it
+      let s = s0, till = s0;
+      for (let i = s0; i < Math.min(e, s0 + n(0.4)) && i - till <= n(0.08); i++) if (db[i + a] > thr) till = i + 1;
+      if (till - s0 < n(0.3)) s = till;
+      // only between louder talking: a sentence said softly on its own ("연주를 하는 거죠") is a kept part itself and stays
+      let air = 0;
+      if (hiss) for (let i = s; i < e; i++) if (hiss[i + a] && db[i + a] > floor + 4) air++;
+      const cut: [number, number] | null =
+        strength !== 'loose' && e - s >= n(0.24) && air > (e - s) / 2 ? [s + n(0.06), e - n(0.1)]
+        : e - s >= n(strength === 'loose' ? 0.75 : 0.3) && kept.some(([x, y]) => x < s0 && e < y) ? [s + n(0.1), e - n(0.15)] : null;
+      if (cut && !(spoken && spoken.subarray(cut[0] + a, cut[1] + a).some((x) => x > 0))) cuts.push(cut);
+    }
+    const mk = n(MIN_KEEP), out: [number, number][] = [];
+    for (const [s, e] of kept) {
+      const cs = cuts.map(([x, y]) => [Math.max(x, s), Math.min(y, e)] as [number, number]).filter(([x, y]) => y > x);
+      let cur = s;
+      cs.forEach(([x, y], i) => {
+        // never leave a crumb of a word between two cuts
+        const left = x - cur, right = (cs[i + 1]?.[0] ?? e) - y;
+        if ((left > 0 && left < mk) || (right > 0 && right < mk)) return;
+        if (left > 0) out.push([cur, x]);
+        cur = y;
+      });
+      if (cur < e) out.push([cur, e]);
+    }
+    return out;
+  }
 }
 
 export interface Heard { clip: Clip; media: Media; t0: number; t1: number }
@@ -320,7 +371,7 @@ export async function cutPauses(strength: CutStrength, onlySelected: boolean) {
           if (f1 > f0) words.fill(1, f0, f1);
         }
       }
-      const kept = keptRanges(db, a, b, strength, words);
+      const kept = keptRanges(db, a, b, strength, words, undefined, await window.moa.hiss(sc.voice?.file || m.playPath || m.path));
       let pos = a;
       const mine: [number, number][] = [];
       for (const [s, e] of [...kept, [b, b] as [number, number]]) {

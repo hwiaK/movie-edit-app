@@ -1,11 +1,12 @@
 // A long video whose sound comes from several recordings, followed by a short one: "쉬는 구간 자르기" must cut the long
 // one all the way through, not only the short clips after it. Makes its own media in /tmp/aclong (needs espeak-ng).
 // With "auto" the same video goes through "자동 편집" instead (a stand-in recogniser hears a word wherever it is loud).
-// usage: node scripts/autocut-long-test.mjs [halves|noisy|zeros|rare|added] [auto]
+// usage: node scripts/autocut-long-test.mjs [halves|noisy|zeros|rare|added|soft] [auto]
 //   halves: two microphone recordings, each under one half of the long video
 //   noisy:  a voice recording plus a second one (guitar line) that only hisses loudly between a few loud notes
 //   zeros:  the recorder writes digital silence for the first fifth
 //   added:  plain clips, straight after putting them on the timeline (the last one is still selected)
+//   soft:   every fifth sentence is said 18 dB softer: it must stay
 //   rare:   someone talks only for a few seconds of a long clip
 import { _electron as electron } from 'playwright';
 import { execFileSync } from 'node:child_process';
@@ -21,7 +22,7 @@ execFileSync('espeak-ng', ['-v', 'en', '-s', '150', '-w', D + 's.wav', 'Hello ev
 const TURN = 5, LONG = 120;
 ff('-i', D + 's.wav', '-af', `aresample=48000,apad,atrim=0:${TURN}`, '-ac', '1', D + 'turn.wav');
 const noise = (db) => `anoisesrc=r=48000:c=white:a=${(10 ** (db / 20) * 1.73).toFixed(6)}`;
-const talk = (sec, out, gate = '1') => ff('-stream_loop', '-1', '-i', D + 'turn.wav', '-f', 'lavfi', '-i', noise(-60), '-filter_complex', `[0:a]volume='${kind === 'rare' ? 'lt(t,4)' : '1'}':eval=frame[a];[a][1:a]amix=inputs=2:normalize=0:duration=longest,volume='${gate}':eval=frame`, '-t', String(sec), out);
+const talk = (sec, out, gate = '1') => ff('-stream_loop', '-1', '-i', D + 'turn.wav', '-f', 'lavfi', '-i', noise(-60), '-filter_complex', `[0:a]volume='${kind === 'rare' ? 'lt(t,4)' : kind === 'soft' ? `if(lt(mod(t,${5 * TURN}),${TURN}),0.12,1)` : '1'}':eval=frame[a];[a][1:a]amix=inputs=2:normalize=0:duration=longest,volume='${gate}':eval=frame`, '-t', String(sec), out);
 talk(LONG, D + 'voice.wav', kind === 'zeros' ? 'gte(t,24)' : '1');
 talk(LONG / 2, D + 'half.wav');
 talk(15, D + 'short.wav');
