@@ -5,13 +5,14 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: run a single job (autoedit), empty = all
+        description: run a single job (autoedit or gpu), empty = all
         default: ''
   push:
     branches: ['test/ai-*']
 
 jobs:
   autoedit:
+    if: ${{ inputs.only != 'gpu' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:

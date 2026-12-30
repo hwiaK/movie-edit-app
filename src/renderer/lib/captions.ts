@@ -38,11 +38,28 @@ async function webGPUInfo(): Promise<{ ok: boolean; f16: boolean }> {
   }
 }
 
+/**
+ * With word times the library (4.3) hands back what the decoder remembered of each piece and never frees it: about 100 MB
+ * of graphics memory for every 25 s of talking, so a long recording filled the memory up and failed.
+ */
+function freeAfterEach(whisper: { prototype: object }) {
+  type Gen = (o: unknown) => Promise<{ past_key_values?: { dispose?: () => Promise<void> } }>;
+  const base = Object.getPrototypeOf(whisper.prototype) as { generate: Gen };
+  if (Object.prototype.hasOwnProperty.call(base, 'generate')) return;
+  const generate = base.generate;
+  base.generate = async function (this: unknown, o: unknown) {
+    const out = await generate.call(this, o);
+    await out?.past_key_values?.dispose?.();
+    return out;
+  };
+}
+
 async function loadModel(id: string, onProgress: (p: number, label: string) => void, noGpu = false): Promise<{ asr: Asr; device: string }> {
   if (loaded?.id === id || loaded?.id === 'test') return loaded!;
   const tf = await import('@huggingface/transformers');
   tf.env.allowLocalModels = false;
   tf.env.useBrowserCache = true;
+  freeAfterEach(tf.WhisperForConditionalGeneration);
   const onnx = tf.env.backends.onnx as unknown as { wasm: { wasmPaths: unknown; numThreads?: number } };
   const wasmUrl = (await import('@ort-dist/ort-wasm-simd-threaded.asyncify.wasm?url')).default;
   const mjsUrl = (await import('@ort-dist/ort-wasm-simd-threaded.asyncify.mjs?url')).default;
