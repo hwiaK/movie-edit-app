@@ -622,7 +622,10 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 /* the timeline toolbar never wraps: on smaller windows the clip buttons show only their icons (names in the tooltip) */
 .tl-toolbar button { white-space: nowrap; flex-shrink: 0; }
 @media (max-width: 1640px) { .tl-toolbar .tool-btn.ctx { font-size: 0; padding: 5px 6px; } .tl-toolbar .zoom { width: 90px; } }
-@media (max-width: 1280px) { .tl-toolbar .tool-btn:has(svg) { font-size: 0; } .tl-toolbar .zoom { width: 70px; } }
+@media (max-width: 1500px) { .tl-toolbar .tool-btn, .tl-toolbar .tool-btn.ctx { padding: 5px 4px; } }
+@media (max-width: 1280px) { .tl-toolbar .tool-btn:has(svg) { font-size: 0; } .tl-toolbar .tool-btn.keep-name:has(svg) { font-size: 12px; } .tl-toolbar .zoom { width: 70px; }
+  .tl-toolbar .tool-btn:not(.keep-name) { padding: 5px 4px; } .tl-toolbar .tool-pick button { padding-inline: 5px; } .tl-toolbar .tool-pick button:has(svg) { font-size: 0; } }
+@media (max-width: 1180px) { .tl-toolbar .zoom { display: none; } .tl-toolbar { gap: 1px; } .tl-toolbar .sep { margin: 0 2px; } }
 
 /* ---------- files that were moved or deleted ---------- */
 .missing-media { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: #4a2f12; border-bottom: 1px solid #7a4e1d; font-size: 13px; flex: none; }
@@ -695,3 +698,11 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .sync-name .warn { color: #ffc46b; }
 .sync-none { padding-left: 26px; font-size: 12px; color: #ffc46b; }
 .sync-modal .check { margin: 0; }
+
+/* the two buttons that cut by themselves always show their names: as bare icons nobody found them */
+.tl-toolbar .autoedit-btn { color: var(--accent); font-weight: 700; }
+.autoedit-card { width: 100%; margin-top: 8px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; text-align: left; background: var(--panel-2); border: 1px solid var(--accent); }
+.autoedit-card svg { color: var(--accent); flex: none; }
+.autoedit-card span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.autoedit-card small { color: var(--muted); font-size: 11px; }
+.autoedit-card:disabled { border-color: transparent; }

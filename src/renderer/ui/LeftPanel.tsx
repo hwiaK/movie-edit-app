@@ -11,6 +11,7 @@ import {
 } from '../lib/actions';
 import { syncFolder } from '../lib/folderSync';
 import { findClip } from '../model/ops';
+import { AutoEditCard } from './AutoEditDialog';
 import { Icon } from './icons';
 import { ASR_LANGS, ASR_MODELS, autoCaptions } from '../lib/captions';
 import { SaveTemplatePanel } from './TemplatePanels';
@@ -85,6 +86,7 @@ function MediaTab({ audioOnly = false }: { audioOnly?: boolean }) {
           <Icon name="folder" /> 폴더 가져와서 소리·영상 싱크 맞추기
         </button>
       )}
+      {!audioOnly && <AutoEditCard />}
       <div className="media-grid">
         {media.map((m) => (
           <div

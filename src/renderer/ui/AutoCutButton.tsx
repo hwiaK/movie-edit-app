@@ -20,7 +20,7 @@ export function AutoCutButton() {
   useEffect(() => { if (open) setOnlySel(false); }, [open]);
   return (
     <div className="autocut" ref={ref}>
-      <button className={`tool-btn ${open ? 'on' : ''}`} title="말이나 소리가 없는 구간을 자동으로 잘라요" onClick={() => setOpen(!open)}>
+      <button className={`tool-btn keep-name ${open ? 'on' : ''}`} title="말이나 소리가 없는 구간을 자동으로 잘라요" onClick={() => setOpen(!open)}>
         <Icon name="sparkle" /> 쉬는 구간 자르기
       </button>
       {open && (
