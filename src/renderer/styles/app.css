@@ -640,7 +640,7 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .autoedit-modal > * { flex: none; }
 .autoedit-modal h2 { margin-bottom: 8px; }
 .autoedit-modal button.link { background: none; border: none; color: #a78bfa; padding: 0 8px 0 0; font-size: 12px; }
-.autoedit-modal .hint.err { color: #ff8f8f; }
+.autoedit-modal .hint.err { color: #ff8f8f; max-height: 110px; overflow: auto; overflow-wrap: anywhere; user-select: text; }
 .autoedit-modal .hint.good { color: #7ee0b5; }
 .ae-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
 .ae-kinds button { display: flex; flex-direction: column; gap: 4px; padding: 12px; text-align: left; background: var(--panel-2); white-space: normal; }
