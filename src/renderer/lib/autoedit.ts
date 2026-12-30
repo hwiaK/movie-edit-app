@@ -7,6 +7,7 @@ import { Clip, Project } from '../model/types';
 import { addTrack } from '../model/ops';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
 import { CUT_STRENGTHS, CutStrength, frameGaps, keptRanges, levelsOf, otherSounds, removeGaps, soundsFor, without } from './autocut';
+import { checkMissing } from './missing';
 import { CaptionOptions, freeRecognizer, isInvented, recognize, speechRegions, WORD_MIN } from './captions';
 import { findMistakes, makeSentences, Sentence, settleRepeats, timedText, VideoKind, Word } from './transcript';
 
@@ -86,7 +87,7 @@ async function listen(p: Project): Promise<Sound | null> {
   for (const c of clips) {
     for (const snd of soundsFor(p, c)) {
       const { clip: o, t0, t1 } = snd;
-      segs.push({ path: o.voice?.file ?? snd.media.playPath, in: o.in + (t0 - o.start) * o.speed, out: o.in + (t1 - o.start) * o.speed, start: t0, speed: o.speed, volume: 1, fadeIn: 0, fadeOut: 0 });
+      segs.push({ path: o.voice?.file || snd.media.playPath, in: o.in + (t0 - o.start) * o.speed, out: o.in + (t1 - o.start) * o.speed, start: t0, speed: o.speed, volume: 1, fadeIn: 0, fadeOut: 0 });
       played.push(...(await otherSounds(p, c, snd, 'normal')));
       edges.add(t0).add(t1).add(c.start).add(c.start + c.duration);
       const last = ranges[ranges.length - 1];
@@ -153,11 +154,12 @@ export function tightenWords(words: Word[], s: Sound): Word[] {
 
 /** step 1: listen to the video and write down what is said, with the time of every word */
 export async function transcribe(opts: CaptionOptions, kind: VideoKind): Promise<string | null> {
-  const p = S().project;
-  if (!p) return null;
+  if (!S().project) return null;
   const busy = (progress: number, label: string) => S().setBusy({ label, progress });
   try {
     busy(0, '소리 준비하는 중…');
+    if ((await checkMissing(true)).length) return 'missing';
+    const p = S().project!; // files found again may have changed it
     const sound = await listen(p);
     if (!sound) return '메인 트랙에 말소리가 있는 영상을 먼저 넣어 주세요.';
     const regions = speechRegions(sound.pcm, RATE, WORD_MIN);

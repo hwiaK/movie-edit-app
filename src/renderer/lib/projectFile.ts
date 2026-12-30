@@ -5,7 +5,6 @@ import { closeAllCompounds } from './compound';
 import { Project } from '../model/types';
 import { saveNow } from './persist';
 import { baseName, uid } from './util';
-import { usedBy } from '../model/compound';
 import { defaultText, makeClip, makeTrack, projectDuration } from '../model/defaults';
 import { importFiles } from './mediaImport';
 import { Clip, Track } from '../model/types';
@@ -65,31 +64,6 @@ async function prepareMedia(p: Project) {
 const S = () => useStore.getState();
 
 const allClips = (p: Project) => [...p.tracks, ...Object.values(p.compounds ?? {}).flatMap((d) => d.tracks)].flatMap((t) => t.clips);
-
-/** original files the project uses that are no longer where they were */
-export async function findMissing(p: Project): Promise<string[]> {
-  const used = usedBy(p, allClips(p)).media;
-  const files = p.media.filter((m) => used.has(m.id)).flatMap((m) => [m.path, m.playPath]);
-  for (const c of allClips(p)) if (c.sticker?.kind === 'image') files.push(c.sticker.value);
-  return files.length ? window.moa.missingFiles(files) : [];
-}
-
-/** asks for a folder, finds the missing files in it by name and connects them again; returns how many are still missing */
-export async function relinkMissing(missing: string[]): Promise<number> {
-  const found = await window.moa.findInFolder(missing.map(baseName));
-  if (!found || !S().project) return missing.length;
-  const now = (f: string) => (missing.includes(f) ? found[baseName(f).toLowerCase()] : undefined);
-  S().update((p) => {
-    for (const m of p.media) {
-      const a = now(m.path), b = now(m.playPath);
-      if (a) { if (m.playPath === m.path) m.playPath = a; m.path = a; }
-      if (b) m.playPath = b;
-    }
-    for (const c of allClips(p)) if (c.sticker?.kind === 'image') c.sticker.value = now(c.sticker.value) ?? c.sticker.value;
-  });
-  await saveNow();
-  return missing.filter((f) => !now(f)).length;
-}
 
 /** voice effects whose processed file didn't come along with the project are made again */
 async function remakeVoices() {

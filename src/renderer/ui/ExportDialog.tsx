@@ -4,7 +4,7 @@ import { useStore } from '../model/store';
 import { collectAudio, runExport, ExportHandle } from '../render/exporter';
 import { projectDuration } from '../model/defaults';
 import { fmtTime } from '../lib/util';
-import { findMissing } from '../lib/projectFile';
+import { checkMissing } from '../lib/missing';
 import { Icon } from './icons';
 
 const RES = [
@@ -29,7 +29,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const [outPath, setOutPath] = useState('');
   const [missing, setMissing] = useState(0);
-  useEffect(() => { findMissing(project).then((l) => setMissing(l.length)); }, []);
+  useEffect(() => { checkMissing().then((l) => setMissing(l.length)); }, []);
   const handle = useRef<ExportHandle | null>(null);
   const started = useRef(0);
 

@@ -631,6 +631,9 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .missing-media { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: #4a2f12; border-bottom: 1px solid #7a4e1d; font-size: 13px; flex: none; }
 .missing-media span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .missing-media button { padding: 6px 12px; flex: none; }
+.ae-missing { display: flex; align-items: center; gap: 12px; padding: 10px 14px; margin: 4px 0 10px; border-radius: 10px; background: #4a2f12; border: 1px solid #7a4e1d; font-size: 13px; line-height: 1.5; }
+.ae-missing p { flex: 1; margin: 0; }
+.ae-missing button { flex: none; padding: 7px 12px; }
 .export-missing { font-size: 13px; }
 /* automatic edit */
 .autoedit-modal { width: min(880px, 94vw); display: flex; flex-direction: column; }
