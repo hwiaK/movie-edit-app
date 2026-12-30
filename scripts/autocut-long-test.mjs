@@ -1,6 +1,7 @@
 // A long video whose sound comes from several recordings, followed by a short one: "쉬는 구간 자르기" must cut the long
 // one all the way through, not only the short clips after it. Makes its own media in /tmp/aclong (needs espeak-ng).
-// usage: node scripts/autocut-long-test.mjs [halves|noisy|zeros|rare|added]
+// With "auto" the same video goes through "자동 편집" instead (a stand-in recogniser hears a word wherever it is loud).
+// usage: node scripts/autocut-long-test.mjs [halves|noisy|zeros|rare|added] [auto]
 //   halves: two microphone recordings, each under one half of the long video
 //   noisy:  a voice recording plus a second one (guitar line) that only hisses loudly between a few loud notes
 //   zeros:  the recorder writes digital silence for the first fifth
@@ -11,7 +12,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 const kind = process.argv[2] ?? 'halves';
-const D = `/tmp/aclong-${kind}/`;
+const auto = process.argv[3] === 'auto';
+const D = `/tmp/aclong-${kind}${auto ? '-auto' : ''}/`;
 fs.mkdirSync(D, { recursive: true });
 const ff = (...a) => execFileSync(createRequire(import.meta.url)('ffmpeg-static'), ['-v', 'error', '-y', ...a], { stdio: 'inherit' });
 execFileSync('espeak-ng', ['-v', 'en', '-s', '150', '-w', D + 's.wav', 'Hello everyone and welcome back to the guitar lesson']);
@@ -28,14 +30,14 @@ const pic = (sec, wav, out) => ff('-f', 'lavfi', '-i', `testsrc2=s=320x180:r=30:
 pic(LONG, D + 'voice.wav', D + 'long.mp4');
 pic(15, D + 'short.wav', D + 'short.mp4');
 
-const app = await electron.launch({ args: ['--no-sandbox', '--disable-gpu-sandbox', '--use-gl=swiftshader', '--disable-dev-shm-usage', '.'], env: { ...process.env, MOA_USER_DATA: '/tmp/moa-aclong-' + kind + Date.now() } });
+const app = await electron.launch({ args: ['--no-sandbox', '--disable-gpu-sandbox', '--use-gl=swiftshader', '--disable-dev-shm-usage', '.'], env: { ...process.env, MOA_USER_DATA: '/tmp/moa-aclong-' + kind + (auto ? '-auto' : '') + Date.now() } });
 const win = await app.firstWindow();
 win.on('pageerror', (e) => console.log('[pageerror]', e.stack));
 await win.waitForSelector('.home');
 await win.click('.big-create');
 await win.waitForSelector('.editor');
 let fails = 0;
-const ok = (nm, c, x = '') => { if (!c) fails++; console.log(`${c ? 'PASS' : 'FAIL'} [${kind}] ${nm} ${x}`); };
+const ok = (nm, c, x = '') => { if (!c) fails++; console.log(`${c ? 'PASS' : 'FAIL'} [${kind}${auto ? ' auto' : ''}] ${nm} ${x}`); };
 await win.evaluate(async ([D, kind, LONG]) => {
   const { actions, store } = window.__moa;
   const names = ['long.mp4', 'short.mp4', ...(kind === 'halves' ? ['half.wav'] : kind === 'noisy' ? ['voice.wav', 'guitar.wav'] : [])];
@@ -60,8 +62,28 @@ await win.evaluate(async ([D, kind, LONG]) => {
   }
   if (kind !== 'added') store.getState().select(null); // 'added': the clip put on the timeline last is still selected
 }, [D, kind, LONG]);
-await win.click('.autocut .tool-btn');
-await win.click('.autocut-pop .wide-btn.primary');
+if (auto) {
+  await win.evaluate(() => window.__moaCaptions.useTestRecognizer(async (part) => {
+    const chunks = [], hop = 320;
+    let s = -1, quiet = 0;
+    for (let i = 0; i + hop <= part.length; i += hop) {
+      let e = 0;
+      for (let k = i; k < i + hop; k++) e += part[k] * part[k];
+      const loud = Math.sqrt(e / hop) > 0.02;
+      if (loud) quiet = 0;
+      if (loud && s < 0) s = i;
+      else if (s >= 0 && (loud ? i - s > 6400 : ++quiet > 8)) { chunks.push({ text: ` 말${Math.random().toString(36).slice(2, 8)}`, timestamp: [s / 16000, i / 16000] }); s = -1; quiet = 0; }
+    }
+    return { text: '', chunks };
+  }));
+  // from the big button in the media panel
+  await win.click('.autoedit-card');
+  await win.click('.ae-start');
+  await win.click('.ae-foot .primary', { timeout: 60000 });
+} else {
+  await win.click('.autocut .tool-btn');
+  await win.click('.autocut-pop .wide-btn.primary');
+}
 await win.waitForFunction(() => /잘랐어요|없어요/.test(window.__moa.store.getState().toast || ''), null, { timeout: 40000 });
 console.log(await win.evaluate(() => window.__moa.store.getState().toast));
 const long = await win.evaluate(() => { const p = window.__moa.store.getState().project; const id = p.media.find((m) => m.path.endsWith('long.mp4')).id; return p.tracks.find((t) => t.kind === 'video').clips.filter((c) => c.compound || c.mediaId === id).map((c) => [c.in, c.in + c.duration]); });

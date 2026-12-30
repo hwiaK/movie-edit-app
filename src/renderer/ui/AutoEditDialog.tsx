@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { create } from 'zustand';
 import { useStore } from '../model/store';
 import { fmtTime } from '../lib/util';
 import { ASR_LANGS, ASR_MODELS } from '../lib/captions';
@@ -9,13 +10,29 @@ import { Icon } from './icons';
 const S = () => useStore.getState();
 const pref = (k: string, d: string) => localStorage.getItem(k) ?? d;
 
+const useOpen = create<{ open: boolean }>(() => ({ open: false }));
+const setOpen = (open: boolean) => { S().setPlaying(false); useOpen.setState({ open }); };
+
+/** media panel: the same window, where people look first */
+export function AutoEditCard() {
+  const has = useStore((s) => !!s.project?.tracks.find((t) => t.kind === 'video')?.clips.length);
+  return (
+    <button className="autoedit-card" disabled={!has} onClick={() => setOpen(true)}>
+      <Icon name="effect" size={20} />
+      <span><b>자동 편집 (학습·정보 영상)</b><small>{has ? '틀린 말, 다시 한 말, 쉬는 곳을 찾아 잘라요' : '영상을 타임라인에 올리면 쓸 수 있어요'}</small></span>
+    </button>
+  );
+}
+
 /** timeline toolbar button + the automatic edit window */
 export function AutoEditButton() {
-  const [open, setOpen] = useState(false);
+  const open = useOpen((s) => s.open);
+  // leaving the project closes it
+  useEffect(() => () => useOpen.setState({ open: false }), []);
   return (
     <>
-      <button className="tool-btn autoedit-btn" title="말을 받아써서 틀린 말, 다시 한 말, 쉬는 곳을 자동으로 잘라요 (학습·정보 영상)" onClick={() => { S().setPlaying(false); setOpen(true); }}><Icon name="effect" /> 자동 편집</button>
-      {open && <AutoEditDialog onClose={() => { S().setPlaying(false); setOpen(false); }} />}
+      <button className="tool-btn keep-name autoedit-btn" title="말을 받아써서 틀린 말, 다시 한 말, 쉬는 곳을 자동으로 잘라요 (학습·정보 영상)" onClick={() => setOpen(true)}><Icon name="effect" /> 자동 편집</button>
+      {open && <AutoEditDialog onClose={() => setOpen(false)} />}
     </>
   );
 }
