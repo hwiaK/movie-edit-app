@@ -220,10 +220,11 @@ function dragFade(e: React.PointerEvent, clip: Clip, which: 'in' | 'out', zoom: 
 }
 
 function ClipView({
-  clip, track, project, zoom, view, selected, onPointerDown, look, names, rh,
+  clip, track, project, zoom, view, selected, onPointerDown, onOpen, look, names, rh,
 }: {
   clip: Clip; track: Track; project: Project; zoom: number; view: View; selected: boolean; look: ClipLook; names: boolean; rh: number;
   onPointerDown: (e: React.PointerEvent, mode: 'move' | 'left' | 'right') => void;
+  onOpen: (e: React.MouseEvent) => void;
 }) {
   const m = project.media.find((x) => x.id === clip.mediaId);
   const kind = clip.text || clip.board ? 'text' : clip.sticker ? 'sticker' : clip.effect ? 'effect' : m?.kind === 'audio' || track.kind === 'audio' ? 'audio' : 'video';
@@ -279,7 +280,7 @@ function ClipView({
         backgroundImage: picH < 8 ? undefined : kind === 'video' && m?.thumb && !(m.kind === 'video' && getFilmstrip(m)) ? `url(${m.thumb})` : inner?.thumb ? `url(${inner.thumb})` : undefined,
       }}
       onPointerDown={(e) => onPointerDown(e, 'move')}
-      onDoubleClick={clip.compound ? (e) => { e.stopPropagation(); openCompound(clip.id); } : undefined}
+      onDoubleClick={clip.compound ? (e) => { e.stopPropagation(); onOpen(e); } : undefined}
       title={clip.compound ? '묶음 클립: 더블클릭하면 안을 고칠 수 있어요' : undefined}
       data-clip={clip.id}
     >
@@ -557,11 +558,18 @@ export function Timeline() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  const mouseX = useRef<number | null>(null);
+  /** another timeline just opened with the mouse here: show the playhead, not the skimmer, until the mouse moves away */
+  const skimHold = useRef<number | null>(null);
   // ‹ › between a compound clip and its timeline: each comes back scrolled to where it was
   useEffect(() => {
     timelineScroll.get = () => scrollRef.current?.scrollLeft ?? 0;
-    timelineScroll.set = (x) => requestAnimationFrame(() => { if (scrollRef.current) scrollRef.current.scrollLeft = Math.max(0, x); });
-    return () => { timelineScroll.get = () => 0; timelineScroll.set = () => {}; };
+    timelineScroll.width = () => (scrollRef.current?.clientWidth ?? 0) - HEAD_W;
+    timelineScroll.set = (x) => {
+      skimHold.current = mouseX.current;
+      requestAnimationFrame(() => { if (scrollRef.current) scrollRef.current.scrollLeft = Math.max(0, x); });
+    };
+    return () => { timelineScroll.get = () => 0; timelineScroll.set = () => {}; timelineScroll.width = () => 0; };
   }, []);
   // long talking videos have a thousand clips and more: only those near the screen are put on the page
   const [scrollStep, setScrollStep] = useState(0);
@@ -640,6 +648,10 @@ export function Timeline() {
   const skimTo = (clientX: number | null) => {
     skimX.current = clientX;
     const s = useStore.getState();
+    if (skimHold.current !== null && clientX !== null) {
+      if (Math.abs(clientX - skimHold.current) < 8) return s.setSkim(null);
+      skimHold.current = null;
+    }
     const x = clientX === null ? -1 : clientX - scrollRef.current!.getBoundingClientRect().left;
     if (clientX === null || !s.skimOn || s.playing || x < HEAD_W || tool === 'zoom' || tool === 'hand') return s.setSkim(null);
     let t = timeAt(clientX);
@@ -1162,7 +1174,7 @@ export function Timeline() {
       '-',
       { label: many ? `${selectedIds().length}개 클립 묶기` : '클립 묶기', hint: '⌥G', onClick: makeCompound },
       ...(f.clip.compound ? [
-        { label: '묶음 열어서 고치기', onClick: () => openCompound(clipId) },
+        { label: '묶음 열어서 고치기', onClick: () => openCompound(clipId, { at: timeAt(menu!.x) }) },
         { label: '묶음 풀기', hint: '⇧⌘G', onClick: () => breakApart() },
       ] : []),
       '-',
@@ -1233,8 +1245,8 @@ export function Timeline() {
           if ((e.target as HTMLElement).closest('.clip,.tr-btn,.ruler,button,input,.ctx-menu,.track-resize,.track-name,.track-head.draggable')) return;
           onEmptyDown(e);
         }}
-        onPointerMove={(e) => { setBladeX(tool === 'blade' ? bladeTime(e.clientX) : null); skimTo(e.buttons || menu ? null : e.clientX); }}
-        onPointerLeave={() => { setBladeX(null); skimTo(null); }}
+        onPointerMove={(e) => { mouseX.current = e.clientX; setBladeX(tool === 'blade' ? bladeTime(e.clientX) : null); skimTo(e.buttons || menu ? null : e.clientX); }}
+        onPointerLeave={() => { mouseX.current = skimHold.current = null; setBladeX(null); skimTo(null); }}
         onScroll={() => { if (skimX.current !== null) skimTo(skimX.current); }}
         onPointerDownCapture={(e) => {
           if (tool === 'hand' && !(e.target as HTMLElement).closest('.track-head,.ruler')) { e.stopPropagation(); panFrom(e); }
@@ -1294,7 +1306,7 @@ export function Timeline() {
                 <span className="track-resize" title="끌어서 트랙 높이 조절 (두 번 누르면 원래대로)" onPointerDown={(e) => onResizeDown(e, track)} onDoubleClick={() => update((p) => { const t = p.tracks.find((x) => x.id === track.id); if (t) t.height = undefined; })} />
               </div>
               {track.clips.filter(onScreen).map((c) => (
-                <ClipView key={c.id} look={look} names={names} rh={rowH(track)} clip={c} track={track} project={project} zoom={zoom} view={view} selected={c.id === selectedId || multi.includes(c.id)} onPointerDown={(e, mode) => onClipDown(e, c, track, mode)} />
+                <ClipView key={c.id} look={look} names={names} rh={rowH(track)} clip={c} track={track} project={project} zoom={zoom} view={view} selected={c.id === selectedId || multi.includes(c.id)} onOpen={(e) => openCompound(c.id, { at: timeAt(e.clientX) })} onPointerDown={(e, mode) => onClipDown(e, c, track, mode)} />
               ))}
               {track.kind === 'video' &&
                 track.clips.filter(onScreen).map((c) =>

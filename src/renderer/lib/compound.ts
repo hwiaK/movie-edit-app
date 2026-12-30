@@ -15,7 +15,7 @@ let stack: Level[] = [];
 const levels = () => (stack = stack.slice(0, S().nest.length));
 
 /** set by the timeline: which part of it is on screen */
-export const timelineScroll = { get: () => 0, set: (_left: number) => {} };
+export const timelineScroll = { get: () => 0, set: (_left: number) => {}, width: () => 0 };
 const viewNow = (): TimelineView => ({ zoom: S().zoom, left: timelineScroll.get() });
 /** the name of the timeline that holds the open compound clip */
 export const outerName = () => levels().at(-1)?.parent.name;
@@ -132,13 +132,21 @@ export function breakApart(clipId?: string) {
   S().showToast('묶음을 풀었어요');
 }
 
-/** double-click: edit the clips inside a compound clip (`back`: going in again with ›, to where it was left) */
-export function openCompound(clipId: string, back?: { time: number; view: TimelineView }) {
+/**
+ * double-click: edit the clips inside a compound clip, at the moment under the playhead. `at`: where it was clicked,
+ * used when the playhead is not on this clip. `back`: going in again with ›, to where it was left
+ */
+export function openCompound(clipId: string, { at, back }: { at?: number; back?: { time: number; view: TimelineView } } = {}) {
   const s = S();
   const p = s.project;
   const c = p ? findClip(p, clipId)?.clip : null;
   const def = p && c ? defOf(p, c) : undefined;
   if (!p || !c || !def) return;
+  const end = c.start + c.duration;
+  const onClip = s.time >= c.start - 1e-4 && s.time < end - 1e-4;
+  // never outside the part this clip shows: a cut piece opens inside itself
+  const outer = Math.max(c.start, Math.min(onClip ? s.time : at ?? s.time, end - 1 / p.fps));
+  const screenX = outer * s.zoom - timelineScroll.get();
   levels();
   stack.push({ parent: p, clipId, past: s.past, future: s.future, time: s.time, view: viewNow() });
   const inner: Project = { ...p, name: def.name, tracks: structuredClone(def.tracks), markers: [] };
@@ -147,12 +155,13 @@ export function openCompound(clipId: string, back?: { time: number; view: Timeli
   useStore.setState({
     project: inner, past: [], future: [], selectedId: null, multi: [], playing: false, skim: null,
     range: null,
-    time: back ? Math.min(back.time, def.length) : Math.max(0, Math.min((s.time - c.start) * c.speed + c.in, def.length)),
+    time: back ? Math.min(back.time, def.length) : Math.max(0, Math.min((outer - c.start) * c.speed + c.in, def.length)),
     nest: [...s.nest, def.name], nestNext: back ? s.nestNext.slice(0, -1) : [],
     ...(back ? { zoom: back.view.zoom } : {}),
   });
-  // the playhead in view, or the place it was left at
-  timelineScroll.set(back ? back.view.left : S().time * S().zoom - 200);
+  // the moment stays at the same place on the screen (so also under the mouse); or the place it was left at
+  const seen = screenX >= 0 && screenX <= timelineScroll.width();
+  timelineScroll.set(back ? back.view.left : S().time * S().zoom - (seen ? screenX : 200));
   if (uses > 1 && !back) S().showToast(`이 묶음을 쓰는 클립 ${uses}개에 고친 내용이 모두 들어가요`);
 }
 
@@ -224,7 +233,7 @@ export function nextCompound() {
 }
 export function reopenCompound() {
   const n = nextCompound();
-  if (n) openCompound(n.clipId, n);
+  if (n) openCompound(n.clipId, { back: n });
 }
 
 export function closeAllCompounds() {
