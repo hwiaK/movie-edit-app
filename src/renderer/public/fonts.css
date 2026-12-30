@@ -44,6 +44,14 @@
 @font-face { font-family: 'Bagel Fat One'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/bagel-fat-one-400.woff2') format('woff2'); }
 @font-face { font-family: 'Nanum Gothic Coding'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/nanum-gothic-coding-400.woff2') format('woff2'); }
 @font-face { font-family: 'Nanum Gothic Coding'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/nanum-gothic-coding-700.woff2') format('woff2'); }
+@font-face { font-family: 'Asta Sans'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/asta-sans-400.woff2') format('woff2'); }
+@font-face { font-family: 'Asta Sans'; font-weight: 800; font-style: normal; font-display: block; src: url('./fonts/asta-sans-800.woff2') format('woff2'); }
+@font-face { font-family: 'Hahmlet'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hahmlet-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hahmlet'; font-weight: 800; font-style: normal; font-display: block; src: url('./fonts/hahmlet-800.woff2') format('woff2'); }
+@font-face { font-family: 'Diphylleia'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/diphylleia-400.woff2') format('woff2'); }
+@font-face { font-family: 'Grandiflora One'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/grandiflora-one-400.woff2') format('woff2'); }
+@font-face { font-family: 'Gasoek One'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/gasoek-one-400.woff2') format('woff2'); }
+@font-face { font-family: 'Moirai One'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/moirai-one-400.woff2') format('woff2'); }
 @font-face { font-family: 'Bebas Neue'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/bebas-neue-400.woff2') format('woff2'); }
 @font-face { font-family: 'Anton'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/anton-400.woff2') format('woff2'); }
 @font-face { font-family: 'Oswald'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/oswald-400.woff2') format('woff2'); }
@@ -74,3 +82,107 @@
 @font-face { font-family: 'Caveat'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/caveat-700.woff2') format('woff2'); }
 @font-face { font-family: 'Permanent Marker'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/permanent-marker-400.woff2') format('woff2'); }
 @font-face { font-family: 'Shadows Into Light'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/shadows-into-light-400.woff2') format('woff2'); }
+@font-face { font-family: 'Luckiest Guy'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/luckiest-guy-400.woff2') format('woff2'); }
+@font-face { font-family: 'Titan One'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/titan-one-400.woff2') format('woff2'); }
+@font-face { font-family: 'Chango'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/chango-400.woff2') format('woff2'); }
+@font-face { font-family: 'Baloo 2'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/baloo-2-700.woff2') format('woff2'); }
+@font-face { font-family: 'Alfa Slab One'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/alfa-slab-one-400.woff2') format('woff2'); }
+@font-face { font-family: 'Black Ops One'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/black-ops-one-400.woff2') format('woff2'); }
+@font-face { font-family: 'Russo One'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/russo-one-400.woff2') format('woff2'); }
+@font-face { font-family: 'Audiowide'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/audiowide-400.woff2') format('woff2'); }
+@font-face { font-family: 'Orbitron'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/orbitron-700.woff2') format('woff2'); }
+@font-face { font-family: 'Satisfy'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/satisfy-400.woff2') format('woff2'); }
+@font-face { font-family: 'Sacramento'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/sacramento-400.woff2') format('woff2'); }
+@font-face { font-family: 'Allura'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/allura-400.woff2') format('woff2'); }
+@font-face { font-family: 'Kaushan Script'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/kaushan-script-400.woff2') format('woff2'); }
+@font-face { font-family: 'Yellowtail'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/yellowtail-400.woff2') format('woff2'); }
+@font-face { font-family: 'Cookie'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/cookie-400.woff2') format('woff2'); }
+@font-face { font-family: 'Amatic SC'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/amatic-sc-700.woff2') format('woff2'); }
+@font-face { font-family: 'Indie Flower'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/indie-flower-400.woff2') format('woff2'); }
+@font-face { font-family: 'Gloria Hallelujah'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/gloria-hallelujah-400.woff2') format('woff2'); }
+@font-face { font-family: 'Creepster'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/creepster-400.woff2') format('woff2'); }
+@font-face { font-family: 'Special Elite'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/special-elite-400.woff2') format('woff2'); }
+@font-face { font-family: 'VT323'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/vt323-400.woff2') format('woff2'); }
+@font-face { font-family: 'Silkscreen'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/silkscreen-400.woff2') format('woff2'); }
+@font-face { font-family: 'Shrikhand'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/shrikhand-400.woff2') format('woff2'); }
+@font-face { font-family: 'Fugaz One'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/fugaz-one-400.woff2') format('woff2'); }
+@font-face { font-family: 'Sigmar One'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/sigmar-one-400.woff2') format('woff2'); }
+@font-face { font-family: 'Unbounded'; font-weight: 800; font-style: normal; font-display: block; src: url('./fonts/unbounded-800.woff2') format('woff2'); }
+@font-face { font-family: 'DM Serif Display'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/dm-serif-display-400.woff2') format('woff2'); }
+@font-face { font-family: 'Cormorant Garamond'; font-weight: 600; font-style: normal; font-display: block; src: url('./fonts/cormorant-garamond-600.woff2') format('woff2'); }
+@font-face { font-family: 'Italiana'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/italiana-400.woff2') format('woff2'); }
+@font-face { font-family: 'Rubik Bubbles'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/rubik-bubbles-400.woff2') format('woff2'); }
+@font-face { font-family: 'Rubik Wet Paint'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/rubik-wet-paint-400.woff2') format('woff2'); }
+@font-face { font-family: 'Bungee Shade'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/bungee-shade-400.woff2') format('woff2'); }
+@font-face { font-family: 'Climate Crisis'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/climate-crisis-400.woff2') format('woff2'); }
+@font-face { font-family: 'Limelight'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/limelight-400.woff2') format('woff2'); }
+@font-face { font-family: 'Rye'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/rye-400.woff2') format('woff2'); }
+@font-face { font-family: 'Faster One'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/faster-one-400.woff2') format('woff2'); }
+@font-face { font-family: 'Knewave'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/knewave-400.woff2') format('woff2'); }
+@font-face { font-family: 'Mansalva'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/mansalva-400.woff2') format('woff2'); }
+@font-face { font-family: 'Moa Pretendard'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/moa-pretendard-400.woff2') format('woff2'); }
+@font-face { font-family: 'Moa Pretendard'; font-weight: 800; font-style: normal; font-display: block; src: url('./fonts/moa-pretendard-800.woff2') format('woff2'); }
+@font-face { font-family: 'Wanted Sans'; font-weight: 800; font-style: normal; font-display: block; src: url('./fonts/wanted-sans-800.woff2') format('woff2'); }
+@font-face { font-family: 'LINE Seed Sans KR'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/line-seed-sans-kr-400.woff2') format('woff2'); }
+@font-face { font-family: 'LINE Seed Sans KR'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/line-seed-sans-kr-700.woff2') format('woff2'); }
+@font-face { font-family: 'NanumSquare'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/nanumsquare-400.woff2') format('woff2'); }
+@font-face { font-family: 'NanumSquare'; font-weight: 800; font-style: normal; font-display: block; src: url('./fonts/nanumsquare-800.woff2') format('woff2'); }
+@font-face { font-family: 'NanumSquareRound'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/nanumsquareround-400.woff2') format('woff2'); }
+@font-face { font-family: 'NanumSquareRound'; font-weight: 800; font-style: normal; font-display: block; src: url('./fonts/nanumsquareround-800.woff2') format('woff2'); }
+@font-face { font-family: 'NanumBarunpen'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/nanumbarunpen-700.woff2') format('woff2'); }
+@font-face { font-family: 'MaruBuri'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/maruburi-400.woff2') format('woff2'); }
+@font-face { font-family: 'MaruBuri'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/maruburi-700.woff2') format('woff2'); }
+@font-face { font-family: 'RIDIBatang'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/ridibatang-400.woff2') format('woff2'); }
+@font-face { font-family: 'KCC-Hanbit'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/kcc-hanbit-400.woff2') format('woff2'); }
+@font-face { font-family: 'BM EULJIRO'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/bm-euljiro-400.woff2') format('woff2'); }
+@font-face { font-family: 'BM Euljiro 10 years later'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/bm-euljiro-10-years-later-400.woff2') format('woff2'); }
+@font-face { font-family: 'BM HANNA Pro'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/bm-hanna-pro-400.woff2') format('woff2'); }
+@font-face { font-family: 'BM HANNA 11yrs old'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/bm-hanna-11yrs-old-400.woff2') format('woff2'); }
+@font-face { font-family: 'BM HANNA Air'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/bm-hanna-air-400.woff2') format('woff2'); }
+@font-face { font-family: 'Daehwa Nanum'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/daehwa-nanum-400.woff2') format('woff2'); }
+@font-face { font-family: 'Daehwa Nanum'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/daehwa-nanum-700.woff2') format('woff2'); }
+@font-face { font-family: 'NeoDunggeunmo'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/neodunggeunmo-400.woff2') format('woff2'); }
+@font-face { font-family: 'Galmuri11'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/galmuri11-400.woff2') format('woff2'); }
+@font-face { font-family: 'Galmuri11'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/galmuri11-700.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Bareonbatang'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-bareonbatang-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Bareonbatang'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-bareonbatang-700.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Bareondotum'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-bareondotum-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Bareondotum'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-bareondotum-700.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Santteutbatang'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-santteutbatang-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Santteutdotum'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-santteutdotum-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Godeunjemok'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-godeunjemok-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Godeunjemok'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-godeunjemok-700.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Bombanghak'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-bombanghak-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Bunpil'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-bunpil-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Butpen'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-butpen-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Butpen'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-butpen-700.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Doldam'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-doldam-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Doldam'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-doldam-700.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Dotbogi'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-dotbogi-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Eunhasu'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-eunhasu-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Gaeulsopung'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-gaeulsopung-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Gaeulsopung'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-gaeulsopung-700.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Ggooreogi'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-ggooreogi-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Jeomsimsigan'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-jeomsimsigan-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Jiugae'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-jiugae-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Kkokkoma'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-kkokkoma-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Kkwabaegi'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-kkwabaegi-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Kossuyeom'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-kossuyeom-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Mabeopsa'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-mabeopsa-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Malgeunnal'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-malgeunnal-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Malgeunnal'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-malgeunnal-700.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Moheomga'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-moheomga-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Moheomga'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-moheomga-700.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Monggeulmonggeul'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-monggeulmonggeul-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Mulgyeol'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-mulgyeol-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Mulgyeol'; font-weight: 700; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-mulgyeol-700.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Namu'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-namu-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Rikodeo'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-rikodeo-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Samulham'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-samulham-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Sonagi'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-sonagi-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Ttwimteul'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-ttwimteul-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Tuho'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-tuho-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Undongjang'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-undongjang-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Usan'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-usan-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Wooju'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-wooju-400.woff2') format('woff2'); }
+@font-face { font-family: 'Hakgyoansim Yeohaeng'; font-weight: 400; font-style: normal; font-display: block; src: url('./fonts/hakgyoansim-yeohaeng-400.woff2') format('woff2'); }

@@ -60,6 +60,28 @@ export interface TextStyle {
   lineHeight: number;
   letterSpacing: number;
   isCaption?: boolean;
+  // ---- optional decorations (missing = off, so older projects look the same)
+  /** soft coloured light around the letters; size 0..1 of the letter size */
+  glow?: { color: string; size: number; strength: number };
+  /** second outline outside the first one (same unit as strokeWidth) */
+  stroke2?: { color: string; width: number };
+  /** letters filled with several colours: top to bottom, or left to right */
+  gradient?: { colors: string[]; dir: 'down' | 'right' };
+  /** hard block shadow (3D letters); dx/dy in 1/36 of the letter size */
+  solid?: { color: string; dx: number; dy: number };
+  /** only the outline is drawn */
+  hollow?: boolean;
+  /** shape of the background (default: one rounded box); uses bgColor/bgOpacity */
+  box?: { shape: BoxShape; line?: string; lineWidth?: number; color2?: string };
+  /** small drawings around the text */
+  deco?: { kind: string; color: string };
+  /** movement that repeats for as long as the text is shown */
+  motion?: LoopSpec;
+}
+export type BoxShape = 'round' | 'lines' | 'pill' | 'sharp' | 'slant' | 'under' | 'bar' | 'speech' | 'card' | 'tape';
+export interface LoopSpec {
+  type: string;
+  speed: number;
 }
 
 export interface StickerData {
@@ -159,6 +181,8 @@ export interface Clip {
   transition?: AnimSpec;
   animIn?: AnimSpec;
   animOut?: AnimSpec;
+  /** movement that repeats while the clip is shown (stickers, pictures; texts keep theirs in text.motion) */
+  loop?: LoopSpec;
   text?: TextStyle;
   /** compound clip (Final Cut ⌥G): shows part of a compound (project.compounds[ref]) from `in` for `duration`
    *  seconds of its own time per `speed`. Several clips can show the same compound, like Final Cut. */

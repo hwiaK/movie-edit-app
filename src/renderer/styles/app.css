@@ -706,3 +706,38 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .autoedit-card span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .autoedit-card small { color: var(--muted); font-size: 11px; }
 .autoedit-card:disabled { border-color: transparent; }
+
+/* text looks, effects and stickers: live tiles and group chips */
+.group-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 8px; }
+.group-chips button { padding: 4px 9px; font-size: 11.5px; border-radius: 999px; background: var(--panel-2); }
+.group-chips button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.look-canvas { display: block; border-radius: 6px; max-width: 100%; }
+.looks .text-preset { background: #4a4a55; overflow: hidden; }
+.looks .text-preset small { color: #e4e4ea; }
+.sticker-search { width: 100%; margin: 8px 0 2px; }
+.loop-pick { display: flex; align-items: center; gap: 8px; margin: 2px 0 8px; font-size: 12px; color: var(--muted); }
+.loop-pick select, .decor-row select { flex: 1; min-width: 0; }
+.decor-row { display: flex; align-items: center; gap: 6px; margin: 5px 0; font-size: 12px; min-height: 26px; flex-wrap: wrap; }
+.decor-row > span { min-width: 58px; color: var(--muted); }
+.decor-row .check { margin: 0; flex: 1; }
+.sticker-item:hover img { animation: stk 0.9s ease-in-out infinite alternate; }
+.sticker-item:not([class*='loop-']):hover img { animation: none; transform: scale(1.1); }
+.sticker-item.loop-spin:hover img { animation: stkSpin 2.4s linear infinite; }
+.sticker-item.loop-swing:hover img, .sticker-item.loop-shake:hover img { animation: stkSwing 0.4s ease-in-out infinite alternate; }
+.sticker-item.loop-pulse:hover img { animation: stkPulse 0.5s ease-in-out infinite alternate; }
+.sticker-item.loop-blink:hover img { animation: stkBlink 0.6s steps(2) infinite; }
+.sticker-item.loop-flip:hover img { animation: stkFlip 1.4s linear infinite; }
+@keyframes stk { to { transform: translateY(-14%); } }
+@keyframes stkSpin { to { transform: rotate(360deg); } }
+@keyframes stkSwing { from { transform: rotate(-9deg); } to { transform: rotate(9deg); } }
+@keyframes stkPulse { to { transform: scale(1.16); } }
+@keyframes stkBlink { to { opacity: 0.1; } }
+@keyframes stkFlip { to { transform: rotateY(360deg); } }
+.tr-swatch.tr-heart b, .tr-swatch.tr-star b, .tr-swatch.tr-diamond b, .tr-swatch.tr-clock b, .tr-swatch.tr-blinds b, .tr-swatch.tr-doors b { inset: 12%; width: auto; }
+.tr-swatch.tr-heart i, .tr-swatch.tr-star i, .tr-swatch.tr-diamond i, .tr-swatch.tr-clock i, .tr-swatch.tr-blinds i, .tr-swatch.tr-doors i { inset: 0; width: 100%; }
+.tr-swatch.tr-heart b { clip-path: path('M30 40 C10 26 8 8 20 6 C26 5 29 10 30 13 C31 10 34 5 40 6 C52 8 50 26 30 40Z'); }
+.tr-swatch.tr-star b { clip-path: polygon(50% 0, 62% 36%, 100% 36%, 69% 58%, 81% 95%, 50% 72%, 19% 95%, 31% 58%, 0 36%, 38% 36%); }
+.tr-swatch.tr-diamond b { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.tr-swatch.tr-clock b { clip-path: polygon(50% 50%, 50% 0, 100% 0, 100% 100%, 40% 100%); }
+.tr-swatch.tr-blinds b { inset: 0; background: repeating-linear-gradient(90deg, #8b5cf6 0 9px, transparent 9px 18px); }
+.tr-swatch.tr-doors b { inset: 0 28%; }
