@@ -159,11 +159,12 @@ export function keptRanges(db: Float32Array, a: number, b: number, strength: Cut
       let s = s0, till = s0;
       for (let i = s0; i < Math.min(e, s0 + n(0.4)) && i - till <= n(0.08); i++) if (db[i + a] > thr) till = i + 1;
       if (till - s0 < n(0.3)) s = till;
+      // only between louder talking: a sentence said softly on its own ("연주를 하는 거죠") is a kept part itself and stays
       let air = 0;
       if (hiss) for (let i = s; i < e; i++) if (hiss[i + a] && db[i + a] > floor + 4) air++;
       const cut: [number, number] | null =
         strength !== 'loose' && e - s >= n(0.24) && air > (e - s) / 2 ? [s + n(0.06), e - n(0.1)]
-        : e - s >= n(strength === 'loose' ? 0.75 : 0.3) ? [s + n(0.1), e - n(0.15)] : null;
+        : e - s >= n(strength === 'loose' ? 0.75 : 0.3) && kept.some(([x, y]) => x < s0 && e < y) ? [s + n(0.1), e - n(0.15)] : null;
       if (cut && !(spoken && spoken.subarray(cut[0] + a, cut[1] + a).some((x) => x > 0))) cuts.push(cut);
     }
     const mk = n(MIN_KEEP), out: [number, number][] = [];
