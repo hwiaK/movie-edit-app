@@ -11,7 +11,7 @@ on:
     branches: ['test/ai-*']
 
 jobs:
-  # one-off trial: outside code runs here with read-only access; only voicelab-save may write, and only to lab/out
+  # one-off trial: outside code runs here with read-only access; only voicelab-save may write, and only to lab/out2
   voicelab:
     if: ${{ inputs.only == 'voicelab' }}
     runs-on: ubuntu-latest
@@ -26,31 +26,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Engine
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Today's voices
         run: |
-          mkdir -p /tmp/out /tmp/bin /tmp/m
-          git clone --recurse-submodules https://github.com/ServeurpersoCom/qwentts.cpp /tmp/q
-          cd /tmp/q
-          (git log -3 --format='%H %ci %an %s'; git submodule status; cat .gitmodules; ls; cat buildcpu.sh; head -30 LICENSE) > /tmp/out/engine${{ matrix.shard }}.txt || true
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --config Release -j4
-          B=$(find $PWD/build -name qwen-tts -type f -perm -u+x | head -1)
-          test -n "$B"
-          ln -s "$(dirname "$B")"/* /tmp/bin/
-          (/tmp/bin/qwen-tts --help; /tmp/bin/qwen-codec --help) >> /tmp/out/engine${{ matrix.shard }}.txt 2>&1 || true
-          cd /tmp/m
-          R=968442208ea86f312b6b67ac8ef0c1b551967e35
-          for f in qwen-talker-1.7b-voicedesign-Q8_0 qwen-tokenizer-12hz-Q8_0; do
-            curl -sSfL --retry 5 -o $f.gguf https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/$R/$f.gguf \
-              || curl -sSfL --retry 5 -o $f.gguf https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/main/$f.gguf
-          done
-          ls -l
-      - run: python3 lab/design.py ${{ matrix.shard }} 5 /tmp/bin /tmp/m /tmp/out
+          mkdir -p /tmp/out
+          python -m venv /tmp/vs && /tmp/vs/bin/pip install -q supertonic
+          /tmp/vs/bin/python lab/now.py ${{ matrix.shard }} 5 /tmp/out
+      - name: Chatterbox
+        run: |
+          python -m venv /tmp/vc
+          /tmp/vc/bin/pip install -q 'setuptools<81' torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+          /tmp/vc/bin/pip install -q git+https://github.com/resemble-ai/chatterbox soundfile || /tmp/vc/bin/pip install -q chatterbox-tts soundfile
+          /tmp/vc/bin/pip freeze | grep -i chatterbox > /tmp/out/engine${{ matrix.shard }}.txt || true
+          /tmp/vc/bin/python lab/chatter.py ${{ matrix.shard }} 5 /tmp/out lab/out /tmp/out 2>&1 | tee /tmp/run.txt; tail -40 /tmp/run.txt >> /tmp/out/engine${{ matrix.shard }}.txt
       - name: Measure
+        if: always()
         continue-on-error: true
         run: |
-          pip install -q faster-whisper librosa
-          python3 lab/measure.py /tmp/out
+          python -m venv /tmp/vm && /tmp/vm/bin/pip install -q faster-whisper librosa
+          /tmp/vm/bin/python lab/measure.py /tmp/out
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -72,12 +68,12 @@ jobs:
           path: /tmp/out
       - run: |
           sudo apt-get update -q && sudo apt-get install -yq ffmpeg >/dev/null
-          mkdir -p lab/out
-          cp /tmp/out/*.json /tmp/out/*.txt lab/out/ || true
-          for f in /tmp/out/*.wav; do ffmpeg -v error -y -i "$f" -c:a flac "lab/out/$(basename "$f" .wav).flac" || true; done
+          mkdir -p lab/out2
+          cp /tmp/out/*.json /tmp/out/*.txt lab/out2/ || true
+          for f in /tmp/out/*.wav; do ffmpeg -v error -y -i "$f" -c:a flac "lab/out2/$(basename "$f" .wav).flac" || true; done
           git config user.name voicelab
           git config user.email voicelab@users.noreply.github.com
-          git add lab/out
+          git add lab/out2
           git commit -qm "Voice lab results"
           git push
 
