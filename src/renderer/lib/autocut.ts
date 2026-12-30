@@ -59,13 +59,15 @@ export function levelsOf(db: Float32Array, a: number, b: number) {
   // stretches without any signal (mic switched off, padding) are not the room: they would pull the line under its noise
   const v = Array.from(db.subarray(a, b)).filter((x) => x > NO_SIGNAL).sort((x, y) => x - y);
   if (!v.length) return { thr: -200, loud: -200, floor: -200 };
-  const floor = v[Math.floor(v.length * 0.1)];
+  let floor = v[Math.floor(v.length * 0.1)];
   let loud = v[Math.floor(v.length * 0.95)];
   if (loud - floor < 15 && floor < -40) {
     // someone talks for only a few seconds of a long clip: the loudest half second tells how loud talking is here
     const top = v[Math.max(0, v.length - 1 - n(0.5))];
     if (top - floor >= 20) loud = top;
   }
+  // pauses made silent by a noise gate: what is left is nearly all talking, and its quiet word endings are not noise
+  if (v.length < (b - a) * 0.95) floor = Math.min(floor, loud - 35);
   const thr = Math.min(loud - 12, Math.max(floor + 6, floor + (loud - floor) * 0.35));
   return { thr, loud, floor };
 }
@@ -291,6 +293,8 @@ export async function cutPauses(strength: CutStrength, onlySelected: boolean) {
     .filter((c) => (!onlySelected || sel.has(c.id)) && !c.disabled && !c.reversedPath && !c.curve)
     .flatMap((c) => soundsFor(p0, c).map((snd) => ({ c, snd })));
   if (!targets.length) return S().showToast(onlySelected ? '메인 트랙에서 소리가 있는 영상 클립을 골라 주세요' : '메인 트랙에 소리가 있는 영상이 없어요');
+  // clips that can't be listened to are named in the message at the end, so nobody wonders why they are still whole
+  const skipped = main.clips.filter((c) => (!onlySelected || sel.has(c.id)) && (c.compound || mediaOf(p0, c)?.kind === 'video') && !targets.some((x) => x.c === c)).length;
   // pauses to remove, in timeline seconds
   const gapsAll: [number, number][] = [];
   const edges = new Set<number>(); // clip starts/ends: a pause running into one is cut right to it, not to a frame
@@ -341,5 +345,5 @@ export async function cutPauses(strength: CutStrength, onlySelected: boolean) {
   if (!gaps.length) return S().showToast('자를 만한 쉬는 구간이 없어요');
   S().update((p) => removeGaps(p, gaps));
   S().select(null);
-  S().showToast(`${onlySelected ? '고른 클립에서 ' : ''}쉬는 곳 ${gaps.length}군데, 모두 ${total.toFixed(1)}초를 잘랐어요 (되돌리기 ⌘Z)`);
+  S().showToast(`${onlySelected ? '고른 클립에서 ' : ''}쉬는 곳 ${gaps.length}군데, 모두 ${total.toFixed(1)}초를 잘랐어요${skipped ? `. 소리가 없거나, 꺼졌거나, 거꾸로·속도 곡선인 영상 ${skipped}개는 그대로 뒀어요` : ''} (되돌리기 ⌘Z)`);
 }

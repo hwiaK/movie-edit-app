@@ -1,9 +1,10 @@
 // A long video whose sound comes from several recordings, followed by a short one: "쉬는 구간 자르기" must cut the long
 // one all the way through, not only the short clips after it. Makes its own media in /tmp/aclong (needs espeak-ng).
-// usage: node scripts/autocut-long-test.mjs [halves|noisy|zeros|rare]
+// usage: node scripts/autocut-long-test.mjs [halves|noisy|zeros|rare|added]
 //   halves: two microphone recordings, each under one half of the long video
 //   noisy:  a voice recording plus a second one (guitar line) that only hisses loudly between a few loud notes
 //   zeros:  the recorder writes digital silence for the first fifth
+//   added:  plain clips, straight after putting them on the timeline (the last one is still selected)
 //   rare:   someone talks only for a few seconds of a long clip
 import { _electron as electron } from 'playwright';
 import { execFileSync } from 'node:child_process';
@@ -57,7 +58,7 @@ await win.evaluate(async ([D, kind, LONG]) => {
       cam.compound = { ref: 'cp' }; cam.mediaId = undefined;
     });
   }
-  store.getState().select(null);
+  if (kind !== 'added') store.getState().select(null); // 'added': the clip put on the timeline last is still selected
 }, [D, kind, LONG]);
 await win.click('.autocut .tool-btn');
 await win.click('.autocut-pop .wide-btn.primary');
