@@ -77,7 +77,7 @@ jobs:
           git commit -qm "Voice lab results"
           git push
 
-  # one-off trial: outside code runs here with read-only access; only trendlab-save may write, and only to lab/out5
+  # one-off trial: outside code runs here with read-only access; only trendlab-save may write, and only to lab/out6
   trendlab:
     if: ${{ inputs.only == 'trendlab' }}
     runs-on: ubuntu-latest
@@ -112,7 +112,7 @@ jobs:
               || curl -sSfL --retry 5 -o $f.gguf https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/main/$f.gguf
           done
           ls -l
-      - run: python3 lab/comic.py ${{ matrix.shard }} 5 /tmp/bin /tmp/m /tmp/out
+      - run: python3 lab/accent.py ${{ matrix.shard }} 5 /tmp/bin /tmp/m /tmp/out
       - name: Measure
         continue-on-error: true
         run: |
@@ -139,12 +139,12 @@ jobs:
           path: /tmp/out
       - run: |
           sudo apt-get update -q && sudo apt-get install -yq ffmpeg >/dev/null
-          mkdir -p lab/out5
-          cp /tmp/out/*.json /tmp/out/*.txt lab/out5/ || true
-          for f in /tmp/out/*.wav; do ffmpeg -v error -y -i "$f" -c:a flac "lab/out5/$(basename "$f" .wav).flac" || true; done
+          mkdir -p lab/out6
+          cp /tmp/out/*.json /tmp/out/*.txt lab/out6/ || true
+          for f in /tmp/out/*.wav; do ffmpeg -v error -y -i "$f" -c:a flac "lab/out6/$(basename "$f" .wav).flac" || true; done
           git config user.name trendlab
           git config user.email trendlab@users.noreply.github.com
-          git add lab/out5
+          git add lab/out6
           git commit -qm "Voice lab results"
           git pull -q --rebase
           git push
