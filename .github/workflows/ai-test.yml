@@ -99,13 +99,13 @@ jobs:
         run: |
           mkdir -p /tmp/out
           python -m venv /tmp/vx
-          /tmp/vx/bin/pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-          /tmp/vx/bin/pip install -q voxcpm==2.0.3 --extra-index-url https://download.pytorch.org/whl/cpu
+          /tmp/vx/bin/pip install -q torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+          /tmp/vx/bin/pip install -q voxcpm==2.0.3 torch==2.8.0 torchaudio==2.8.0 'torchcodec==0.7.*' 'transformers<5' --extra-index-url https://download.pytorch.org/whl/cpu
           /tmp/vx/bin/python -c "
           from huggingface_hub import snapshot_download as d, model_info as i
           s = i('openbmb/VoxCPM2'); print(s.sha, s.card_data)
           d('openbmb/VoxCPM2', revision=s.sha, local_dir='/tmp/m')" > /tmp/out/engine${{ matrix.shard }}.txt
-          (/tmp/vx/bin/pip freeze | grep -iE 'voxcpm|torch'; du -sh /tmp/m; free -g) >> /tmp/out/engine${{ matrix.shard }}.txt
+          (/tmp/vx/bin/pip freeze | grep -iE 'voxcpm|torch|transformers'; du -sh /tmp/m; free -g) >> /tmp/out/engine${{ matrix.shard }}.txt
       - name: Voices
         run: timeout 110m /tmp/vx/bin/python lab/vox.py ${{ matrix.shard }} 5 /tmp/m /tmp/out || test -n "$(ls /tmp/out/*.wav)"
       - name: Measure
