@@ -98,6 +98,8 @@ if (chip === 'gpu') {
         return b;
       };
       g.device = d;
+      // the chip fails again right after the fresh start: now the processor has to take over
+      if (g.broken) setTimeout(() => { g.again = true; d.destroy(); }, 20000);
       return d;
     };
     let last = '';
@@ -128,7 +130,8 @@ ok(`transcribed (${model})`, !r.err, `${r.err ?? ''} ${((Date.now() - t0) / 1000
 if (chip === 'gpu') {
   const g = await win.evaluate(() => { const { device, ...rest } = window.__gpu; return rest; });
   say('notice', 'chip ' + JSON.stringify({ ...g, marks: g.marks.filter((x) => !/받는 중/.test(x)) }));
-  ok('the chip was used and broken off', g.devices > 0 && !!g.broken, g.broken);
+  ok('the chip was used and broken off twice', g.devices > 1 && !!g.broken && !!g.again, g.broken);
+  ok('the processor took over', g.marks.some((x) => x.includes('프로세서로')));
   const talk = truth.filter((x) => x.good);
   const got = (x) => (r.list ?? []).some((y) => y.s < x.e && y.e > x.s);
   ok('written down to the end', talk.filter(got).length >= talk.length * 0.8 && got(talk[talk.length - 2]), (r.list ?? []).map((x) => x.heard).join(' / '));
