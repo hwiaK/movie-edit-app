@@ -1,0 +1,51 @@
+7936080b41163874f38610f46f438e2c0757f9fd language:
+- zh
+- en
+- ar
+- my
+- da
+- nl
+- fi
+- fr
+- de
+- el
+- he
+- hi
+- id
+- it
+- ja
+- km
+- ko
+- lo
+- ms
+- 'no'
+- pl
+- pt
+- ru
+- es
+- sw
+- sv
+- tl
+- th
+- tr
+- vi
+library_name: voxcpm
+license: apache-2.0
+pipeline_tag: text-to-speech
+tags:
+- text-to-speech
+- tts
+- multilingual
+- voice-cloning
+- voice-design
+- diffusion
+- audio
+torch==2.16.0+cpu
+torch-complex==0.4.4
+torchaudio==2.11.1+cpu
+torchcodec==1.0.0+cpu
+voxcpm==2.0.3
+4.7G	/tmp/m
+               total        used        free      shared  buff/cache   available
+Mem:              15           1           4           0          10          13
+Swap:              2           0           2
