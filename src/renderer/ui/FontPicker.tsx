@@ -12,6 +12,10 @@ const GROUPS: { id: Group; name: string }[] = [
   { id: 'local', name: '내 컴퓨터' },
 ];
 
+const CATS = [
+  { id: '', name: '모두' }, { id: 'gothic', name: '고딕' }, { id: 'title', name: '굵은 제목' }, { id: 'cute', name: '귀여운' }, { id: 'hand', name: '손글씨' }, { id: 'serif', name: '명조' },
+];
+
 export function fontLabel(value: string) {
   return FONTS.find((f) => f.value === value)?.name ?? BUNDLED_FONTS.find((f) => f.value === value)?.name ?? familyOf(value);
 }
@@ -20,6 +24,7 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (v: s
   const [open, setOpen] = useState(false);
   const [group, setGroup] = useState<Group>(() => (BUNDLED_FONTS.find((f) => f.value === value)?.group ?? 'ko') as Group);
   const [q, setQ] = useState('');
+  const [cat, setCat] = useState('');
   const [local, setLocal] = useState<string[] | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -37,10 +42,10 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (v: s
     let list: Item[];
     if (group === 'basic') list = FONTS;
     else if (group === 'local') list = (local ?? []).map((f) => ({ name: f, value: `"${f}", sans-serif` }));
-    else list = BUNDLED_FONTS.filter((f) => f.group === group);
+    else list = BUNDLED_FONTS.filter((f) => f.group === group && (group !== 'ko' || !cat || f.cat === cat));
     const qq = q.trim().toLowerCase();
     return qq ? list.filter((f) => f.name.toLowerCase().includes(qq) || f.value.toLowerCase().includes(qq)) : list;
-  }, [group, local, q]);
+  }, [group, local, q, cat]);
 
   const sample = group === 'en' ? 'Hello Movie 123' : group === 'local' ? '가나다 Abc 123' : '가나다라 Abc';
   return (
@@ -53,6 +58,7 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (v: s
           <div className="seg">
             {GROUPS.map((g) => <button key={g.id} className={group === g.id ? 'on' : ''} onClick={() => setGroup(g.id)}>{g.name}</button>)}
           </div>
+          {group === 'ko' && <div className="group-chips">{CATS.map((c) => <button key={c.id} className={c.id === cat ? 'on' : ''} onClick={() => setCat(c.id)}>{c.name}</button>)}</div>}
           <input className="font-search" placeholder="글꼴 찾기" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
           <div className="font-list">
             {group === 'local' && local === null && <p className="muted">내 컴퓨터 글꼴을 불러오는 중…</p>}

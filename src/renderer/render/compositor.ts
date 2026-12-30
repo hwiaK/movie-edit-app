@@ -4,6 +4,8 @@ import { personMask } from '../lib/segment';
 import { AnimProp, Clip, FilterSettings, Project, TextStyle, Track } from '../model/types';
 import { FILTER_PRESETS } from '../model/defaults';
 import { defOf, innerView } from '../model/compound';
+import { drawTextAtOrigin, isRich, LETTER_INS, loopMods, measureText } from './textArt';
+import { applyEffect2, effectShape } from './effects2';
 import { clamp, easeInOut, easeOut, easeOutBack, lerp } from '../lib/util';
 
 export interface Drawable {
@@ -37,6 +39,7 @@ interface Mods {
   rotation: number;
   blur: number; // px at 1080
   chars: number; // 0..1 typewriter
+  enter?: { type: string; q: number }; // letters coming in one by one
   clipPath?: (ctx: Ctx, W: number, H: number) => void;
 }
 const noMods = (): Mods => ({ alpha: 1, dx: 0, dy: 0, scale: 1, rotation: 0, blur: 0, chars: 1 });
@@ -142,6 +145,7 @@ function applyAnim(m: Mods, type: string, q: number, entering: boolean) {
     // un-blur without fading through black; a slight zoom hides the soft edges blur creates
     case 'blur': m.blur += away * 40; m.scale *= 1 + away * 0.06; break;
     case 'typewriter': m.chars = q; break;
+    default: if (LETTER_INS.includes(type)) m.enter = { type, q };
   }
 }
 
@@ -165,6 +169,7 @@ function combine(a: Mods, b: Partial<Mods>): Mods {
     rotation: a.rotation + (b.rotation ?? 0),
     blur: a.blur + (b.blur ?? 0),
     chars: Math.min(a.chars, b.chars ?? 1),
+    enter: a.enter ?? b.enter,
     clipPath: b.clipPath ?? a.clipPath,
   };
 }
@@ -172,77 +177,6 @@ function combine(a: Mods, b: Partial<Mods>): Mods {
 // ---------- text ----------
 export function textFontSize(style: TextStyle, W: number, H: number) {
   return style.size * (Math.min(W, H) / 1080);
-}
-
-function fontString(style: TextStyle, px: number) {
-  return `${style.italic ? 'italic ' : ''}${style.bold ? '700' : '400'} ${px.toFixed(1)}px ${style.font}`;
-}
-
-function measureText(ctx: Ctx, style: TextStyle, px: number) {
-  ctx.font = fontString(style, px);
-  (ctx as CanvasRenderingContext2D).letterSpacing = `${(style.letterSpacing * px) / 20}px`;
-  const lines = style.content.split('\n');
-  const widths = lines.map((l) => ctx.measureText(l || ' ').width);
-  const lh = px * style.lineHeight;
-  return { lines, widths, w: Math.max(1, ...widths), h: lh * lines.length, lh };
-}
-
-function hexToRgba(hex: string, a: number) {
-  const h = hex.replace('#', '');
-  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h.slice(0, 6), 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-}
-
-function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
-/** draws text centred at (0,0) in the current transform; returns its box size */
-function drawTextAtOrigin(ctx: Ctx, style: TextStyle, px: number, chars: number) {
-  const m = measureText(ctx, style, px);
-  const pad = px * 0.3;
-  const boxW = m.w + pad * 2;
-  const boxH = m.h + pad * 1.2;
-  if (style.bgOpacity > 0) {
-    ctx.fillStyle = hexToRgba(style.bgColor, style.bgOpacity);
-    roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, px * 0.22);
-    ctx.fill();
-  }
-  let remaining = chars >= 1 ? Infinity : Math.floor(style.content.replace(/\n/g, '').length * chars);
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = style.align;
-  ctx.lineJoin = 'round';
-  const top = -m.h / 2 + m.lh / 2;
-  m.lines.forEach((line, i) => {
-    if (remaining <= 0) return;
-    const text = remaining === Infinity ? line : line.slice(0, remaining);
-    if (remaining !== Infinity) remaining -= line.length;
-    const x = style.align === 'left' ? -m.w / 2 : style.align === 'right' ? m.w / 2 : 0;
-    const y = top + i * m.lh;
-    if (style.shadow) {
-      ctx.shadowColor = 'rgba(0,0,0,0.55)';
-      ctx.shadowBlur = px * 0.12;
-      ctx.shadowOffsetY = px * 0.04;
-    }
-    if (style.strokeWidth > 0) {
-      ctx.strokeStyle = style.strokeColor;
-      ctx.lineWidth = (style.strokeWidth * px) / 36;
-      ctx.strokeText(text, x, y);
-      ctx.shadowColor = 'transparent';
-    }
-    ctx.fillStyle = style.color;
-    ctx.fillText(text, x, y);
-    ctx.shadowColor = 'transparent';
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
-  });
-  return { w: boxW, h: boxH };
 }
 
 // ---------- one clip ----------
@@ -286,18 +220,26 @@ function drawClip(
   if (!clip.text && !clip.board && !clip.sticker && !d) return;
   if (clip.sticker && clip.sticker.kind !== 'emoji' && !d) return;
 
-  const x = propValue(clip, 'x', lt) * W + m.dx * W;
-  const y = propValue(clip, 'y', lt) * H + m.dy * H;
-  const scale = propValue(clip, 'scale', lt) * m.scale;
-  const rot = propValue(clip, 'rotation', lt) + m.rotation;
-  const alpha = clamp(propValue(clip, 'opacity', lt), 0, 1) * m.alpha;
+  let x = propValue(clip, 'x', lt) * W + m.dx * W;
+  let y = propValue(clip, 'y', lt) * H + m.dy * H;
+  let scale = propValue(clip, 'scale', lt) * m.scale;
+  let rot = propValue(clip, 'rotation', lt) + m.rotation;
+  // repeating movement: drawn only, so the selection frame and its handles stay still
+  const lp = loopMods(clip.text ? clip.text.motion : clip.loop, lt);
+  const alpha = clamp(propValue(clip, 'opacity', lt), 0, 1) * m.alpha * lp.alpha;
   const size = contentSize(ctx, clip, W, H, d);
   boxes?.set(clip.id, { cx: x, cy: y, w: size.w * scale, h: size.h * scale, rotation: rot });
+  x += lp.dx * Math.min(W, H);
+  y += lp.dy * Math.min(W, H);
+  scale *= lp.scale;
+  rot += lp.rotation;
 
   const rf = resolveFilter(clip.filter);
   const blend = clip.blend && clip.blend !== 'source-over' ? (clip.blend as GlobalCompositeOperation) : null;
   const cut = clip.cutout && clip.mediaId && d ? clip.cutout : null;
-  const needsLayer = (!clip.text && !clip.board && (Math.abs(rf.temperature) > 0.01 || rf.vignette > 0.01)) || !!clip.mask || !!blend || !!cut;
+  const needsLayer = (!clip.text && !clip.board && (Math.abs(rf.temperature) > 0.01 || rf.vignette > 0.01)) || !!clip.mask || !!blend || !!cut
+    // several passes would show through each other while fading
+    || (!!clip.text && isRich(clip.text) && alpha < 0.999);
   const blurPx = (m.blur * Math.min(W, H)) / 1080;
 
   let target: Ctx = ctx;
@@ -313,7 +255,7 @@ function drawClip(
   }
   target.translate(x, y);
   target.rotate((rot * Math.PI) / 180);
-  target.scale(scale * (clip.flipH ? -1 : 1), scale * (clip.flipV ? -1 : 1));
+  target.scale(scale * lp.sx * (clip.flipH ? -1 : 1), scale * (clip.flipV ? -1 : 1));
   if (!layer) target.globalAlpha = alpha;
 
   if (clip.board) {
@@ -321,7 +263,7 @@ function drawClip(
     boardLayout(target, clip.board, W, H).draw(target, lt);
   } else if (clip.text) {
     if (blurPx > 0.05) target.filter = `blur(${blurPx.toFixed(2)}px)`;
-    drawTextAtOrigin(target, clip.text, textFontSize(clip.text, W, H), m.chars);
+    drawTextAtOrigin(target, clip.text, textFontSize(clip.text, W, H), { chars: m.chars, lt: Math.max(0, lt), enter: m.enter });
   } else if (clip.sticker?.kind === 'emoji') {
     const px = size.h * 0.85;
     target.font = `${px}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
@@ -605,6 +547,40 @@ function drawTransition(
       }
       break;
     }
+    case 'heart':
+    case 'star':
+    case 'diamond': {
+      A({});
+      const R = Math.hypot(W, H) * (spec.type === 'diamond' ? 0.75 : 1.35) * p;
+      B({ clipPath: (c) => effectShape(c, spec.type, W / 2, H / 2 + (spec.type === 'heart' ? R * 0.12 : 0), Math.max(0.5, R)) });
+      break;
+    }
+    case 'clock':
+      A({});
+      B({ clipPath: (c) => { c.beginPath(); c.moveTo(W / 2, H / 2); c.arc(W / 2, H / 2, Math.hypot(W, H), -Math.PI / 2, -Math.PI / 2 + Math.max(0.0001, p) * Math.PI * 2); c.closePath(); } });
+      break;
+    case 'blinds': {
+      A({});
+      const horiz = vx !== 0, n = 8, step = (horiz ? W : H) / n;
+      B({ clipPath: (c) => { c.beginPath(); for (let i = 0; i < n; i++) if (horiz) c.rect(i * step, 0, step * p + 0.5, H); else c.rect(0, i * step, W, step * p + 0.5); } });
+      break;
+    }
+    case 'doors':
+      A({});
+      B({ clipPath: (c) => { c.beginPath(); if (vx !== 0) c.rect((W / 2) * (1 - p), 0, W * p, H); else c.rect(0, (H / 2) * (1 - p), W, H * p); } });
+      break;
+    case 'zoom-through': {
+      // fast push into the old picture, landing in the new one
+      const q = p < 0.5 ? p * 2 : (1 - p) * 2;
+      if (p < 0.5) A({ scale: 1 + q * q * 1.8, blur: q * 26 }); else B({ scale: 1 + q * q * 0.7, blur: q * 26 });
+      break;
+    }
+    case 'glitch': {
+      const k = Math.floor(p * 14);
+      if ((p < 0.5) !== (k % 5 === 2)) A({}); else B({});
+      if (k % 2 === 0) applyEffect2(ctx, 'glitch', 1, k / 14 + 0.05, 1, W, H, () => { const sc = getScratch('fx', W, H); sc.ctx.drawImage(ctx.canvas as OffscreenCanvas, 0, 0); return sc.c; }, noise);
+      break;
+    }
     case 'blur': A({ blur: p * 40, scale: 1 + p * 0.06 }); B({ blur: (1 - p) * 40, scale: 1 + (1 - p) * 0.06, alpha: p }); break;
     case 'spin': A({ rotation: p * 120, scale: 1 - p * 0.5, alpha: 1 - p }); B({ rotation: (p - 1) * 120, scale: lerp(0.5, 1, p), alpha: p }); break;
     case 'fade':
@@ -648,6 +624,7 @@ function applyEffect(ctx: Ctx, clip: Clip, t: number, W: number, H: number) {
   const prog = Math.min(1, Math.max(0, lt / Math.max(0.01, clip.duration)));
   const ease = prog * prog * (3 - 2 * prog);
   const rnd = (i: number) => { const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
+  if (applyEffect2(ctx, fx.type, s, lt, clip.duration, W, H, snap, noise)) return;
   switch (fx.type) {
     case 'zoom-in':
     case 'zoom-out': {

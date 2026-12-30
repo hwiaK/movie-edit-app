@@ -53,7 +53,7 @@ export function defaultCats(src: Clip, p: Project): AttrCat[] {
   if (src.chroma) changed.push('chroma');
   if (src.mask) changed.push('mask');
   if (src.blend) changed.push('blend');
-  if (src.animIn || src.animOut) changed.push('anim');
+  if (src.animIn || src.animOut || src.loop) changed.push('anim');
   if (src.transition) changed.push('transition');
   if (src.speed !== 1) changed.push('speed');
   if (src.volume !== 1 || src.keyframes.volume?.length || src.fadeIn || src.fadeOut) changed.push('audio');
@@ -123,6 +123,7 @@ export function pasteAttributes(ids: string[], cats: AttrCat[]) {
       if (cats.includes('anim') && isVisual) {
         c.animIn = src.animIn && { ...src.animIn, duration: Math.min(src.animIn.duration, c.duration / 2) };
         c.animOut = src.animOut && { ...src.animOut, duration: Math.min(src.animOut.duration, c.duration / 2) };
+        if (!c.text && !src.text) c.loop = clone(src.loop);
       }
       if (cats.includes('transition') && f.track.kind !== 'audio' && (!!c.mediaId || !!c.compound) && prevAdjacent(f.track, c, p.fps)) {
         c.transition = src.transition && { ...clone(src.transition), duration: Math.min(src.transition.duration, c.duration) };

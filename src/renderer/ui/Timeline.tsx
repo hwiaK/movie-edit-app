@@ -14,9 +14,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../model/store';
 import { Clip, Marker, Media, Project, Track } from '../model/types';
 import { projectDuration, EFFECTS } from '../model/defaults';
-import { STICKERS } from '../model/stickers';
+import { stickerName as STICKER_NAME } from '../model/stickers';
 
-const STICKER_NAME = (id: string) => STICKERS.find((s) => s.id === id)?.name ?? '스티커';
 import { addTrack, cleanupTracks, moveAudioClips, moveTrackTo, trackAccepts, closeGaps, findClip, freeTrack, maxDuration, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, followMain, positionPlace, shiftVolumeKeys, snap, snapPoints, sortTrack } from '../model/ops';
 import { fmtTime } from '../lib/util';
 import { getPeaks, onWaveformReady, PEAKS_PER_SEC } from '../lib/waveform';

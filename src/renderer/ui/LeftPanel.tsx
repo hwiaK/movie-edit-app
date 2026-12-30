@@ -2,11 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { getFilmstrip } from '../lib/filmstrip';
 import { Media } from '../model/types';
 import { LeftTab, useStore } from '../model/store';
-import { EFFECTS, FILTER_PRESETS, TEXT_PRESETS, TRANSITIONS } from '../model/defaults';
-import { EMOJIS, STICKERS, STICKER_GROUPS, stickerUrl } from '../model/stickers';
+import { EFFECT_GROUPS, EFFECTS, FILTER_PRESETS, TRANSITIONS } from '../model/defaults';
+import { TEXT_GROUPS, TEXT_PRESETS, WORD_STICKERS } from '../model/textLooks';
+import { EMOJIS, STICKERS, STICKERS_3D, STICKER_3D_GROUPS, STICKER_GROUPS, stickerUrl } from '../model/stickers';
+import { LOOPS } from '../render/textArt';
+import { EffectTile, GroupChips, TextTile } from './LookTiles';
 import { fmtTime } from '../lib/util';
 import {
-  addEffect, addMediaToTimeline, addSticker, addText, applyFilterPreset, applyTransition, exportSrt, importMedia, importSrt,
+  addEffect, addMediaToTimeline, addSticker, addText, applyFilterPreset, applyTextPreset, applyTextPresetToCaptions, applyTransition, exportSrt, importMedia, importSrt,
   isRecording, toggleRecording,
 } from '../lib/actions';
 import { syncFolder } from '../lib/folderSync';
@@ -146,29 +149,31 @@ function AutoCaptionBox() {
 }
 
 function TextTab() {
+  const [group, setGroup] = useState(TEXT_GROUPS[1]);
+  const [last, setLast] = useState<string | null>(null);
+  const project = useStore((s) => s.project);
+  const selectedId = useStore((s) => s.selectedId);
+  const onText = !!(project && findClip(project, selectedId)?.clip.text);
+  const pick = (id: string) => {
+    setLast(id);
+    if (!applyTextPreset(id)) addText(id, id === 'caption' ? '자막을 입력하세요' : '텍스트');
+  };
   return (
     <div>
       <button className="wide-btn primary" onClick={() => addText('plain')}><Icon name="plus" /> 기본 텍스트 추가</button>
-      <h4>텍스트 스타일</h4>
-      <div className="preset-grid text-presets">
-        {TEXT_PRESETS.map((p) => (
-          <button key={p.id} className="text-preset" onClick={() => addText(p.id, p.name === '자막' ? '자막을 입력하세요' : '텍스트')}>
-            <span
-              style={{
-                color: p.style.color ?? '#fff',
-                background: p.style.bgOpacity ? p.style.bgColor : undefined,
-                WebkitTextStroke: p.style.strokeWidth ? `${Math.min(3, p.style.strokeWidth / 4)}px ${p.style.strokeColor}` : undefined,
-                fontFamily: p.style.font,
-                fontWeight: p.style.bold === false ? 400 : 800,
-                textShadow: p.style.shadow === false ? undefined : '0 2px 6px rgba(0,0,0,.6)',
-              }}
-            >
-              가Aa
-            </span>
+      <h4>글자 모양 <small className="muted">{TEXT_PRESETS.length}가지</small></h4>
+      <p className="hint">{onText ? '누르면 고른 글자의 모양이 바뀌어요.' : '누르면 재생 위치에 새 글자가 들어가요. 글자를 먼저 고르면 그 글자의 모양이 바뀌어요.'} 마우스를 올리면 움직임이 보여요.</p>
+      <GroupChips groups={TEXT_GROUPS} value={group} onChange={setGroup} />
+      <div className="preset-grid text-presets looks">
+        {TEXT_PRESETS.filter((p) => p.group === group).map((p) => (
+          <button key={p.id} className={`text-preset ${last === p.id ? 'active' : ''}`} data-look={p.id} onClick={() => pick(p.id)}>
+            <TextTile style={p.style} />
             <small>{p.name}</small>
           </button>
         ))}
       </div>
+      <button className="wide-btn" disabled={!last} onClick={() => last && applyTextPresetToCaptions(last)}
+        title="크기와 위치는 그대로 두고 모양만 바꿔요">이 모양을 모든 자막에 입히기</button>
       <MyStylesBrowser />
       <h4>자막</h4>
       <AutoCaptionBox />
@@ -199,12 +204,7 @@ function MyStylesBrowser() {
           <button key={st.id} className={`text-preset my-style-tile ${picked === st.id ? 'active' : ''}`} draggable title="더블클릭: 고른 글자에 적용 (없으면 새로 넣기) · 타임라인 글자 위로 끌어다 놓기"
             onDragStart={(e) => e.dataTransfer.setData('application/x-moa-textstyle', st.id)}
             onClick={() => setPicked(st.id)} onDoubleClick={() => applyTextStyle(st.id)}>
-            <span style={{
-              color: st.style.color, fontFamily: st.style.font, fontWeight: st.style.bold ? 800 : 400,
-              background: st.style.bgOpacity > 0.05 ? st.style.bgColor : undefined,
-              WebkitTextStroke: st.style.strokeWidth ? `${Math.min(3, st.style.strokeWidth / 4)}px ${st.style.strokeColor}` : undefined,
-              textShadow: st.style.shadow ? '0 2px 6px rgba(0,0,0,.6)' : undefined,
-            }}>가Aa</span>
+            <TextTile style={st.style} />
             {naming === st.id ? (
               <input autoFocus defaultValue={st.name} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') { renameTextStyle(st.id, e.currentTarget.value); setNaming(null); } if (e.key === 'Escape') setNaming(null); }}
                 onBlur={(e) => { renameTextStyle(st.id, e.currentTarget.value); setNaming(null); }} />
@@ -227,32 +227,57 @@ function MyStylesBrowser() {
   );
 }
 
+const STICKER_TABS = [...new Set(['예능 글자', ...STICKER_3D_GROUPS, ...STICKER_GROUPS, '이모지'])];
+
 function StickerTab() {
+  const [group, setGroup] = useState(STICKER_3D_GROUPS[0]);
+  const [loop, setLoop] = useState('');
+  const [q, setQ] = useState('');
   const addImage = async () => {
     const paths = await window.moa.openMedia();
-    for (const p of paths) addSticker('image', /\.hei[cf]$/i.test(p) ? await window.moa.convertHeic(p).catch(() => p) : p);
+    for (const p of paths) addSticker('image', /\.hei[cf]$/i.test(p) ? await window.moa.convertHeic(p).catch(() => p) : p, loop);
   };
+  const qq = q.trim();
+  const d3 = STICKERS_3D.filter((s) => (qq ? s.name.includes(qq) || s.ch === qq || s.group.includes(qq) : s.group === group));
+  const flat = STICKERS.filter((s) => (qq ? s.name.includes(qq) : s.group === group));
+  const words = WORD_STICKERS.filter((w) => (qq ? w.text.includes(qq) : group === '예능 글자'));
+  const none = !d3.length && !flat.length && !words.length;
   return (
     <div>
       <button className="wide-btn" onClick={addImage}><Icon name="plus" /> 내 이미지로 스티커 만들기</button>
-      {STICKER_GROUPS.map((g) => (
-        <div key={g}>
-          <h4>{g}</h4>
-          <div className="sticker-grid">
-            {STICKERS.filter((s) => s.group === g).map((s) => (
-              <button key={s.id} className="sticker-item" title={s.name} onClick={() => addSticker('svg', s.id)}>
-                <img src={stickerUrl(s.id)} alt={s.name} />
-              </button>
-            ))}
-          </div>
+      <input className="sticker-search" placeholder="스티커 찾기 (예: 하트, 강아지)" value={q} onChange={(e) => setQ(e.target.value)} />
+      {!qq && <GroupChips groups={STICKER_TABS} value={group} onChange={setGroup} />}
+      {group !== '예능 글자' || qq ? (
+        <label className="loop-pick">움직임
+          <select value={loop} onChange={(e) => setLoop(e.target.value)}>
+            <option value="">없음</option>
+            {LOOPS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+        </label>
+      ) : <p className="hint">넣은 뒤 오른쪽 패널에서 글자를 마음대로 바꿀 수 있어요.</p>}
+      {words.length > 0 && (
+        <div className="preset-grid looks">
+          {words.map((w) => (
+            <button key={w.text} className="text-preset" title={w.text} onClick={() => addText(w.look, w.text)}>
+              <TextTile style={TEXT_PRESETS.find((p) => p.id === w.look)!.style} text={w.text} />
+            </button>
+          ))}
         </div>
-      ))}
-      <h4>이모지</h4>
-      <div className="sticker-grid emoji">
-        {EMOJIS.map((e) => (
-          <button key={e} className="sticker-item" onClick={() => addSticker('emoji', e)}>{e}</button>
+      )}
+      <div className="sticker-grid">
+        {d3.map((s) => (
+          <button key={s.id} className={`sticker-item ${loop ? 'loop-' + loop : ''}`} title={s.name} onClick={() => addSticker('svg', s.id, loop)}><img src={stickerUrl(s.id)} alt={s.name} loading="lazy" /></button>
+        ))}
+        {flat.map((s) => (
+          <button key={s.id} className={`sticker-item ${loop ? 'loop-' + loop : ''}`} title={s.name} onClick={() => addSticker('svg', s.id, loop)}><img src={stickerUrl(s.id)} alt={s.name} loading="lazy" /></button>
         ))}
       </div>
+      {!qq && group === '이모지' && (
+        <div className="sticker-grid emoji">
+          {EMOJIS.map((e) => <button key={e} className="sticker-item" onClick={() => addSticker('emoji', e, loop)}>{e}</button>)}
+        </div>
+      )}
+      {qq && none && <p className="muted center">"{qq}" 스티커를 찾지 못했어요</p>}
     </div>
   );
 }
@@ -292,19 +317,21 @@ function ClipFxTiles() {
 }
 
 function EffectTab() {
+  const [group, setGroup] = useState(EFFECT_GROUPS[0]);
   return (
     <div>
-      <ClipFxTiles />
-      <h4>화면 효과 <small className="muted">따로 한 겹 올리기</small></h4>
-      <p className="hint">재생 위치에 2초 길이로 들어가고, 그 아래 모든 화면에 적용돼요.</p>
+      <h4>화면 효과 <small className="muted">{EFFECTS.length}가지 · 따로 한 겹 올리기</small></h4>
+      <p className="hint">재생 위치에 2초 길이로 들어가고, 그 아래 모든 화면에 적용돼요. 마우스를 올리면 움직임이 보여요.</p>
+      <GroupChips groups={EFFECT_GROUPS} value={group} onChange={setGroup} />
       <div className="preset-grid">
-        {EFFECTS.map((e) => (
+        {EFFECTS.filter((e) => e.group === group).map((e) => (
           <button key={e.id} className={`fx-item fx-${e.id}`} onClick={() => addEffect(e.id)}>
-            <span className="fx-swatch"><Icon name="effect" size={20} /></span>
+            <EffectTile type={e.id} />
             <small>{e.name}</small>
           </button>
         ))}
       </div>
+      <ClipFxTiles />
     </div>
   );
 }

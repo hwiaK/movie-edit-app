@@ -2,6 +2,7 @@ import { rippleDelete } from './autocut';
 import { useStore } from '../model/store';
 import { AnimProp, BoardData, Clip, Media, Project } from '../model/types';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
+import { presetText } from '../model/textLooks';
 import {
   addTrack, carve, cleanupTracks, cutKeys, fillGaps, insertMain, positionPlace, setSpeed, settleLength, slideClip, clipForMedia, closeGaps, findClip, followMain, freeTrack, mediaOf, prevAdjacent, removeClip, resolveOverlaps, splitClip, trackEnd, trackFor,
 } from '../model/ops';
@@ -91,12 +92,29 @@ export function addText(presetId = 'plain', content = '텍스트를 입력하세
   S().update((p) => {
     const dur = asCaption ? 2.5 : 3;
     const tr = freeTrack(p, 'text', time, dur);
-    const c = makeClip({ start: time, duration: dur, text: { ...defaultText(content), ...preset.style, isCaption: asCaption } });
+    const c = makeClip({ start: time, duration: dur, text: { ...defaultText(content), ...(preset.size ? { size: asCaption ? 56 : preset.size } : {}), ...structuredClone(preset.style), isCaption: asCaption } });
     if (asCaption) c.transform.y = 0.84;
     tr.clips.push(c);
     id = c.id;
   });
   S().select(id);
+}
+
+/** puts a ready-made look on texts: the given ones, or the selected ones. False when there was no text to change */
+export function applyTextPreset(presetId: string, ids?: string[]) {
+  const preset = TEXT_PRESETS.find((x) => x.id === presetId), p = S().project;
+  if (!preset || !p) return false;
+  const list = (ids ?? selectedIds()).filter((id) => findClip(p, id)?.clip.text);
+  if (!list.length || blocked(list)) return false;
+  S().update((q) => { for (const id of list) { const c = findClip(q, id)?.clip; if (c?.text) c.text = presetText(c.text, preset); } });
+  return true;
+}
+/** every caption gets the ready-made look (size and place stay) */
+export function applyTextPresetToCaptions(presetId: string) {
+  const p = S().project;
+  const ids = p ? p.tracks.flatMap((t) => t.clips).filter((c) => c.text?.isCaption).map((c) => c.id) : [];
+  if (!ids.length) return S().showToast('자막이 없어요. 먼저 자막을 만들어 주세요');
+  if (applyTextPreset(presetId, ids)) S().showToast(`자막 ${ids.length}개에 모양을 입혔어요`);
 }
 
 export function addBoard(data: BoardData) {
@@ -113,7 +131,7 @@ export function addBoard(data: BoardData) {
   S().select(id);
 }
 
-export function addSticker(kind: 'svg' | 'emoji' | 'image', value: string) {
+export function addSticker(kind: 'svg' | 'emoji' | 'image', value: string, loop?: string) {
   if (kind === 'image' && !value.startsWith('data:') && kindFromPath(value) !== 'image') return S().showToast('스티커로는 사진 파일(PNG, JPG 등)만 쓸 수 있어요');
   const { time } = S();
   let id = '';
@@ -121,6 +139,7 @@ export function addSticker(kind: 'svg' | 'emoji' | 'image', value: string) {
     const tr = freeTrack(p, 'sticker', time, 3);
     const c = makeClip({ start: time, duration: 3, sticker: { kind, value } });
     c.animIn = { type: 'pop', duration: 0.4 };
+    if (loop) c.loop = { type: loop, speed: 1 };
     tr.clips.push(c);
     id = c.id;
   });

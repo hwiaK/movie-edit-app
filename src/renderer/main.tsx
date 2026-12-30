@@ -1,3 +1,5 @@
+import { EFFECTS, TEXT_PRESETS } from './model/defaults';
+import { STICKERS, STICKERS_3D, stickerUrl } from './model/stickers';
 import * as beats from './lib/beats';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -25,5 +27,8 @@ import './styles/app.css';
 (window as unknown as { __moaAutoEdit: unknown }).__moaAutoEdit = { ...autoedit, ...transcript };
 (window as unknown as { __moaBeats: unknown }).__moaBeats = beats;
 (window as unknown as { __moaBoards: unknown }).__moaBoards = { parseBoardText, defaultBoard };
+(window as unknown as { __moaStickers: unknown }).__moaStickers = () => [...STICKERS, ...STICKERS_3D].map((s) => ({ id: s.id, url: stickerUrl(s.id) }));
+(window as unknown as { __looks: unknown }).__looks = () => TEXT_PRESETS.map((p) => [p.id, p.name]);
+(window as unknown as { __fx: unknown }).__fx = () => EFFECTS.map((e) => e.id);
 
 createRoot(document.getElementById('root')!).render(<App />);

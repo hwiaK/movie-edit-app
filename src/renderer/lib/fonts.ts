@@ -16,6 +16,7 @@ export async function ensureProjectFonts(project: Project) {
           jobs.push(document.fonts.load(`${w} 40px ${c.board.font}`, sample).catch(() => null));
         }
       }
+      if (c.effect?.type === 'rec') jobs.push(document.fonts.load('700 34px "Galmuri11"', 'REC0').catch(() => null));
       if (!c.text) continue;
       const key = `${c.text.bold ? 700 : 400}|${c.text.italic ? 'i' : ''}|${c.text.font}`;
       if (seen.has(key)) continue;

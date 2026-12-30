@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { useStore } from '../model/store';
 import { Clip, Project } from '../model/types';
 import { findClip } from '../model/ops';
+import { restyled } from '../model/textLooks';
 import { SavedTextStyle, savedTextStyles, setSavedTextStyles } from './prefs';
 import { addText } from './actions';
 
@@ -36,7 +37,7 @@ export function removeTextStyle(id: string) {
 }
 
 function put(c: Clip, st: SavedTextStyle) {
-  c.text = { ...c.text!, ...st.style, content: c.text!.content, isCaption: c.text!.isCaption };
+  c.text = restyled(c.text!, st.style);
   if (st.pos) {
     c.transform.x = st.pos.x;
     c.transform.y = st.pos.y;

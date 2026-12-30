@@ -1,13 +1,14 @@
 import { ColorInput } from './ColorPicker';
+import { DECOS, LETTER_LOOPS, LOOPS } from '../render/textArt';
 import { applyTextStyle, removeTextStyle, saveTextStyle, useSavedTextStyles } from '../lib/textStyles';
 import { clearMarkers, cutAtBeats, findBeats, fitClipsToBeats } from '../lib/beats';
 import React, { useEffect, useRef, useState } from 'react';
 import { loadSegmenter, onSegmenterReady, segmenterReady } from '../lib/segment';
 import { useStore } from '../model/store';
 import { levelAt, MAX_VOLUME, putKey, removeKey } from '../model/volume';
-import { AnimProp, Clip, MaskSpec, Project } from '../model/types';
+import { AnimProp, BoxShape, Clip, MaskSpec, Project, TextStyle } from '../model/types';
 import {
-  ANIMATIONS_IN, ANIMATIONS_OUT, ASPECTS, EFFECTS, FILTER_PRESETS, TEXT_PRESETS, TRANSITIONS, defaultFilter,
+  ANIMATIONS_IN, ANIMATIONS_OUT, ASPECTS, EFFECT_GROUPS, EFFECTS, FILTER_PRESETS, TEXT_PRESETS, TRANSITIONS, defaultFilter,
 } from '../model/defaults';
 import { closeGaps, findClip, maxDuration, mediaOf, prevAdjacent, resolveOverlaps, followMain } from '../model/ops';
 import { copyAttributes, openPasteAttributes } from '../lib/attributes';
@@ -391,6 +392,59 @@ function SpeakBox({ clip }: { clip: Clip }) {
   );
 }
 
+const BOX_SHAPES: { v: BoxShape; l: string }[] = [
+  { v: 'round', l: '둥근 상자' }, { v: 'lines', l: '줄마다' }, { v: 'pill', l: '알약' }, { v: 'sharp', l: '네모' }, { v: 'slant', l: '기울인' }, { v: 'under', l: '형광펜' }, { v: 'bar', l: '옆줄' }, { v: 'speech', l: '말풍선' }, { v: 'card', l: '겹친 카드' }, { v: 'tape', l: '테이프' },
+];
+
+/** glow, second outline, colour blend, block shadow, decorations and movement of a text */
+function TextDecor({ t, set }: { t: TextStyle; set: (fn: (c: Clip) => void, live?: boolean) => void }) {
+  const tx = (fn: (x: TextStyle) => void, live = false) => set((c) => fn(c.text!), live);
+  const color = (value: string, fn: (x: TextStyle, v: string) => void) => <ColorInput value={value} onStart={() => S().checkpoint()} onChange={(v) => tx((x) => fn(x, v), true)} />;
+  const loops = [...LOOPS, ...LETTER_LOOPS];
+  return (
+    <div className="text-decor">
+      <div className="decor-row">
+        <label className="check"><input type="checkbox" checked={!!t.glow} onChange={(e) => tx((x) => { x.glow = e.target.checked ? { color: '#ff3d86', size: 0.32, strength: 3 } : undefined; })} /> 번지는 빛</label>
+        {t.glow && color(t.glow.color, (x, v) => { x.glow!.color = v; })}
+      </div>
+      {t.glow && <Slider label="번지는 정도" value={t.glow.size} min={0.05} max={0.8} onChange={(v) => tx((x) => { x.glow!.size = v; }, true)} unit={U.pct} />}
+      <div className="decor-row">
+        <label className="check"><input type="checkbox" checked={!!t.stroke2} onChange={(e) => tx((x) => { x.stroke2 = e.target.checked ? { color: '#ffffff', width: 6 } : undefined; })} /> 바깥 테두리 한 겹 더</label>
+        {t.stroke2 && color(t.stroke2.color, (x, v) => { x.stroke2!.color = v; })}
+      </div>
+      {t.stroke2 && <Slider label="바깥 두께" value={t.stroke2.width} min={0.5} max={20} step={0.5} onChange={(v) => tx((x) => { x.stroke2!.width = v; }, true)} unit={U.d1} />}
+      <div className="decor-row">
+        <label className="check"><input type="checkbox" checked={!!t.gradient} onChange={(e) => tx((x) => { x.gradient = e.target.checked ? { colors: ['#fff3a0', '#ff5fa2'], dir: 'down' } : undefined; })} /> 색 섞기</label>
+        {t.gradient && t.gradient.colors.map((col, i) => <React.Fragment key={i}>{color(col, (x, v) => { x.gradient!.colors[i] = v; })}</React.Fragment>)}
+        {t.gradient && <button onClick={() => tx((x) => { x.gradient!.dir = x.gradient!.dir === 'down' ? 'right' : 'down'; })}>{t.gradient.dir === 'down' ? '↓' : '→'}</button>}
+      </div>
+      <div className="decor-row">
+        <label className="check"><input type="checkbox" checked={!!t.solid} onChange={(e) => tx((x) => { x.solid = e.target.checked ? { color: '#111111', dx: 4, dy: 5 } : undefined; })} /> 입체 그림자</label>
+        {t.solid && color(t.solid.color, (x, v) => { x.solid!.color = v; })}
+      </div>
+      <div className="decor-row"><span>꾸미기</span>
+        <select value={t.deco?.kind ?? ''} onChange={(e) => tx((x) => { x.deco = e.target.value ? { kind: e.target.value, color: x.deco?.color ?? '#ff8dbb' } : undefined; })}>
+          <option value="">없음</option>
+          {DECOS.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </select>
+        {t.deco && color(t.deco.color, (x, v) => { x.deco!.color = v; })}
+      </div>
+      <div className="decor-row"><span>움직임</span>
+        <select value={t.motion?.type ?? ''} onChange={(e) => tx((x) => { x.motion = e.target.value ? { type: e.target.value, speed: x.motion?.speed ?? 1 } : undefined; })}>
+          <option value="">없음</option>
+          {loops.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </select>
+      </div>
+      {t.motion && <Slider label="움직임 빠르기" value={t.motion.speed} min={0.2} max={3} step={0.05} onChange={(v) => tx((x) => { x.motion!.speed = v; }, true)} unit={U.d1} />}
+      <div className="decor-row"><span>배경 모양</span>
+        <select value={t.box?.shape ?? 'round'} onChange={(e) => tx((x) => { x.box = { ...x.box, shape: e.target.value as BoxShape }; if (x.bgOpacity < 0.05) x.bgOpacity = 0.8; })}>
+          {BOX_SHAPES.map((b) => <option key={b.v} value={b.v}>{b.l}</option>)}
+        </select>
+      </div>
+    </div>
+  );
+}
+
 function TextSection({ clip }: { clip: Clip }) {
   const t = clip.text!;
   const set = (fn: (c: Clip) => void, live = false) => edit(clip.id, fn, live);
@@ -404,11 +458,7 @@ function TextSection({ clip }: { clip: Clip }) {
         onFocus={() => S().checkpoint()}
         onChange={(e) => set((c) => { c.text!.content = e.target.value; }, true)}
       />
-      <div className="preset-chips">
-        {TEXT_PRESETS.map((p) => (
-          <button key={p.id} onClick={() => set((c) => { c.text = { ...c.text!, ...p.style, content: c.text!.content, isCaption: c.text!.isCaption }; })}>{p.name}</button>
-        ))}
-      </div>
+      <button className="wide-btn" onClick={() => S().setLeftTab('text')}>🎨 글자 모양 고르기 ({TEXT_PRESETS.length}가지)</button>
       <MyTextStyles clip={clip} />
       <SpeakBox clip={clip} />
       <div className="field font-field">
@@ -428,6 +478,7 @@ function TextSection({ clip }: { clip: Clip }) {
         <label>배경 <ColorInput value={t.bgColor} onStart={() => S().checkpoint()} onChange={(v) => set((c) => { c.text!.bgColor = v; }, true)} /></label>
       </div>
       <Slider label="테두리 두께" value={t.strokeWidth} min={0} max={20} step={0.5} onChange={(v) => set((c) => { c.text!.strokeWidth = v; }, true)} unit={U.d1} />
+      <TextDecor t={t} set={set} />
       <Slider label="배경 진하기" value={t.bgOpacity} min={0} max={1} onChange={(v) => set((c) => { c.text!.bgOpacity = v; }, true)} unit={U.pct} />
       <Slider label="자간" value={t.letterSpacing} min={-4} max={20} step={0.5} onChange={(v) => set((c) => { c.text!.letterSpacing = v; }, true)} unit={U.d1} />
       <Slider label="줄 간격" value={t.lineHeight} min={0.8} max={2.5} onChange={(v) => set((c) => { c.text!.lineHeight = v; }, true)} unit={U.d2} />
@@ -607,7 +658,7 @@ function AnimSection({ clip }: { clip: Clip }) {
       <h4>등장</h4>
       <div className="anim-chips">
         <button className={!clip.animIn ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.animIn = undefined; }, false)}>없음</button>
-        {ANIMATIONS_IN.filter((a) => isText || a.id !== 'typewriter').map((a) => (
+        {ANIMATIONS_IN.filter((a) => isText || (a.id !== 'typewriter' && !a.id.startsWith('letters-'))).map((a) => (
           <button key={a.id} className={clip.animIn?.type === a.id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.animIn = { type: a.id, duration: Math.min(c.animIn?.duration ?? 0.5, maxD) }; }, false)}>{a.name}</button>
         ))}
       </div>
@@ -620,6 +671,18 @@ function AnimSection({ clip }: { clip: Clip }) {
         ))}
       </div>
       {clip.animOut && <Slider label="길이" value={clip.animOut.duration} min={0.1} max={maxD} step={0.05} onChange={(v) => edit(clip.id, (c) => { c.animOut!.duration = v; })} unit={U.sec} />}
+      {isText ? <p className="hint">계속 움직이게 하려면 "텍스트" 칸의 "움직임"을 고르세요.</p> : (
+        <>
+          <h4>계속 움직이기</h4>
+          <div className="anim-chips">
+            <button className={!clip.loop ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.loop = undefined; }, false)}>없음</button>
+            {LOOPS.map((a) => (
+              <button key={a.id} className={clip.loop?.type === a.id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.loop = { type: a.id, speed: c.loop?.speed ?? 1 }; }, false)}>{a.name}</button>
+            ))}
+          </div>
+          {clip.loop && <Slider label="빠르기" value={clip.loop.speed} min={0.2} max={3} step={0.05} onChange={(v) => edit(clip.id, (c) => { c.loop!.speed = v; })} unit={U.d1} />}
+        </>
+      )}
     </section>
   );
 }
@@ -714,7 +777,7 @@ function TransitionSection({ clip, project }: { clip: Clip; project: Project }) 
           </div>
         </>
       )}
-      {tr && ['slide-left', 'slide-up', 'cover-left', 'wipe-right'].includes(tr.type) && (
+      {tr && ['slide-left', 'slide-up', 'cover-left', 'wipe-right', 'blinds', 'doors'].includes(tr.type) && (
         <>
           <h4>방향</h4>
           <div className="seg">
@@ -746,11 +809,16 @@ function TransitionSection({ clip, project }: { clip: Clip; project: Project }) 
 function EffectSection({ clip }: { clip: Clip }) {
   return (
     <section>
-      <div className="anim-chips">
-        {EFFECTS.map((e) => (
-          <button key={e.id} className={clip.effect?.type === e.id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.effect!.type = e.id; }, false)}>{e.name}</button>
-        ))}
-      </div>
+      {EFFECT_GROUPS.map((g) => (
+        <React.Fragment key={g}>
+          <h5 className="fx-group">{g}</h5>
+          <div className="anim-chips">
+            {EFFECTS.filter((e) => e.group === g).map((e) => (
+              <button key={e.id} className={clip.effect?.type === e.id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.effect!.type = e.id; }, false)}>{e.name}</button>
+            ))}
+          </div>
+        </React.Fragment>
+      ))}
       <Slider label="세기" value={clip.effect!.strength} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.effect!.strength = v; })} unit={U.pct} />
     </section>
   );
