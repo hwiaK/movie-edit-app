@@ -16,7 +16,8 @@ export function AutoCutButton() {
     window.addEventListener('pointerdown', off);
     return () => window.removeEventListener('pointerdown', off);
   }, [open]);
-  useEffect(() => { if (open) setOnlySel(hasSel); }, [open]);
+  // always starts with the whole track: a clip just put on the timeline stays selected, and only that one was cut
+  useEffect(() => { if (open) setOnlySel(false); }, [open]);
   return (
     <div className="autocut" ref={ref}>
       <button className={`tool-btn ${open ? 'on' : ''}`} title="말이나 소리가 없는 구간을 자동으로 잘라요" onClick={() => setOpen(!open)}>
@@ -36,9 +37,9 @@ export function AutoCutButton() {
           </div>
           <div className="seg">
             <button className={!onlySel ? 'on' : ''} onClick={() => setOnlySel(false)}>메인 트랙 전체</button>
-            <button className={onlySel ? 'on' : ''} disabled={!hasSel} onClick={() => setOnlySel(true)}>고른 클립만</button>
+            <button className={onlySel ? 'on' : ''} disabled={!hasSel} title={hasSel ? '' : '먼저 타임라인에서 클립을 골라 주세요'} onClick={() => setOnlySel(true)}>고른 클립만</button>
           </div>
-          <button className="wide-btn primary" onClick={() => { setOpen(false); cutPauses(strength, onlySel); }}>
+          <button className="wide-btn primary" onClick={() => { setOpen(false); cutPauses(strength, onlySel && hasSel); }}>
             <Icon name="split" /> 자르기
           </button>
           <p className="hint">자동 자막을 먼저 만들어 두면 말이 아닌 소리(숨소리·잡음)를 더 정확히 골라 잘라요. 마음에 안 들면 ⌘Z로 되돌린 뒤 강도를 바꿔 보세요.</p>

@@ -26,6 +26,8 @@ const BREATH_LEN = 0.5; // a sound shorter than this that never gets loud is a b
 const BREATH_DB = 20; // "never gets loud": its peak stays this many dB under the loud speech
 const NOWORD_LEN = 1; // with captions: a sound shorter than this with no caption over it is not speech (like the tool)
 
+const NO_SIGNAL = -90; // dB: digital silence, no microphone is this quiet
+
 const n = (sec: number) => Math.ceil(sec / HOP - 1e-9);
 
 function runs(mask: boolean[]): [number, number][] {
@@ -54,11 +56,26 @@ function closeRuns(rs: [number, number][], g: number) {
  * fixed value); a camera mic in a noisy room gets a higher line so the hum between sentences counts as a pause.
  */
 export function levelsOf(db: Float32Array, a: number, b: number) {
-  const v = Array.from(db.subarray(a, b)).sort((x, y) => x - y);
-  if (!v.length) return { thr: -50, loud: -20, floor: -70 };
-  const floor = v[Math.floor(v.length * 0.1)], loud = v[Math.floor(v.length * 0.95)];
+  // stretches without any signal (mic switched off, padding) are not the room: they would pull the line under its noise
+  const v = Array.from(db.subarray(a, b)).filter((x) => x > NO_SIGNAL).sort((x, y) => x - y);
+  if (!v.length) return { thr: -200, loud: -200, floor: -200 };
+  let floor = v[Math.floor(v.length * 0.1)];
+  let loud = v[Math.floor(v.length * 0.95)];
+  if (loud - floor < 15 && floor < -40) {
+    // someone talks for only a few seconds of a long clip: the loudest half second tells how loud talking is here
+    const top = v[Math.max(0, v.length - 1 - n(0.5))];
+    if (top - floor >= 20) loud = top;
+  }
+  // pauses made silent by a noise gate: what is left is nearly all talking, and its quiet word endings are not noise
+  if (v.length < (b - a) * 0.95) floor = Math.min(floor, loud - 35);
   const thr = Math.min(loud - 12, Math.max(floor + 6, floor + (loud - floor) * 0.35));
   return { thr, loud, floor };
+}
+
+/** the noise of a whole recording: its quietest moments, dB */
+function hissOf(db: Float32Array) {
+  const v = db.filter((x) => x > NO_SIGNAL).sort();
+  return v.length ? v[Math.floor(v.length * 0.02)] : -200;
 }
 
 /**
@@ -116,39 +133,43 @@ export function keptRanges(db: Float32Array, a: number, b: number, strength: Cut
   return merged.filter(([s, e]) => e - s >= n(MIN_KEEP)).map(([s, e]) => [s + a, e + a]);
 }
 
-/** the sound we listen to for a main clip: its own sound, or (when it is muted) the recording under it */
-export function soundFor(p: Project, c: Clip): { clip: Clip; media: Media; track: Track } | null {
+export interface Heard { clip: Clip; media: Media; t0: number; t1: number }
+
+/**
+ * the sounds we listen to for a main clip, in timeline order: its own sound, or (when it is muted) the recordings under
+ * it. A long video often has several recordings, or one that covers only a part of it: the recording that overlaps it
+ * most comes first, and the others are used where that one has nothing.
+ */
+export function soundsFor(p: Project, c: Clip): Heard[] {
   const mainTrack = p.tracks.find((t) => t.kind === 'video')!;
-  if (c.compound) {
-    // a compound clip (e.g. original video + its mic): listen to the loudest-overlapping sound inside it
-    const prefix = c.id + SEP;
-    let best: { clip: Clip; media: Media; track: Track } | null = null, bestOv = 0;
-    for (const t of flatten(p).tracks) {
-      if (t.muted) continue;
-      for (const o of t.clips) {
-        const om = mediaOf(p, o);
-        if (!o.id.startsWith(prefix) || !om || o.disabled || o.volume <= 0.05 || !(om.hasAudio || om.kind === 'audio') || o.reversedPath || o.curve) continue;
-        const ov = Math.min(c.start + c.duration, o.start + o.duration) - Math.max(c.start, o.start);
-        if (ov > bestOv) { bestOv = ov; best = { clip: o, media: om, track: t }; }
-      }
-    }
-    return best;
-  }
-  const m = mediaOf(p, c);
-  if (m?.hasAudio && c.volume > 0.05 && !mainTrack.muted) return { clip: c, media: m, track: mainTrack };
-  // detached sound (separate mic, or a project from the auto-edit tool): the audible clip that overlaps it most
-  let best: { clip: Clip; media: Media; track: Track } | null = null, bestOv = 0;
-  for (const t of p.tracks) {
-    if (t === mainTrack || t.muted || (t.kind !== 'audio' && t.kind !== 'video')) continue;
+  const end = c.start + c.duration;
+  const own = mediaOf(p, c);
+  const whole = (): Heard[] => (own?.hasAudio ? [{ clip: c, media: own, t0: c.start, t1: end }] : []);
+  if (!c.compound && own?.hasAudio && c.volume > 0.05 && !mainTrack.muted) return whole();
+  // inside a compound clip (e.g. original video + its mic), or detached sound (separate mic, or a project from the auto-edit tool)
+  const tracks = c.compound ? flatten(p).tracks : p.tracks.filter((t) => t !== mainTrack && (t.kind === 'audio' || t.kind === 'video'));
+  const found: (Heard & { ov: number })[] = [];
+  for (const t of tracks) {
+    if (t.muted) continue;
     for (const o of t.clips) {
-      const om = mediaOf(p, o);
-      if (!om || o.disabled || o.volume <= 0.05 || !(om.hasAudio || om.kind === 'audio') || o.reversedPath || o.curve) continue;
-      const ov = Math.min(c.start + c.duration, o.start + o.duration) - Math.max(c.start, o.start);
-      if (ov > bestOv) { bestOv = ov; best = { clip: o, media: om, track: t }; }
+      const m = mediaOf(p, o);
+      if ((c.compound && !o.id.startsWith(c.id + SEP)) || !m || o.disabled || o.volume <= 0.05 || !(m.hasAudio || m.kind === 'audio') || o.reversedPath || o.curve) continue;
+      const t0 = Math.max(c.start, o.start), t1 = Math.min(end, o.start + o.duration);
+      if (t1 > t0) found.push({ clip: o, media: m, t0, t1, ov: t1 - t0 });
     }
   }
-  if (best && bestOv >= Math.min(1, c.duration * 0.3)) return best;
-  return m?.hasAudio ? { clip: c, media: m, track: mainTrack } : null;
+  found.sort((x, y) => y.ov - x.ov);
+  if (!c.compound && !(found[0]?.ov >= Math.min(1, c.duration * 0.3))) return whole();
+  const out: Heard[] = [];
+  let free: [number, number][] = [[c.start, end]];
+  for (const { clip, media, t0, t1 } of found) {
+    for (const [s, e] of free) {
+      const a = Math.max(s, t0), b = Math.min(e, t1);
+      if (b - a >= 0.05) out.push({ clip, media, t0: a, t1: b });
+    }
+    free = without(free, [[t0, t1]]);
+  }
+  return out.sort((x, y) => x.t0 - y.t0);
 }
 
 /**
@@ -156,7 +177,7 @@ export function soundFor(p: Project, c: Clip): { clip: Clip; media: Media; track
  * was recorded) can be heard, in timeline seconds: a pause in the talking is no pause while something is played.
  * Like the auto-edit tool's "both", with its -55 dB line for instruments.
  */
-export async function otherSounds(p: Project, c: Clip, main: Clip, strength: CutStrength): Promise<[number, number][]> {
+export async function otherSounds(p: Project, c: Clip, main: Heard, strength: CutStrength): Promise<[number, number][]> {
   if (!c.compound) return [];
   const st = CUT_STRENGTHS.find((x) => x.id === strength)!;
   const out: [number, number][] = [];
@@ -164,20 +185,23 @@ export async function otherSounds(p: Project, c: Clip, main: Clip, strength: Cut
     if (t.muted) continue;
     for (const o of t.clips) {
       const m = mediaOf(p, o);
-      if (o.id === main.id || !o.id.startsWith(c.id + SEP) || !m || o.disabled || o.volume <= 0.05 || !(m.hasAudio || m.kind === 'audio') || o.reversedPath || o.curve) continue;
+      if (o.id === main.clip.id || !o.id.startsWith(c.id + SEP) || !m || o.disabled || o.volume <= 0.05 || !(m.hasAudio || m.kind === 'audio') || o.reversedPath || o.curve) continue;
       // the camera's own sound next to a recording of the same thing says nothing new
-      if (t.kind === 'video' && main.start < o.start + o.duration && main.start + main.duration > o.start) continue;
+      if (t.kind === 'video' && main.t0 < o.start + o.duration && main.t1 > o.start) continue;
       const db = await window.moa.levels(o.voice?.file || m.playPath || m.path);
       const a = Math.max(0, Math.floor(o.in / HOP)), b = Math.min(db.length, Math.ceil((o.in + o.duration * o.speed) / HOP));
       const { loud, floor } = levelsOf(db, a, b);
       if (b - a < n(0.2) || loud < -45) continue; // nothing but hiss
-      const thr = Math.max(-55, Math.min(floor + 6, loud - 25));
+      // never under the recording's own noise: a hissing or noisy second mic would count as playing all the time
+      const thr = Math.max(-55, hissOf(db) + 6, Math.min(floor + 6, loud - 25));
       const mask: boolean[] = [];
       for (let i = a; i < b; i++) mask.push(db[i] > thr);
       for (const [s, e] of closeRuns(runs(mask), n(0.25))) {
         if (e - s < n(MIN_BLIP)) continue;
         const at = (f: number) => Math.min(o.start + o.duration, Math.max(o.start, o.start + ((f + a) * HOP - o.in) / o.speed));
-        out.push([at(s) - st.padBefore, at(e) + st.padAfter]);
+        // only as far as `main` is listened to: elsewhere this recording may be the one listened to
+        const from = Math.max(main.t0, at(s) - st.padBefore), to = Math.min(main.t1, at(e) + st.padAfter);
+        if (to > from) out.push([from, to]);
       }
     }
   }
@@ -241,11 +265,11 @@ export function rippleDelete(p: Project, a: number, b: number) {
  * Rounds outwards from the speech, so the kept parts only grow. edges: clip starts/ends, where a cut goes right to it.
  */
 export function frameGaps(gaps: [number, number][], edges: Set<number>, fps: number): [number, number][] {
-  return gaps
+  // a pause that runs from one recording into the next is one pause
+  return closeRuns([...gaps].sort((x, y) => x[0] - y[0]).map(([s, e]) => [s, e]), 1e-6)
     .map(([s, e]) => [edges.has(s) ? s : Math.ceil(s * fps - 1e-6) / fps, edges.has(e) ? e : Math.floor(e * fps + 1e-6) / fps] as [number, number])
     // a single-frame cut only makes the picture twitch: leave those
-    .filter(([s, e]) => e - s >= Math.max(0.06, 2 / fps) - 1e-6)
-    .sort((x, y) => x[0] - y[0]);
+    .filter(([s, e]) => e - s >= Math.max(0.06, 2 / fps) - 1e-6);
 }
 
 /** takes the (sorted, separate) time ranges out of every track */
@@ -267,20 +291,19 @@ export async function cutPauses(strength: CutStrength, onlySelected: boolean) {
   const sel = new Set([...S().multi, ...(S().selectedId ? [S().selectedId!] : [])]);
   const targets = main.clips
     .filter((c) => (!onlySelected || sel.has(c.id)) && !c.disabled && !c.reversedPath && !c.curve)
-    .map((c) => ({ c, snd: soundFor(p0, c) }))
-    .filter((x) => x.snd);
+    .flatMap((c) => soundsFor(p0, c).map((snd) => ({ c, snd })));
   if (!targets.length) return S().showToast(onlySelected ? '메인 트랙에서 소리가 있는 영상 클립을 골라 주세요' : '메인 트랙에 소리가 있는 영상이 없어요');
+  // clips that can't be listened to are named in the message at the end, so nobody wonders why they are still whole
+  const skipped = main.clips.filter((c) => (!onlySelected || sel.has(c.id)) && (c.compound || mediaOf(p0, c)?.kind === 'video') && !targets.some((x) => x.c === c)).length;
   // pauses to remove, in timeline seconds
   const gapsAll: [number, number][] = [];
   const edges = new Set<number>(); // clip starts/ends: a pause running into one is cut right to it, not to a frame
   try {
     for (let i = 0; i < targets.length; i++) {
-      const { c } = targets[i];
-      const { clip: sc, media: m } = targets[i].snd!;
+      const { c, snd } = targets[i];
+      const { clip: sc, media: m, t0, t1 } = snd; // the part of the sound clip that lies under this main clip
       S().setBusy({ label: `쉬는 구간 찾는 중… ${i + 1}/${targets.length} ${m.name}`, progress: i / targets.length });
       const db = await window.moa.levels(sc.voice?.file || m.playPath || m.path);
-      // the part of the sound clip that lies under this main clip, in source frames
-      const t0 = Math.max(c.start, sc.start), t1 = Math.min(c.start + c.duration, sc.start + sc.duration);
       if (t1 - t0 < 1) continue;
       const srcAt = (t: number) => sc.in + (t - sc.start) * sc.speed;
       const toT = (f: number) => Math.min(t1, Math.max(t0, sc.start + (f * HOP - sc.in) / sc.speed));
@@ -308,7 +331,7 @@ export async function cutPauses(strength: CutStrength, onlySelected: boolean) {
       const cs = c.start, ce = c.start + c.duration;
       if (mine.length && Math.abs(mine[mine.length - 1][1] - t1) < 1e-6 && ce - t1 < 0.3) mine[mine.length - 1][1] = ce;
       if (mine.length && Math.abs(mine[0][0] - t0) < 1e-6 && t0 - cs < 0.3) mine[0][0] = cs;
-      gapsAll.push(...without(mine, await otherSounds(p0, c, sc, strength)));
+      gapsAll.push(...without(mine, await otherSounds(p0, c, snd, strength)));
       edges.add(t0).add(t1).add(cs).add(ce);
     }
   } catch (e) {
@@ -322,5 +345,5 @@ export async function cutPauses(strength: CutStrength, onlySelected: boolean) {
   if (!gaps.length) return S().showToast('자를 만한 쉬는 구간이 없어요');
   S().update((p) => removeGaps(p, gaps));
   S().select(null);
-  S().showToast(`쉬는 곳 ${gaps.length}군데, 모두 ${total.toFixed(1)}초를 잘랐어요 (되돌리기 ⌘Z)`);
+  S().showToast(`${onlySelected ? '고른 클립에서 ' : ''}쉬는 곳 ${gaps.length}군데, 모두 ${total.toFixed(1)}초를 잘랐어요${skipped ? `. 소리가 없거나, 꺼졌거나, 거꾸로·속도 곡선인 영상 ${skipped}개는 그대로 뒀어요` : ''} (되돌리기 ⌘Z)`);
 }

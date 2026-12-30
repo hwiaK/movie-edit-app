@@ -6,7 +6,7 @@ import { useStore } from '../model/store';
 import { Clip, Project } from '../model/types';
 import { addTrack } from '../model/ops';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
-import { CUT_STRENGTHS, CutStrength, frameGaps, keptRanges, levelsOf, otherSounds, removeGaps, soundFor, without } from './autocut';
+import { CUT_STRENGTHS, CutStrength, frameGaps, keptRanges, levelsOf, otherSounds, removeGaps, soundsFor, without } from './autocut';
 import { CaptionOptions, freeRecognizer, isInvented, recognize, speechRegions, WORD_MIN } from './captions';
 import { findMistakes, makeSentences, Sentence, settleRepeats, timedText, VideoKind, Word } from './transcript';
 
@@ -79,25 +79,22 @@ export const forget = () => useAutoEdit.getState().set({ projectId: null, sig: '
 async function listen(p: Project): Promise<Sound | null> {
   const main = p.tracks.find((t) => t.kind === 'video');
   const clips = [...(main?.clips ?? [])].filter((c) => !c.disabled && !c.reversedPath && !c.curve).sort((a, b) => a.start - b.start);
-  const used = new Map<string, { clip: Clip; path: string }>();
+  const segs: Parameters<typeof window.moa.timelinePcm>[1] = [];
   const ranges: (Sound['ranges'][0] & { from: string })[] = [];
   const edges = new Set<number>();
   const played: [number, number][] = [];
   for (const c of clips) {
-    const snd = soundFor(p, c);
-    if (!snd) continue;
-    const o = snd.clip;
-    used.set(o.id, { clip: o, path: o.voice?.file ?? snd.media.playPath });
-    const t0 = Math.max(c.start, o.start), t1 = Math.min(c.start + c.duration, o.start + o.duration);
-    if (t1 - t0 < 0.05) continue;
-    played.push(...(await otherSounds(p, c, o, 'normal')));
-    edges.add(t0).add(t1).add(c.start).add(c.start + c.duration);
-    const last = ranges[ranges.length - 1];
-    if (last && last.from === snd.media.id && t0 - last.t1 < 0.05) last.t1 = t1;
-    else ranges.push({ t0, t1, from: snd.media.id });
+    for (const snd of soundsFor(p, c)) {
+      const { clip: o, t0, t1 } = snd;
+      segs.push({ path: o.voice?.file ?? snd.media.playPath, in: o.in + (t0 - o.start) * o.speed, out: o.in + (t1 - o.start) * o.speed, start: t0, speed: o.speed, volume: 1, fadeIn: 0, fadeOut: 0 });
+      played.push(...(await otherSounds(p, c, snd, 'normal')));
+      edges.add(t0).add(t1).add(c.start).add(c.start + c.duration);
+      const last = ranges[ranges.length - 1];
+      if (last && last.from === snd.media.id && t0 - last.t1 < 0.05) last.t1 = t1;
+      else ranges.push({ t0, t1, from: snd.media.id });
+    }
   }
   if (!ranges.length) return null;
-  const segs = [...used.values()].map(({ clip: c, path }) => ({ path, in: c.in, out: c.in + c.duration * c.speed, start: c.start, speed: c.speed, volume: 1, fadeIn: 0, fadeOut: 0 }));
   const pcm = await window.moa.timelinePcm(projectDuration(p), segs);
   if (!pcm?.length) return null;
   const hop = RATE * HOP, db = new Float32Array(Math.floor(pcm.length / hop));
