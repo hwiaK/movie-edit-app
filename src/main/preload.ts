@@ -28,7 +28,8 @@ const api = {
   toWav: (file: string): Promise<string> => ipcRenderer.invoke('media:toWav', file),
   convertHeic: (file: string): Promise<string> => ipcRenderer.invoke('media:heic', file),
   missingFiles: (files: string[]): Promise<string[]> => ipcRenderer.invoke('media:missing', files),
-  findInFolder: (names: string[]): Promise<Record<string, string> | null> => ipcRenderer.invoke('media:findInFolder', names),
+  whereNow: (files: string[]): Promise<{ moved: Record<string, string>; missing: string[]; unplugged: string[] }> => ipcRenderer.invoke('media:whereNow', files),
+  findInFolder: (files: string[]): Promise<Record<string, string> | null> => ipcRenderer.invoke('media:findInFolder', files),
   /** the window is about to close: save, then call the given function */
   onClosing: (cb: () => Promise<void>) => {
     ipcRenderer.on('app:closing', () => { cb().catch(() => {}).finally(() => ipcRenderer.send('app:saved')); });

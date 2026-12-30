@@ -6,6 +6,7 @@ import { useStore } from '../model/store';
 import { flatten, SEP } from '../model/compound';
 import { Clip, Media, Project, Track } from '../model/types';
 import { closeGaps, mediaOf, MIN_CLIP, removeClip, trimHead, trimTail } from '../model/ops';
+import { checkMissing } from './missing';
 import { uid } from './util';
 
 const S = () => useStore.getState();
@@ -335,6 +336,7 @@ export function removeGaps(p: Project, gaps: [number, number][]) {
  * Every other track is cut the same way, so separate voice tracks, captions and music stay in sync.
  */
 export async function cutPauses(strength: CutStrength, onlySelected: boolean) {
+  if (S().project && (await checkMissing(true)).length) return S().showToast('원본 파일을 찾을 수 없어서 소리를 들을 수 없어요. 화면 맨 위의 안내를 봐 주세요');
   const p0 = S().project;
   if (!p0) return;
   const main = p0.tracks.find((t) => t.kind === 'video');

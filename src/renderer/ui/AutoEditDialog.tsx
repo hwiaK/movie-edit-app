@@ -5,6 +5,7 @@ import { fmtTime } from '../lib/util';
 import { ASR_LANGS, ASR_MODELS } from '../lib/captions';
 import { applyEdit, ensureSound, forget, Pauses, planCuts, recheck, resume, transcribe, useAutoEdit } from '../lib/autoedit';
 import { applyAnswer, buildPrompts, parseAnswer, Sentence, VideoKind, WHY } from '../lib/transcript';
+import { missingText, relinkMissing, useMissing } from '../lib/missing';
 import { Icon } from './icons';
 
 const S = () => useStore.getState();
@@ -52,6 +53,7 @@ function AutoEditDialog({ onClose }: { onClose: () => void }) {
   const [model, setModel] = useState(() => pref('moa.asrModel', ASR_MODELS[1].id));
   const [lang, setLang] = useState(() => pref('moa.asrLang', 'korean'));
   const [err, setErr] = useState('');
+  const missing = useMissing();
   const start = async () => {
     localStorage.setItem('moa.autoEditKind', pick);
     localStorage.setItem('moa.asrModel', model);
@@ -81,7 +83,13 @@ function AutoEditDialog({ onClose }: { onClose: () => void }) {
               <label>받아쓰기 <select value={model} onChange={(e) => setModel(e.target.value)}>{ASR_MODELS.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
             </div>
             <p className="hint">받아쓰기는 이 컴퓨터 안에서 무료로 해요. 단어마다 말한 시간까지 알아내는 음성 인식 파일을 처음 한 번만 내려받아요 (자동 자막용과 따로, 약 100MB~1GB).</p>
-            {err && <p className="hint err">{err}</p>}
+            {err && err !== 'missing' && <p className="hint err">{err}</p>}
+            {err === 'missing' && missing.files.length > 0 && (
+              <div className="ae-missing">
+                <p>{missingText(missing.files, missing.unplugged)}</p>
+                <button onClick={() => relinkMissing()}>폴더에서 찾기…</button>
+              </div>
+            )}
             <button className="wide-btn primary ae-start" disabled={busy} onClick={start}><Icon name="mic" /> 받아쓰기 시작</button>
           </>
         )}

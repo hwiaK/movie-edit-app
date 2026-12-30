@@ -10,6 +10,12 @@ export function onWaveformReady(fn: () => void) {
   return () => listeners.delete(fn);
 }
 
+/** files that couldn't be read before are read again (their disk is back) */
+export function retryPeaks() {
+  for (const [k, v] of cache) if (v === 'none') cache.delete(k);
+  listeners.forEach((fn) => fn());
+}
+
 export function getPeaks(m: Media): Float32Array | null {
   if (!(m.hasAudio || m.kind === 'audio')) return null;
   const c = cache.get(m.id);

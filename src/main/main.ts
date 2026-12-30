@@ -503,13 +503,25 @@ function registerIpc() {
     for (const f of new Set(files)) if (f && !f.startsWith('data:') && !(await exists(f))) out.push(f);
     return out;
   });
-  // asks for a folder and finds files in it by name: { lower-case name: path }
-  ipcMain.handle('media:findInFolder', async (_e, names: string[]) => {
+  // the same check, and what became of them: found under a name that only looks the same, or on a disk that is unplugged
+  ipcMain.handle('media:whereNow', async (_e, files: string[]) => {
+    const moved: Record<string, string> = {}, missing: string[] = [], unplugged = new Set<string>();
+    const lists = new Map<string, Promise<string[]>>();
+    for (const f of new Set(files)) {
+      if (!f || f.startsWith('data:') || (await exists(f))) continue;
+      const now = await sameNamed(f, lists);
+      if (now) { moved[f] = now; continue; }
+      missing.push(f);
+      const disk = /^\/Volumes\/([^/]+)/.exec(f)?.[1] ?? /^([a-z]:)\\/i.exec(f)?.[1];
+      if (disk && !(await exists(disk.endsWith(':') ? disk + '\\' : '/Volumes/' + disk))) unplugged.add(disk.normalize('NFC'));
+    }
+    return { moved, missing, unplugged: [...unplugged] };
+  });
+  // asks for a folder and finds files in it by name: { old path: new path }
+  ipcMain.handle('media:findInFolder', async (_e, files: string[]) => {
     const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'], title: '영상이 들어 있는 폴더 고르기' });
     if (r.canceled || !r.filePaths[0]) return null;
-    const found = new Map<string, string>();
-    await findByName(r.filePaths[0], new Set(names.map((n) => n.toLowerCase())), found);
-    return Object.fromEntries(found);
+    return Object.fromEntries(await findFiles(r.filePaths[0], files));
   });
 
   // Speed curve: re-times a clip range so its speed changes smoothly (points = speeds spread evenly over the source range).
@@ -1188,16 +1200,53 @@ async function mediaInFolder(dir: string): Promise<string[]> {
   return files.sort((a, b) => path.basename(a).localeCompare(path.basename(b), 'ko', { numeric: true }));
 }
 
-async function findByName(dir: string, names: Set<string>, found: Map<string, string>, depth = 0): Promise<void> {
-  if (depth > 4 || found.size >= names.size) return;
+/** one spelling for a name: Korean letters can be stored joined or in pieces, which looks the same but isn't */
+const plainName = (x: string) => x.normalize('NFC').toLowerCase();
+
+/** all files in a folder (four levels down) with one of these names */
+async function findByName(dir: string, names: Set<string>, found: Map<string, string[]>, depth = 0): Promise<void> {
+  if (depth > 4) return;
   let entries: import('node:fs').Dirent[] = [];
   try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
   for (const e of entries) {
     if (e.name.startsWith('.')) continue;
-    const full = path.join(dir, e.name);
+    const full = path.join(dir, e.name), name = plainName(e.name);
     if (e.isDirectory()) await findByName(full, names, found, depth + 1);
-    else if (names.has(e.name.toLowerCase()) && !found.has(e.name.toLowerCase())) found.set(e.name.toLowerCase(), full);
+    else if (names.has(name)) found.set(name, [...(found.get(name) ?? []), full]);
   }
+}
+
+/** where these files are inside a folder; of several with the same name, the one whose folders match the old place best */
+async function findFiles(dir: string, files: string[]): Promise<Map<string, string>> {
+  const found = new Map<string, string[]>(), out = new Map<string, string>();
+  await findByName(dir, new Set(files.map((f) => plainName(path.basename(f)))), found);
+  for (const f of files) {
+    const was = plainName(f).split(/[\\/]/).reverse();
+    const same = (x: string) => { const now = plainName(x).split(/[\\/]/).reverse(); let k = 0; while (k < was.length && was[k] === now[k]) k++; return k; };
+    const best = (found.get(plainName(path.basename(f))) ?? []).reduce<string | null>((a, b) => (a === null || same(b) > same(a) ? b : a), null);
+    if (best) out.set(f, best);
+  }
+  return out;
+}
+
+/** the same path spelled another way, or on a disk the Mac now calls "Name 1" because the old name was still taken */
+async function sameNamed(file: string, lists: Map<string, Promise<string[]>>): Promise<string | null> {
+  const root = path.parse(file).root;
+  const list = (d: string) => { if (!lists.has(d)) lists.set(d, fsp.readdir(d).catch(() => [])); return lists.get(d)!; };
+  let at = [root];
+  for (const part of file.slice(root.length).split(path.sep)) {
+    const want = part.normalize('NFC'), next: string[] = [];
+    for (const d of at) {
+      const disks = d === '/Volumes';
+      for (const n of await list(d)) {
+        const name = n.normalize('NFC');
+        if (name === want || (disks && name.replace(/ \d+$/, '') === want.replace(/ \d+$/, ''))) next.push(path.join(d, n));
+      }
+    }
+    if (!next.length) return null;
+    at = next;
+  }
+  return at.length === 1 ? at[0] : null;
 }
 
 async function openProjectFile(file?: string): Promise<{ json: string; file: string; missing: number } | null> {
@@ -1217,10 +1266,10 @@ async function openProjectFile(file?: string): Promise<{ json: string; file: str
     for (const f of [path.join(dir, 'media', path.basename(src)), path.join(dir, path.basename(src))]) if (await exists(f)) return f;
     return null;
   };
-  const lost: { set: (v: string) => void; name: string }[] = [];
+  const lost: { set: (v: string) => void; name: string; src: string }[] = [];
   const fix = async (src: string, set: (v: string) => void) => {
     const f = await resolve(src);
-    if (f) set(f); else lost.push({ set, name: path.basename(src.replace(/^\.\//, '')) });
+    if (f) set(f); else lost.push({ set, src, name: path.basename(src.replace(/^\.\//, '')) });
   };
   for (const m of p.media) {
     const same = m.playPath === m.path;
@@ -1247,10 +1296,9 @@ async function openProjectFile(file?: string): Promise<{ json: string; file: str
     if (ask.response === 0) {
       const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'], title: '영상이 들어 있는 폴더 고르기' });
       if (!r.canceled && r.filePaths[0]) {
-        const found = new Map<string, string>();
-        await findByName(r.filePaths[0], new Set(lost.map((l) => l.name.toLowerCase())), found);
+        const found = await findFiles(r.filePaths[0], lost.map((l) => l.src));
         for (let i = lost.length - 1; i >= 0; i--) {
-          const f = found.get(lost[i].name.toLowerCase());
+          const f = found.get(lost[i].src);
           if (f) { lost[i].set(f); lost.splice(i, 1); }
         }
       }

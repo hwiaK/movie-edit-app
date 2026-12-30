@@ -16,7 +16,8 @@ import {
 } from '../lib/actions';
 import { projectDuration } from '../model/defaults';
 import { saveNow } from '../lib/persist';
-import { findMissing, openProjectFile, relinkMissing, saveProjectFile } from '../lib/projectFile';
+import { openProjectFile, saveProjectFile } from '../lib/projectFile';
+import { checkMissing, missingText, relinkMissing, useMissing } from '../lib/missing';
 import { baseName } from '../lib/util';
 import { ContextMenu } from './ContextMenu';
 import { dialogOpen, isTextEditing } from '../lib/keys';
@@ -138,17 +139,17 @@ export function Editor() {
   }, []);
 
   // videos that were moved or deleted since the last time: say so instead of showing black
-  const [missing, setMissing] = useState<string[]>([]);
+  const missing = useMissing((s) => s.files);
+  const unplugged = useMissing((s) => s.unplugged);
+  const [hidden, setHidden] = useState('');
   useEffect(() => {
-    let on = true;
-    findMissing(useStore.getState().project!).then((l) => { if (on) setMissing(l); });
-    return () => { on = false; };
+    useMissing.setState({ files: [], unplugged: [] });
+    // also when coming back to the app: a disk may have been plugged in or out meanwhile
+    const look = () => { if (!useStore.getState().busy) checkMissing().catch(console.error); };
+    look();
+    window.addEventListener('focus', look);
+    return () => window.removeEventListener('focus', look);
   }, [project.id]);
-  const relink = async () => {
-    const left = await relinkMissing(missing);
-    setMissing(await findMissing(useStore.getState().project!));
-    useStore.getState().showToast(left ? `아직 못 찾은 파일이 ${left}개 있어요` : '파일을 모두 다시 연결했어요');
-  };
 
   const goHome = async () => {
     closeAllCompounds();
@@ -187,11 +188,11 @@ export function Editor() {
         )}
         <button className="export-btn" onClick={() => setExporting(true)}><Icon name="export" /> 내보내기</button>
       </header>
-      {missing.length > 0 && (
+      {missing.length > 0 && hidden !== missing.join() && (
         <div className="missing-media">
-          <span>원본 파일 {missing.length}개를 찾을 수 없어요 ({missing.slice(0, 2).map(baseName).join(', ')}{missing.length > 2 ? ' …' : ''}). 옮겼다면 들어 있는 폴더를 골라 주세요.</span>
-          <button className="primary" onClick={relink}>폴더에서 찾기…</button>
-          <button className="ghost" onClick={() => setMissing([])}>닫기</button>
+          <span>{missingText(missing, unplugged)}</span>
+          <button className="primary" onClick={() => relinkMissing()}>폴더에서 찾기…</button>
+          <button className="ghost" onClick={() => setHidden(missing.join())}>닫기</button>
         </div>
       )}
       <div className="workspace">
