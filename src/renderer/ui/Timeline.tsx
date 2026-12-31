@@ -21,7 +21,7 @@ import { addTrack, cleanupTracks, moveAudioClips, moveTrackTo, trackAccepts, clo
 import { fmtTime } from '../lib/util';
 import { getPeaks, onWaveformReady, PEAKS_PER_SEC } from '../lib/waveform';
 import {
-  addAllToTimeline, copySelected, cutSelected, deleteSelected, detachAudio, duplicateSelected, freezeFrame, importMedia, paste,
+  addAllToTimeline, applyTransition, copySelected, cutSelected, deleteSelected, detachAudio, duplicateSelected, freezeFrame, importMedia, paste,
   replaceClipMedia, reverseClip, saveFrameAsPhoto, selectedIds, setTransitionSpan, setCoverFromFrame, splitAtPlayhead, toggleDisabled,
 } from '../lib/actions';
 import { afterOf, beforeOf, planTransition, transitionSpans } from '../model/transition';
@@ -496,7 +496,8 @@ export function Timeline() {
   const skimOn = useStore((s) => s.skimOn);
   const [menu, setMenu] = useState<{ x: number; y: number; clipId: string | null } | null>(null);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
-  const { update, select, setTime, setZoom, checkpoint, undo, redo, setLeftTab } = useStore.getState();
+  const { update, select, setTime, setZoom, checkpoint, undo, redo, setLeftTab, selectTransition } = useStore.getState();
+  const trSel = useStore((s) => s.trSel);
   const past = useStore((s) => s.past.length);
   const future = useStore((s) => s.future.length);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -919,7 +920,7 @@ export function Timeline() {
     e.stopPropagation();
     e.preventDefault();
     if (e.button !== 0) return;
-    select(id);
+    selectTransition(id);
     setLeftTab('transition');
     const p0 = useStore.getState().project!;
     const f = findClip(p0, id), s = f?.clip.transition;
@@ -1134,10 +1135,21 @@ export function Timeline() {
     window.addEventListener('pointerup', up);
   };
 
+  /** the clip after the cut nearest to t on a track */
+  const cutNear = (track: Track | null, t: number) => (track && track.kind !== 'audio'
+    ? track.clips.filter((c) => !c.gap && (c.mediaId || c.compound) && prevAdjacent(track, c, project.fps)).sort((a, b) => Math.abs(a.start - t) - Math.abs(b.start - t))[0] : undefined);
   const onRowDrop = async (e: React.DragEvent, track: Track | null, overlay = false) => {
     e.preventDefault();
     setDropRow(null);
     const t = timeAt(e.clientX);
+    const trId = e.dataTransfer.getData('application/x-moa-transition');
+    if (trId) {
+      setSnapLine(null);
+      const c = cutNear(track, t);
+      if (!c) return useStore.getState().showToast('영상과 영상이 붙어 있는 곳에 놓아 주세요');
+      selectTransition(c.id);
+      return applyTransition(trId);
+    }
     // a clip effect or a saved text look dropped on a clip
     const fxId = e.dataTransfer.getData('application/x-moa-clipfx');
     const styleId = e.dataTransfer.getData('application/x-moa-textstyle');
@@ -1266,7 +1278,7 @@ export function Timeline() {
         </div>
         <span className="sep" />
         <button className="tool-btn" title="분할 (Ctrl/⌘ B)" onClick={splitAtPlayhead}><Icon name="split" /> 분할</button>
-        <button className="tool-btn" title="삭제 (Delete)" disabled={!sel} onClick={() => { if (!deletePickedKey()) deleteSelected(); }}><Icon name="trash" /> 삭제</button>
+        <button className="tool-btn" title="삭제 (Delete)" disabled={!sel && !trSel} onClick={() => { if (!deletePickedKey()) deleteSelected(); }}><Icon name="trash" /> 삭제</button>
         <button className="tool-btn" title="복제 (Ctrl+D)" disabled={!sel} onClick={duplicateSelected}><Icon name="copy" /> 복제</button>
         <span className="sep" />
         <AutoEditButton />
@@ -1337,8 +1349,13 @@ export function Timeline() {
               className={`tl-row row-${track.kind} ${track === mainTrack ? "main-row" : ""} ${dropRow === track.id ? 'drop' : ''} ${trackDrag?.id === track.id ? 'track-dragging' : ''} ${trackDrag?.over === track.id ? 'track-over' : ''} ${track.hidden ? 'hidden-track' : ''}`}
               style={{ height: rowH(track), marginTop: 4, marginBottom: 4 }}
               data-track={track.id}
-              onDragOver={(e) => { e.preventDefault(); setDropRow(track.id); }}
-              onDragLeave={() => setDropRow(null)}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDropRow(track.id);
+                // a transition goes to the nearest cut: show which one
+                if (e.dataTransfer.types.includes('application/x-moa-transition')) setSnapLine(cutNear(track, timeAt(e.clientX))?.start ?? null);
+              }}
+              onDragLeave={() => { setDropRow(null); setSnapLine(null); }}
               onDrop={(e) => onRowDrop(e, track)}
             >
               <div className={`track-head ${track !== mainTrack ? 'draggable' : ''}`} style={{ width: HEAD_W }} onPointerDown={(e) => onHeadDown(e, track)}>
@@ -1382,7 +1399,7 @@ export function Timeline() {
                       style={{ left: HEAD_W + c.start * zoom }}
                       title={c.transition ? '전환 바꾸기' : '전환 넣기'}
                       onPointerDown={(e) => e.stopPropagation()}
-                      onClick={() => { select(c.id); setLeftTab('transition'); }}
+                      onClick={() => { selectTransition(c.id); setLeftTab('transition'); }}
                     >
                       <Icon name="transition" size={9} />
                     </button>
@@ -1394,11 +1411,13 @@ export function Timeline() {
                 return (
                   <div
                     key={'span' + x.clip.id}
-                    className={`tr-span ${selectedId === x.clip.id ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
+                    className={`tr-span ${trSel === x.clip.id ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
                     style={{ left: HEAD_W + (x.clip.start - pre) * zoom, width: Math.max(2, (pre + post) * zoom) }}
-                    title="전환 구간: 양 끝을 끌면 앞 영상 어디부터 뒤 영상 어디까지인지 바뀌어요"
-                    onPointerDown={(e) => { e.stopPropagation(); if (e.button === 0) { select(x.clip.id); setLeftTab('transition'); } }}
                   >
+                    <span
+                      className="tr-hit" title="화면 전환: 누르면 길이와 색상을 바꿀 수 있어요. 양 끝을 끌면 구간이 바뀌고, ⌫를 누르면 전환만 지워져요"
+                      onPointerDown={(e) => { e.stopPropagation(); (document.activeElement as HTMLElement | null)?.blur?.(); if (e.button === 0) { selectTransition(x.clip.id); setLeftTab('transition'); } }}
+                    />
                     <span className="tr-end l" onPointerDown={(e) => dragTransition(e, x.clip.id, 'pre')} />
                     <span className="tr-end r" onPointerDown={(e) => dragTransition(e, x.clip.id, 'post')} />
                     {d && <em>{(pre + post).toFixed(2)}초</em>}

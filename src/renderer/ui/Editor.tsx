@@ -12,7 +12,7 @@ import { SyncDialog } from './SyncDialog';
 import { deletePickedKey, jumpToAnyKey } from '../lib/keyframes';
 import { Icon, Logo } from './icons';
 import {
-  addTitle, applyTransition, bladeAll, changeVolumeDb, deleteLeaveGap, deleteRange, deleteSelected, markClip, markIn, markOut, duplicateSelected, editSelectedMedia, freezeFrame,
+  addTitle, applyTransition, bladeAll, changeVolumeDb, deleteLeaveGap, deletePickedTransition, deleteRange, deleteSelected, markClip, markIn, markOut, duplicateSelected, editSelectedMedia, freezeFrame,
   importMedia, jumpToEdit, nudgeSelected, playSelection, shuttle, splitAtPlayhead, toggleDisabled, trimToPlayhead,
 } from '../lib/actions';
 import { projectDuration } from '../model/defaults';
@@ -129,7 +129,7 @@ export function Editor() {
       else if (code === 'Slash') { stop(); playSelection(); }
       else if (code === 'Comma') { stop(); nudgeSelected(shift ? -10 : -1); }
       else if (code === 'Period') { stop(); nudgeSelected(shift ? 10 : 1); }
-      else if (k === 'delete' || k === 'backspace') { stop(); if (e.repeat || deletePickedKey()) return; if (!shift && deleteRange()) return; if (shift) deleteLeaveGap(); else deleteSelected(); }
+      else if (k === 'delete' || k === 'backspace') { stop(); if (e.repeat || deletePickedTransition() || deletePickedKey()) return; if (!shift && deleteRange()) return; if (shift) deleteLeaveGap(); else deleteSelected(); }
       else if (k === 'arrowleft') { stop(); s.setTime(Math.max(0, (s.skim ?? s.time) - (shift ? 10 : 1) / fps)); }
       else if (k === 'arrowright') { stop(); s.setTime((s.skim ?? s.time) + (shift ? 10 : 1) / fps); }
       else if (k === 'arrowup') { stop(); jumpToEdit(-1); }
