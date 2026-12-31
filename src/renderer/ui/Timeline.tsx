@@ -53,6 +53,8 @@ function trackLabel(t: Track, isMain: boolean, p: Project) {
   return '레이어';
 }
 const SNAP_PX = 14;
+/** how close (in screen pixels) the playhead, the skimmer and the blade come to a cut before they stick to it */
+const PLAYHEAD_SNAP_PX = 10;
 
 function displayOrder(p: Project) {
   const visual = p.tracks.filter((t) => t.kind !== 'audio').reverse();
@@ -413,7 +415,12 @@ function VolumeLine({ clip, zoom, height, onMove }: { clip: Clip; zoom: number; 
 /** the skimmer: a thin red line under the mouse (Final Cut), orange when it snaps to a cut */
 function Skimmer({ zoom, height }: { zoom: number; height: number }) {
   const skim = useStore((s) => s.skim);
-  const snapped = useStore((s) => s.skim !== null && s.snapOn && snapPoints(s.project!, null, s.time).some((x) => Math.abs(x - s.skim!) < 1e-6));
+  const snapped = useStore((s) => {
+    if (s.skim === null || !s.snapOn) return false;
+    // at the very end the skimmer stops half a frame early, on the last picture
+    const end = projectDuration(s.project!), half = 0.5 / s.project!.fps;
+    return Math.abs(s.skim - (end - half)) < 1e-6 || snapPoints(s.project!, null, s.time).some((x) => Math.abs(x - s.skim!) < 1e-6);
+  });
   if (skim === null) return null;
   return <div className={`skimmer ${snapped ? 'snapped' : ''}`} style={{ left: HEAD_W + skim * zoom, height }} />;
 }
@@ -610,9 +617,16 @@ export function Timeline() {
   };
 
   const onScrub = (e: React.PointerEvent) => {
-    const move = (ev: PointerEvent | React.PointerEvent) => setTime(timeAt(ev.clientX));
+    // with the magnet on, the playhead sticks to clip edges and markers (not to its own old place)
+    const pts = snapPoints(useStore.getState().project!, null, 0);
+    const move = (ev: PointerEvent | React.PointerEvent) => {
+      const t = timeAt(ev.clientX);
+      const sn = useStore.getState().snapOn ? snap(t, pts, PLAYHEAD_SNAP_PX / zoom) : t;
+      setTime(sn);
+      setSnapLine(sn !== t ? sn : null);
+    };
     move(e);
-    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); setSnapLine(null); };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
@@ -638,7 +652,7 @@ export function Timeline() {
   const bladeTime = (clientX: number) => {
     const s = useStore.getState();
     let t = timeAt(clientX);
-    if (snapOn) t = snap(t, snapPoints(s.project!, null, s.time), 10 / zoom);
+    if (snapOn) t = snap(t, snapPoints(s.project!, null, s.time), PLAYHEAD_SNAP_PX / zoom);
     return Math.round(t * s.project!.fps) / s.project!.fps;
   };
 
@@ -655,8 +669,8 @@ export function Timeline() {
     if (clientX === null || !s.skimOn || s.playing || x < HEAD_W || tool === 'zoom' || tool === 'hand') return s.setSkim(null);
     let t = timeAt(clientX);
     const end = projectDuration(s.project!);
-    if (t > end) return s.setSkim(null);
-    const sn = snapOn ? snap(t, snapPoints(s.project!, null, s.time), 5 / zoom) : t;
+    const sn = snapOn ? snap(t, snapPoints(s.project!, null, s.time), PLAYHEAD_SNAP_PX / zoom) : t;
+    if (sn > end) return s.setSkim(null);
     t = sn !== t ? sn : Math.floor(t * s.project!.fps) / s.project!.fps;
     s.setSkim(Math.max(0, Math.min(end - 0.5 / s.project!.fps, t)));
   };

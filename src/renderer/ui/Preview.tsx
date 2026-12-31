@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flatten } from '../model/compound';
 import { useStore } from '../model/store';
+import type { Project } from '../model/types';
 import { Box, renderFrame } from '../render/compositor';
 import { ensureProjectFonts } from '../lib/fonts';
 import { loadSegmenter, onSegmenterReady } from '../lib/segment';
@@ -22,6 +23,12 @@ export function reloadPreviewMedia() {
   useStore.getState().setTime(useStore.getState().time);
 }
 
+/** resting exactly on the end of the video shows its last picture, not the empty moment after it (like Final Cut) */
+function shownTime(p: Project, t: number) {
+  const end = projectDuration(p);
+  return end > 0 && Math.abs(t - end) < 1e-3 ? Math.max(0, end - 0.5 / p.fps) : t;
+}
+
 /** the current frame at full project resolution, as PNG bytes */
 export async function captureFrame(): Promise<ArrayBuffer | null> {
   const s = useStore.getState();
@@ -29,7 +36,7 @@ export async function captureFrame(): Promise<ArrayBuffer | null> {
   if (!s.project || !src) return null;
   await ensureProjectFonts(flatten(s.project));
   const c = new OffscreenCanvas(s.project.width, s.project.height);
-  renderFrame(c.getContext('2d')!, s.project, s.time, src);
+  renderFrame(c.getContext('2d')!, s.project, shownTime(s.project, s.time), src);
   const blob = await c.convertToBlob({ type: 'image/png' });
   return blob.arrayBuffer();
 }
@@ -104,7 +111,7 @@ export function Preview() {
       const ctx = c.getContext('2d')!;
       // skimming shows the moment under the mouse; the playhead stays where it is
       const skimming = !s.playing && s.skim !== null;
-      const t = skimming ? s.skim! : s.time;
+      const t = skimming ? s.skim! : s.playing ? s.time : shownTime(s.project, s.time);
       src.sync(flatten(s.project), t, s.playing, s.playRate, skimming ? { keep: s.time } : undefined);
       boxesRef.current.clear();
       renderFrame(ctx, s.project, t, src, { boxes: boxesRef.current });
