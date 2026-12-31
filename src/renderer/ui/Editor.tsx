@@ -2,9 +2,7 @@ import { addMarkerAtPlayhead } from '../lib/beats';
 import { breakApart, closeAllCompounds, closeCompound, makeCompound, nextCompound, reopenCompound } from '../lib/compound';
 import React, { useEffect, useState } from 'react';
 import { useStore } from '../model/store';
-import { LeftPanel } from './LeftPanel';
-import { Preview } from './Preview';
-import { Inspector } from './Inspector';
+import { Workspace } from './Workspace';
 import { Timeline } from './Timeline';
 import { ExportDialog } from './ExportDialog';
 import { AttrPasteDialog } from './AttrPasteDialog';
@@ -195,11 +193,7 @@ export function Editor() {
           <button className="ghost" onClick={() => setHidden(missing.join())}>닫기</button>
         </div>
       )}
-      <div className="workspace">
-        <LeftPanel />
-        <Preview />
-        <Inspector />
-      </div>
+      <Workspace />
       <div className="tl-resizer" onPointerDown={startResize} title="끌어서 크기 조절" />
       <div className="tl-wrap" style={{ height: tlHeight }}><Timeline /></div>
       {exporting && <ExportDialog onClose={() => setExporting(false)} />}

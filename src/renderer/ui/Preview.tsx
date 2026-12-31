@@ -64,7 +64,7 @@ export function Preview() {
   const playing = useStore((s) => s.playing);
   const boxesRef = useRef(new Map<string, Box>());
   const srcRef = useRef<PreviewSources | null>(null);
-  const drawRef = useRef<() => void>(() => {});
+  const drawRef = useRef<() => void>(() => {}); // draws at once
 
   // fit the canvas into the available area keeping the project's aspect ratio
   useLayoutEffect(() => {
@@ -78,9 +78,12 @@ export function Preview() {
       const dpr = window.devicePixelRatio || 1;
       const cw = Math.min(project.width, Math.round(w * dpr));
       const c = canvasRef.current!;
+      const ch = Math.round(cw / aspect);
+      setCss({ w, h, k: w / cw });
+      if (c.width === cw && c.height === ch) return;
+      // a new size empties the canvas: draw in the same moment, or it blinks while a divider is dragged
       c.width = cw;
-      c.height = Math.round(cw / aspect);
-      setCss({ w, h, k: w / c.width });
+      c.height = ch;
       drawRef.current();
     };
     const ro = new ResizeObserver(fit);
@@ -116,7 +119,7 @@ export function Preview() {
       pending = true;
       requestAnimationFrame(() => { pending = false; draw(); });
     };
-    drawRef.current = request;
+    drawRef.current = draw;
     src.onUpdate = request;
     src.onMediaError = (m) => useStore.getState().showToast(`재생할 수 없는 파일: ${m.name}`);
     const unsub = useStore.subscribe((s, prev) => {
