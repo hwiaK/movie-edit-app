@@ -6,7 +6,7 @@ import { EFFECT_GROUPS, EFFECTS, FILTER_PRESETS, TRANSITIONS } from '../model/de
 import { TEXT_GROUPS, TEXT_PRESETS, WORD_STICKERS } from '../model/textLooks';
 import { EMOJIS, STICKERS, STICKERS_3D, STICKER_3D_GROUPS, STICKER_GROUPS, stickerUrl } from '../model/stickers';
 import { LOOPS } from '../render/textArt';
-import { EffectTile, GroupChips, TextTile } from './LookTiles';
+import { EffectTile, GroupChips, TextTile, TransitionTile } from './LookTiles';
 import { fmtTime } from '../lib/util';
 import {
   addAllToTimeline, addEffect, addMediaToTimeline, addSticker, addText, applyFilterPreset, applyTextPreset, applyTextPresetToCaptions, applyTransition, exportSrt, importMedia, importSrt,
@@ -445,14 +445,14 @@ function TransitionTab() {
   const current = sel?.clip.transition?.type ?? null;
   return (
     <div>
-      <p className="hint">타임라인에서 두 클립 사이의 <Icon name="transition" size={11} /> 버튼을 누른 뒤 전환을 고르세요.</p>
+      <p className="hint">타임라인에서 두 클립 사이의 <Icon name="transition" size={11} /> 버튼을 누른 뒤 전환을 고르세요. 마우스를 올리면 움직임이 보여요.</p>
       <div className="preset-grid">
         <button className={`tr-item ${current === null && sel ? 'active' : ''}`} onClick={() => applyTransition(null)}>
           <span className="tr-swatch none">없음</span><small>없음</small>
         </button>
         {TRANSITIONS.map((t) => (
-          <button key={t.id} className={`tr-item ${current === t.id ? 'active' : ''}`} onClick={() => applyTransition(t.id)}>
-            <span className={`tr-swatch tr-${t.id}`}><i /><b /></span>
+          <button key={t.id} data-transition={t.id} className={`tr-item ${current === t.id ? 'active' : ''}`} onClick={() => applyTransition(t.id)}>
+            <TransitionTile type={t.id} />
             <small>{t.name}</small>
           </button>
         ))}
