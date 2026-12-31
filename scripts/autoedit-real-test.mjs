@@ -3,12 +3,13 @@
 // Checks how exact the word times are and that nothing of the good sentences is lost.
 // "hard" is closer to a real recording: about two minutes, room noise, breaths, a line said softly, short stops in the
 // middle of a sentence, "음", a cue to the editor, a retake after a wrong word, and look-alike sentences that must stay.
-// usage: node scripts/autoedit-real-test.mjs [whisper model] [easy|hard]      prints GitHub annotations in CI
+// usage: node scripts/autoedit-real-test.mjs [whisper model] [easy|hard] [gpu]      prints GitHub annotations in CI
+// "gpu": a graphics chip in software writes it down and is broken off in the middle: the rest has to come all the same.
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { _electron as electron } from 'playwright';
-const [model = 'onnx-community/whisper-small', scene = 'easy'] = process.argv.slice(2);
+const [model = 'onnx-community/whisper-small', scene = 'easy', chip = ''] = process.argv.slice(2);
 const ffmpeg = createRequire(import.meta.url)('ffmpeg-static');
 const ff = (...a) => execFileSync(ffmpeg, ['-v', 'error', '-y', ...a]);
 const gh = !!process.env.GITHUB_ACTIONS;
@@ -54,7 +55,7 @@ const HARD = [
   ['감사합니다.', 1.2, true],
 ];
 const SAY = scene === 'hard' ? HARD : EASY, voice = scene === 'hard' ? 'ai:M1' : 'ai:F1';
-const app = await electron.launch({ args: ['--no-sandbox', '--disable-gpu-sandbox', '--use-gl=swiftshader', '--disable-dev-shm-usage', '.'], env: { ...process.env, MOA_USER_DATA: '/tmp/moa-aivoicedata' } });
+const app = await electron.launch({ args: ['--no-sandbox', '--disable-gpu-sandbox', '--use-gl=swiftshader', '--disable-dev-shm-usage', ...(chip === 'gpu' ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'] : []), '.'], env: { ...process.env, MOA_USER_DATA: '/tmp/moa-aivoicedata' } });
 const win = await app.firstWindow();
 win.on('pageerror', (e) => say('warning', 'pageerror ' + e.message));
 await win.waitForSelector('.home');
@@ -80,6 +81,38 @@ fs.writeFileSync(`${D}/list.txt`, list.map((p) => `file '${p}'`).join('\n'));
 ff('-f', 'concat', '-i', `${D}/list.txt`, `${D}/voice.wav`);
 ff('-i', `${D}/voice.wav`, '-ar', '16000', '-ac', '1', '-f', 's16le', `${D}/loud.raw`);
 ff('-f', 'lavfi', '-i', `testsrc2=s=640x360:r=30:d=${at}`, '-i', `${D}/voice.wav`, '-f', 'lavfi', '-i', `anoisesrc=c=pink:a=${scene === 'hard' ? 0.006 : 0.002}:d=${at}`, '-filter_complex', '[1:a]aresample=48000[v];[2:a]aresample=48000[n];[v][n]amix=inputs=2:normalize=0[a]', '-map', '0:v', '-map', '[a]', '-t', String(at), '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', `${D}/talk.mp4`);
+if (chip === 'gpu') {
+  win.on('console', (m) => { if (/webgpu|recognition/i.test(m.text())) say('notice', 'console: ' + m.text().slice(0, 600)); });
+  await win.evaluate(() => {
+    const g = (window.__gpu = { devices: 0, runs: 0, broken: '', live: 0, top: 0, marks: [] });
+    const ask = GPUAdapter.prototype.requestDevice;
+    GPUAdapter.prototype.requestDevice = async function (...a) {
+      const d = await ask.apply(this, a);
+      g.devices++;
+      const make = d.createBuffer.bind(d);
+      d.createBuffer = (o) => {
+        const b = make(o), end = b.destroy.bind(b);
+        let on = true;
+        g.live += o.size; g.top = Math.max(g.top, g.live);
+        b.destroy = () => { if (on) { on = false; g.live -= o.size; } end(); };
+        return b;
+      };
+      g.device = d;
+      // the chip fails again right after the fresh start: now the processor has to take over
+      if (g.broken) setTimeout(() => { g.again = true; d.destroy(); }, 20000);
+      return d;
+    };
+    let last = '';
+    window.__moa.store.subscribe((s) => {
+      const l = s.busy?.label ?? '';
+      if (l === last) return;
+      last = l;
+      g.marks.push(l + ' ' + Math.round(g.live / 1e6) + 'MB');
+      const pc = /받아쓰는 중… (\d+)%/.exec(l);
+      if (pc && +pc[1] >= 30 && !g.broken && g.device) { g.broken = l; g.device.destroy(); }
+    });
+  });
+}
 const t0 = Date.now();
 const r = await win.evaluate(async ([file, model]) => {
   const { actions, store } = window.__moa;
@@ -94,7 +127,15 @@ const r = await win.evaluate(async ([file, model]) => {
   return { err: res, list, v: p.tracks.find((t) => t.kind === 'video').clips.map((c) => ({ i: c.in, d: c.duration })), caps: p.tracks.flatMap((t) => t.clips).filter((c) => c.text?.isCaption).map((c) => c.text.content) };
 }, [`${D}/talk.mp4`, model]);
 ok(`transcribed (${model})`, !r.err, `${r.err ?? ''} ${((Date.now() - t0) / 1000).toFixed(0)}s for ${at.toFixed(0)}s of video`);
-if (!r.err) {
+if (chip === 'gpu') {
+  const g = await win.evaluate(() => { const { device, ...rest } = window.__gpu; return rest; });
+  say('notice', 'chip ' + JSON.stringify({ ...g, marks: g.marks.filter((x) => !/받는 중/.test(x)) }));
+  ok('the chip was used and broken off twice', g.devices > 1 && !!g.broken && !!g.again, g.broken);
+  ok('the processor took over', g.marks.some((x) => x.includes('프로세서로')));
+  const talk = truth.filter((x) => x.good);
+  const got = (x) => (r.list ?? []).some((y) => y.s < x.e && y.e > x.s);
+  ok('written down to the end', talk.filter(got).length >= talk.length * 0.8 && got(talk[talk.length - 2]), (r.list ?? []).map((x) => x.heard).join(' / '));
+} else if (!r.err) {
   for (const x of r.list) console.log(`${x.n} ${x.s.toFixed(2)}-${x.e.toFixed(2)} ${x.cut ? (x.cut.on ? 'CUT ' : 'maybe ') + x.cut.why : ''} ${x.heard}`);
   say('notice', 'truth ' + truth.map((x) => `${x.s.toFixed(2)}-${x.e.toFixed(2)}`).join(' '));
   say('notice', 'heard ' + r.list.map((x) => `[${x.s.toFixed(2)}-${x.e.toFixed(2)}${x.cut?.on ? ' CUT' : ''}] ${x.heard}`).join(' / '));

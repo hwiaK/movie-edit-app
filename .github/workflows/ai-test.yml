@@ -5,13 +5,14 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: run a single job (autoedit), empty = all
+        description: run a single job (autoedit or gpu), empty = all
         default: ''
   push:
     branches: ['test/ai-*']
 
 jobs:
   autoedit:
+    if: ${{ inputs.only != 'gpu' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -32,6 +33,23 @@ jobs:
       - run: npx playwright install-deps chromium || true
       - name: Automatic edit
         run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/autoedit-real-test.mjs onnx-community/whisper-${{ matrix.model }} ${{ matrix.scene }}
+
+  # the graphics chip (in software here) breaks off in the middle of a recording
+  autoedit-gpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: npx playwright install-deps chromium || true
+      - name: Automatic edit, chip breaks off
+        run: xvfb-run -a -s "-screen 0 1440x900x24" node scripts/autoedit-real-test.mjs onnx-community/whisper-base hard gpu
 
   captions:
     if: ${{ !inputs.only }}

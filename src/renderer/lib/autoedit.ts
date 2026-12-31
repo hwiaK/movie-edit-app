@@ -178,7 +178,7 @@ export async function transcribe(opts: CaptionOptions, kind: VideoKind): Promise
     return null;
   } catch (e) {
     console.error(e);
-    return '받아쓰지 못했어요: ' + (e instanceof Error ? e.message : String(e)).slice(0, 120);
+    return '받아쓰지 못했어요: ' + (e instanceof Error ? e.message : String(e)).slice(0, 700);
   } finally {
     await freeRecognizer();
     S().setBusy(null);

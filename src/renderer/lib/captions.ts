@@ -38,11 +38,28 @@ async function webGPUInfo(): Promise<{ ok: boolean; f16: boolean }> {
   }
 }
 
+/**
+ * With word times the library (4.3) hands back what the decoder remembered of each piece and never frees it: about 100 MB
+ * of graphics memory for every 25 s of talking, so a long recording filled the memory up and failed.
+ */
+function freeAfterEach(whisper: { prototype: object }) {
+  type Gen = (o: unknown) => Promise<{ past_key_values?: { dispose?: () => Promise<void> } }>;
+  const base = Object.getPrototypeOf(whisper.prototype) as { generate: Gen };
+  if (Object.prototype.hasOwnProperty.call(base, 'generate')) return;
+  const generate = base.generate;
+  base.generate = async function (this: unknown, o: unknown) {
+    const out = await generate.call(this, o);
+    await out?.past_key_values?.dispose?.();
+    return out;
+  };
+}
+
 async function loadModel(id: string, onProgress: (p: number, label: string) => void, noGpu = false): Promise<{ asr: Asr; device: string }> {
   if (loaded?.id === id || loaded?.id === 'test') return loaded!;
   const tf = await import('@huggingface/transformers');
   tf.env.allowLocalModels = false;
   tf.env.useBrowserCache = true;
+  freeAfterEach(tf.WhisperForConditionalGeneration);
   const onnx = tf.env.backends.onnx as unknown as { wasm: { wasmPaths: unknown; numThreads?: number } };
   const wasmUrl = (await import('@ort-dist/ort-wasm-simd-threaded.asyncify.wasm?url')).default;
   const mjsUrl = (await import('@ort-dist/ort-wasm-simd-threaded.asyncify.mjs?url')).default;
@@ -195,7 +212,28 @@ export async function recognize(pcm: Float32Array, opts: CaptionOptions, words: 
     task: 'transcribe',
     ...(opts.language !== 'auto' ? { language: opts.language } : {}),
   };
-  const hear = (from: number, to: number) => asr(pcm.slice(Math.floor(from * RATE), Math.ceil(to * RATE)), ask);
+  // Graphics chips fail now and then, also in the middle of a long recording. Then start afresh on the chip and go on from
+  // the same place; when it fails again soon after, the processor does the rest (slower, but it gets there).
+  let runs = 0, failedAt = -Infinity, slow = false;
+  const hear = async (from: number, to: number) => {
+    for (;;) {
+      runs++;
+      try {
+        return await asr(pcm.slice(Math.floor(from * RATE), Math.ceil(to * RATE)), ask);
+      } catch (e) {
+        if (device !== 'webgpu') throw e;
+        console.warn('webgpu recognition failed', e);
+        slow = runs - failedAt < 20 || runs === 1;
+        failedAt = runs;
+        const old = loaded;
+        loaded = null;
+        // a broken chip session may never answer again: don't wait for it
+        await Promise.race([Promise.resolve(old?.asr.dispose?.()).catch(() => {}), new Promise((res) => setTimeout(res, 3000))]);
+        ({ asr, device } = await loadModel(model, busy, slow));
+        slow = device !== 'webgpu';
+      }
+    }
+  };
   const toWords = (res: { chunks?: Chunk[] }, from: number, len: number) => {
     const out: Heard[] = [];
     for (const ch of res.chunks ?? []) {
@@ -214,20 +252,9 @@ export async function recognize(pcm: Float32Array, opts: CaptionOptions, words: 
   };
   const peaks = regions.map(peak).sort((a, b) => a - b), loud = peaks[Math.floor(peaks.length * 0.5)];
   for (let i = 0; i < groups.length; i++) {
-    busy(i / groups.length, `${what} ${Math.round((i / groups.length) * 100)}%`);
+    busy(i / groups.length, `${what} ${Math.round((i / groups.length) * 100)}%${slow ? ' (그래픽 칩 대신 프로세서로 하는 중, 더 오래 걸려요)' : ''}`);
     const [g0, g1] = groups[i];
-    let res;
-    try {
-      res = await hear(g0, g1);
-    } catch (e) {
-      // some graphics chips can't run the word-by-word model: do it on the processor instead (slower)
-      if (device !== 'webgpu' || i > 0) throw e;
-      console.warn('webgpu recognition failed, using wasm', e);
-      await loaded?.asr.dispose?.().catch(() => {});
-      loaded = null;
-      ({ asr, device } = await loadModel(model, busy, true));
-      res = await hear(g0, g1);
-    }
+    const res = await hear(g0, g1);
     const partLen = g1 - g0;
     if (words) {
       let got = toWords(res, g0, partLen);
