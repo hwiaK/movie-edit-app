@@ -9,6 +9,7 @@ import { Timeline } from './Timeline';
 import { ExportDialog } from './ExportDialog';
 import { AttrPasteDialog } from './AttrPasteDialog';
 import { SyncDialog } from './SyncDialog';
+import { deletePickedKey, jumpToAnyKey } from '../lib/keyframes';
 import { Icon, Logo } from './icons';
 import {
   addTitle, applyTransition, bladeAll, changeVolumeDb, deleteLeaveGap, deleteRange, deleteSelected, markClip, markIn, markOut, duplicateSelected, editSelectedMedia, freezeFrame,
@@ -93,6 +94,8 @@ export function Editor() {
         else if (code === 'KeyF') { stop(); s.atSkim(() => { freezeFrame(); }); }
         else if (code === 'KeyG') { stop(); makeCompound(); }
         else if (code === 'KeyX') { stop(); s.setRange(null); }
+        else if (code === 'Semicolon') { stop(); jumpToAnyKey(-1); }
+        else if (code === 'Quote') { stop(); jumpToAnyKey(1); }
         else if (code === 'KeyT' && !isMac) { stop(); addTitle(shift); }
         else if (code === 'Equal' && !isMac) { stop(); changeVolumeDb(1); }
         else if (code === 'Minus' && !isMac) { stop(); changeVolumeDb(-1); }
@@ -126,7 +129,7 @@ export function Editor() {
       else if (code === 'Slash') { stop(); playSelection(); }
       else if (code === 'Comma') { stop(); nudgeSelected(shift ? -10 : -1); }
       else if (code === 'Period') { stop(); nudgeSelected(shift ? 10 : 1); }
-      else if (k === 'delete' || k === 'backspace') { stop(); if (!shift && deleteRange()) return; if (shift) deleteLeaveGap(); else deleteSelected(); }
+      else if (k === 'delete' || k === 'backspace') { stop(); if (e.repeat || deletePickedKey()) return; if (!shift && deleteRange()) return; if (shift) deleteLeaveGap(); else deleteSelected(); }
       else if (k === 'arrowleft') { stop(); s.setTime(Math.max(0, (s.skim ?? s.time) - (shift ? 10 : 1) / fps)); }
       else if (k === 'arrowright') { stop(); s.setTime((s.skim ?? s.time) + (shift ? 10 : 1) / fps); }
       else if (k === 'arrowup') { stop(); jumpToEdit(-1); }

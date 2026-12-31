@@ -17,6 +17,7 @@ import {
   SPEED_CURVES, VOICE_PRESETS, setClipSpeed, setSpeedCurve, setStabilize, setLut, speakTextClips, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
 } from '../lib/actions';
 import { mediaUrl } from '../lib/util';
+import { deleteKeys, jumpToKey, keyBeside, KeyProp, keyTimes, MOTION, onKey } from '../lib/keyframes';
 import { Icon } from './icons';
 import { FontPicker } from './FontPicker';
 import { BoardDataEditor } from './BoardPanel';
@@ -130,11 +131,53 @@ function Dial({ value, onChange }: { value: number; onChange: (v: number) => voi
   );
 }
 
+type Nav = { prev: boolean; next: boolean; go: (dir: -1 | 1) => void };
+
+/** ‹ › between the keyframes of these properties */
+function keyNav(clip: Clip, props: KeyProp[], time: number, fps: number): Nav {
+  return {
+    prev: keyBeside(clip, props, -1, time, fps) !== undefined,
+    next: keyBeside(clip, props, 1, time, fps) !== undefined,
+    go: (dir) => jumpToKey(clip.id, props, dir),
+  };
+}
+
+function KeyArrow({ nav, dir, keys = '' }: { nav: Nav; dir: -1 | 1; keys?: string }) {
+  return (
+    <button
+      type="button" className="kf-go" disabled={dir < 0 ? !nav.prev : !nav.next}
+      title={(dir < 0 ? '이전 키프레임으로' : '다음 키프레임으로') + keys}
+      // the button must not keep the focus: the space bar plays
+      onClick={(e) => { e.currentTarget.blur(); nav.go(dir); }}
+    >
+      <svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3.4} strokeLinecap="round" strokeLinejoin="round"><path d={dir < 0 ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'} /></svg>
+    </button>
+  );
+}
+
+/** all keyframes of the clip's motion: how many there are, which one the playhead is on */
+function KeyframeBar({ clip, time, fps }: { clip: Clip; time: number; fps: number }) {
+  const ts = keyTimes(clip, MOTION, fps);
+  if (!ts.length) return null;
+  const at = ts.findIndex((t) => onKey(clip, t, time, fps));
+  const nav = keyNav(clip, MOTION, time, fps);
+  return (
+    <div className={`kf-bar ${at >= 0 ? 'on' : ''}`}>
+      <Icon name="diamond" size={13} />
+      <span>키프레임</span>
+      <KeyArrow nav={nav} dir={-1} keys=" (⌥;)" />
+      <b>{at >= 0 ? `${at + 1} / ${ts.length}` : `${ts.length}개`}</b>
+      <KeyArrow nav={nav} dir={1} keys=" (⌥')" />
+      <button type="button" className="kf-go kf-del" disabled={at < 0} title={at < 0 ? '‹ › 로 키프레임에 가면 지울 수 있어요' : '이 키프레임 지우기 (⌫)'} onClick={(e) => { e.currentTarget.blur(); useStore.setState({ keySel: null }); deleteKeys(clip.id, ts[at], MOTION); }}><Icon name="trash" size={13} /></button>
+    </div>
+  );
+}
+
 function Slider({
   label, value, min, max, step = 0.01, onChange, unit = U.d2, kf, dial,
 }: {
   label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void;
-  unit?: Unit; kf?: { active: boolean; has: boolean; onToggle: () => void }; dial?: boolean;
+  unit?: Unit; kf?: { active: boolean; has: boolean; onToggle: () => void; nav: Nav }; dial?: boolean;
 }) {
   return (
     <div className={`slider-row ${dial ? 'dial-row' : ''}`}>
@@ -156,6 +199,8 @@ function Slider({
       )}
       <NumBox value={value} min={min} max={max} step={step} unit={unit} onChange={onChange} />
       {kf && (
+        <span className={`kf-set ${kf.has ? 'has' : ''}`}>
+        <KeyArrow nav={kf.nav} dir={-1} />
         <button
           type="button"
           className={`kf-btn ${kf.active ? 'on' : ''} ${kf.has ? 'has' : ''}`}
@@ -164,6 +209,8 @@ function Slider({
         >
           <Icon name="diamond" size={13} />
         </button>
+        <KeyArrow nav={kf.nav} dir={1} />
+        </span>
       )}
     </div>
   );
@@ -190,12 +237,14 @@ function TransformSection({ clip, project, time }: { clip: Clip; project: Projec
   const kf = (prop: AnimProp) => ({
     active: inside && hasKeyframeAt(clip, prop, lt, project.fps),
     has: !!clip.keyframes[prop]?.length,
+    nav: keyNav(clip, [prop], time, project.fps),
     onToggle: () => (inside ? toggleKeyframe(clip.id, prop) : S().showToast('재생 위치를 이 클립 안으로 옮겨주세요')),
   });
   const isMedia = !!clip.mediaId;
   return (
     <section>
       <h4>위치·크기 <small className="muted">◆ = 키프레임 (시간에 따라 움직이기)</small></h4>
+      <KeyframeBar clip={clip} time={time} fps={project.fps} />
       <Slider label="크기" value={propValue(clip, 'scale', lt)} min={0.05} max={5} onChange={(v) => setAnimProp(clip.id, 'scale', v, false)} unit={U.pct} kf={kf('scale')} />
       <Slider label="가로 위치" value={propValue(clip, 'x', lt)} min={-0.5} max={1.5} onChange={(v) => setAnimProp(clip.id, 'x', v, false)} unit={U.pos} kf={kf('x')} />
       <Slider label="세로 위치" value={propValue(clip, 'y', lt)} min={-0.5} max={1.5} onChange={(v) => setAnimProp(clip.id, 'y', v, false)} unit={U.pos} kf={kf('y')} />
@@ -538,7 +587,7 @@ function AudioSection({ clip, project, time }: { clip: Clip; project: Project; t
         label="볼륨" value={Math.min(MAX_VOLUME, levelAt(clip, lt))} min={0} max={MAX_VOLUME} unit={U.pct}
         onChange={(v) => edit(clip.id, (c, p) => { if (c.keyframes.volume) putKey(c, lt, v, 1 / p.fps); else c.volume = v; })}
         kf={{
-          active: !!here, has: !!keys?.length,
+          active: !!here, has: !!keys?.length, nav: keyNav(clip, ['volume'], time, project.fps),
           onToggle: () => (inside ? edit(clip.id, (c) => { if (here) removeKey(c, here.t); else putKey(c, lt); }, false) : S().showToast('재생 위치를 이 클립 안으로 옮겨주세요')),
         }}
       />
@@ -891,7 +940,7 @@ function ProjectSection({ project }: { project: Project }) {
           <li><b>도구</b> <kbd>A</kbd> 선택 · <kbd>T</kbd> 트리밍 · <kbd>P</kbd> 위치 (밀지 않고 놓기) · <kbd>B</kbd> 자르기 · <kbd>Z</kbd> 확대 · <kbd>H</kbd> 손</li>
           <li><b>미리보기</b> (마우스를 미리보기 위에 두고) <kbd>⌘=</kbd><kbd>⌘-</kbd> 크게/작게 · <kbd>⇧Z</kbd> 맞춤</li>
           <li><b>재생</b> <kbd>Space</kbd> · <kbd>J</kbd><kbd>K</kbd><kbd>L</kbd> (L 여러 번 = 빠르게) · <kbd>/</kbd> 선택 클립 재생</li>
-          <li><b>이동</b> <kbd>←</kbd><kbd>→</kbd> 1프레임 (<kbd>⇧</kbd> 10) · <kbd>↑</kbd><kbd>↓</kbd> 이전/다음 편집점 · <kbd>Home</kbd><kbd>End</kbd></li>
+          <li><b>이동</b> <kbd>←</kbd><kbd>→</kbd> 1프레임 (<kbd>⇧</kbd> 10) · <kbd>↑</kbd><kbd>↓</kbd> 이전/다음 편집점 · <kbd>⌥;</kbd><kbd>⌥'</kbd> 이전/다음 키프레임 · <kbd>Home</kbd><kbd>End</kbd></li>
           <li><b>자르기</b> <kbd>⌘B</kbd> 재생 위치 · <kbd>⇧⌘B</kbd> 모든 트랙 · <kbd>⌥[</kbd><kbd>⌥]</kbd> 앞/뒤 잘라내기</li>
           <li><b>넣기</b> (왼쪽 미디어 선택 후) <kbd>E</kbd> 뒤에 붙이기 · <kbd>W</kbd> 끼워넣기 · <kbd>Q</kbd> 위에 겹치기 · <kbd>D</kbd> 덮어쓰기</li>
           <li><b>클립</b> <kbd>V</kbd> 끄기/켜기 · <kbd>Delete</kbd> 삭제 · <kbd>⇧Delete</kbd> 빈자리 남기고 삭제 · <kbd>,</kbd><kbd>.</kbd> 1프레임 밀기 (메인은 앞뒤 클립이 맞춰져요)</li>
