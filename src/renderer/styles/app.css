@@ -579,6 +579,14 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .look-modes button.on { color: var(--accent); background: var(--panel-3); }
 .look-pop .hint { margin: 8px 0 0; }
 
+/* preview zoom */
+.preview-canvas-wrap { flex: none; }
+.preview-stage.hand, .preview-stage.hand .preview-canvas-wrap * { cursor: grab; }
+.pv-zoom { position: absolute; top: 8px; right: 8px; z-index: 6; display: flex; align-items: center; background: rgba(24, 23, 32, .85); border: 1px solid var(--line); border-radius: 8px; }
+.pv-zoom button { padding: 4px 6px; background: transparent; }
+.pv-zoom button:disabled { opacity: .35; }
+.pv-zoom select { background: transparent; border: 0; padding: 2px 0; width: 58px; font-size: 11.5px; text-align: center; text-align-last: center; }
+
 /* preview grid (눈금) and centre guides */
 .pv-grid, .pv-guides { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .pv-grid i, .pv-guides i { position: absolute; display: block; }
