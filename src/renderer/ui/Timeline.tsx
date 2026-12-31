@@ -14,7 +14,7 @@ import { getFilmstrip, onFilmstripReady } from '../lib/filmstrip';
 import { addMarkerAtPlayhead, clearMarkers, cutAtBeats, findBeats, fitClipsToBeats } from '../lib/beats';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../model/store';
-import { Clip, Marker, Media, Project, Track } from '../model/types';
+import { Clip, Marker, Media, Project, Track, TrackKind } from '../model/types';
 import { projectDuration, EFFECTS } from '../model/defaults';
 import { stickerName as STICKER_NAME } from '../model/stickers';
 
@@ -56,6 +56,9 @@ function trackLabel(t: Track, isMain: boolean, p: Project) {
   return '레이어';
 }
 const SNAP_PX = 14;
+/** the kind of row a clip gets when it is put on a row of its own */
+const rowKind = (c: Clip, from: Track, main?: Track): TrackKind =>
+  c.text || c.board ? 'text' : c.sticker ? 'sticker' : c.effect ? 'effect' : c.mediaId || c.compound || c.fill || from === main ? 'video' : from.kind;
 
 function displayOrder(p: Project) {
   const visual = p.tracks.filter((t) => t.kind !== 'audio').reverse();
@@ -464,7 +467,7 @@ function Playhead({ zoom, height }: { zoom: number; height: number }) {
   return <div className="playhead" style={{ left: HEAD_W + time * zoom, height }} />;
 }
 
-function Ruler({ zoom, width, view, onScrub, markers }: { zoom: number; width: number; view: View; onScrub: (e: React.PointerEvent) => void; markers?: Marker[] }) {
+function Ruler({ zoom, width, view, onScrub, markers, ...drop }: Pick<React.HTMLAttributes<HTMLDivElement>, 'onDragOver' | 'onDragLeave' | 'onDrop'> & { zoom: number; width: number; view: View; onScrub: (e: React.PointerEvent) => void; markers?: Marker[] }) {
   // choose a tick spacing that keeps labels ~80px apart
   const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
   const major = steps.find((s) => s * zoom >= 80) ?? 600;
@@ -481,7 +484,7 @@ function Ruler({ zoom, width, view, onScrub, markers }: { zoom: number; width: n
     );
   }
   return (
-    <div className="ruler" style={{ width: width + HEAD_W, height: RULER_H }} onPointerDown={onScrub}>
+    <div {...drop} className="ruler" style={{ width: width + HEAD_W, height: RULER_H }} onPointerDown={onScrub}>
       <div className="ruler-corner" style={{ width: HEAD_W }} />
       {ticks}
       {markers?.map((m, i) => m.t * zoom >= view.a && m.t * zoom <= view.b && (
@@ -522,6 +525,8 @@ export function Timeline() {
     return () => { window.removeEventListener('keydown', k); window.removeEventListener('keyup', k); window.removeEventListener('blur', off); };
   }, []);
   const [dropRow, setDropRow] = useState<string | null>(null);
+  /** a new row will open right above this row when the dragged clips are let go */
+  const [newRow, setNewRow] = useState<{ above: string; ids: string[] } | null>(null);
   // macOS only refreshes the mouse pointer when something under it changes: briefly lay a sheet over
   // the timeline when the tool changes so the new tool's pointer shows right away
   const [cursorKick, setCursorKick] = useState(false);
@@ -724,12 +729,72 @@ export function Timeline() {
     s.showToast(`클립 ${new Set([...keep, ...ids]).size}개 선택`);
   };
 
-  /** rows above or below the visible part come into view while a clip is dragged to the edge */
-  const edgeScroll = (ev: PointerEvent) => {
-    const el = scrollRef.current!;
-    const b = el.getBoundingClientRect();
-    if (ev.clientY > b.bottom - 24) el.scrollTop += 10;
-    else if (ev.clientY < b.top + RULER_H + 12) el.scrollTop -= 10;
+  /** rows above or below the visible part come into view while a clip is held at the edge, also when the mouse rests there */
+  const edgeScroller = (y0: number, again: (ev: PointerEvent) => void) => {
+    let last: PointerEvent | null = null, raf = 0;
+    const tick = () => {
+      raf = 0;
+      const el = scrollRef.current;
+      if (!el || !last) return;
+      const b = el.getBoundingClientRect(), y = last.clientY, was = el.scrollTop;
+      if (y > b.bottom - 24 && y > y0 + 4) el.scrollTop += 6;
+      else if (y < b.top + RULER_H + 12 && y < y0 - 4) el.scrollTop -= 6;
+      if (el.scrollTop !== was) { again(last); raf ||= requestAnimationFrame(tick); }
+    };
+    return {
+      at: (ev: PointerEvent) => { last = ev; raf ||= requestAnimationFrame(tick); },
+      stop: () => { last = null; cancelAnimationFrame(raf); },
+    };
+  };
+
+  /**
+   * Where picture clips dragged from row `own` would land: on a row, or on a new row right above another one.
+   * New rows open over the top row (anywhere above it, even outside the timeline), between two rows, and next to a row
+   * that has no room at that time. `alone`: nothing stays behind on their own row, so a new row beside it changes nothing.
+   */
+  const dropFor = (y: number, own: Track, clips: Clip[], alone: boolean, startOf: (c: Clip, away: boolean) => number): { row: string } | { above: string } | { stay: 'top' | null } => {
+    const p = useStore.getState().project!;
+    const sc = scrollRef.current!;
+    const list = displayOrder(p).filter((t) => t.kind !== 'audio');
+    const main = p.tracks.find((t) => t.kind === 'video');
+    const stay = { stay: null };
+    const ownAt = list.findIndex((t) => t.id === own.id);
+    const same = (i: number) => alone && own.id !== main?.id && (i === ownAt || i === ownAt + 1);
+    const over = (i: number) => (same(i) ? { stay: i === 0 ? 'top' as const : null } : { above: list[i].id });
+    const top = sc.getBoundingClientRect().top + RULER_H;
+    if (y < top) return over(0);
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i], r = sc.querySelector(`.tl-row[data-track="${t.id}"]`)?.getBoundingClientRect();
+      if (!r) continue;
+      const mine = t.id === own.id;
+      // the edge of a row belongs to the space between rows; their own row holds clips a little longer
+      const edge = mine ? -4 : Math.min(10, r.height * 0.25);
+      if (y < r.top + edge) return over(i);
+      if (y > r.bottom - (t.id === main?.id ? -4 : edge)) continue;
+      if (mine) return { row: t.id };
+      const fits = clips.every((c) => trackAccepts(p, t, c, own.kind));
+      if (t.id === main?.id) return fits ? { row: t.id } : stay;
+      const ids = clips.map((c) => c.id);
+      const clash = tool !== 'position' && clips.some((c) => {
+        const a = startOf(c, true), b = a + c.duration;
+        return t.clips.some((o) => !ids.includes(o.id) && o.start < b - 1e-4 && o.start + o.duration > a + 1e-4);
+      });
+      if (fits && !clash) return { row: t.id };
+      // no room here: a new row on the side the mouse is nearer to
+      const upper = y < (r.top + r.bottom) / 2 || same(i + 1) || !list[i + 1];
+      return over(upper && !same(i) ? i : i + 1);
+    }
+    return stay;
+  };
+  /** puts clips (already taken off their row) on a new row right above `above` */
+  const openRow = (p: Project, clips: Clip[], from: Track, above: string) => {
+    const main = p.tracks.find((t) => t.kind === 'video');
+    const nt = addTrack(p, rowKind(clips[0], from, main));
+    p.tracks.pop();
+    p.tracks.splice(p.tracks.findIndex((t) => t.id === above) + 1, 0, nt);
+    nt.clips.push(...clips);
+    sortTrack(nt);
+    cleanupTracks(p);
   };
 
   const onClipDown = (e: React.PointerEvent, clip: Clip, track: Track, mode: 'move' | 'left' | 'right') => {
@@ -768,7 +833,7 @@ export function Timeline() {
     const place0 = track.clips.findIndex((c) => c.id === clip.id);
     const touch = (o: Clip | undefined, cut: number, end: boolean) => (o && Math.abs((end ? o.start + o.duration : o.start) - cut) < 1e-3 ? o.id : undefined);
     const beforeId = touch(track.clips[place0 - 1], clip.start, true), afterId = touch(track.clips[place0 + 1], clip.start + clip.duration, false);
-    const x0 = e.clientX;
+    const x0 = e.clientX, y0 = e.clientY;
     const copyDrag = mode === 'move' && e.altKey;
     const copyId = 'c_' + Math.random().toString(36).slice(2, 12);
     const origTrack = track.id;
@@ -779,12 +844,16 @@ export function Timeline() {
     const maxD = maxDuration(s.project!, clip);
     let moved = false;
     let trackId = track.id;
-    /** set while the pointer is over the empty area above the tracks / the "new track" row */
+    /** a sound: the pointer is on (or under) the "new track" row */
     let toNewTrack = false;
+    /** a picture clip: the row right above which a new one opens */
+    let above: string | null = null;
+    let stayTop = false;
+    const alone = !copyDrag && track.clips.length === 1;
     const move = (ev: PointerEvent) => {
-      if (moved && mode === 'move') edgeScroll(ev);
       const dt = (ev.clientX - x0) / zoom;
-      if (!moved && Math.abs(ev.clientX - x0) < 3 && mode === 'move' && Math.abs(ev.movementY) < 3) return;
+      // counted from where it was picked up: a slow drag straight up starts too
+      if (!moved && mode === 'move' && Math.abs(ev.clientX - x0) < 3 && Math.abs(ev.clientY - y0) < 4) return;
       if (!moved) {
         checkpoint();
         moved = true;
@@ -799,31 +868,41 @@ export function Timeline() {
           }, false);
         }
       }
+      let guide: number | null = null;
+      /** where the clip starts; one taken to another row keeps its time unless it is clearly moved sideways too */
+      const startAt = (away: boolean) => {
+        guide = null;
+        const ns = Math.max(0, orig.start + dt);
+        if (away && Math.abs(ev.clientX - x0) < SNAP_PX) return orig.start;
+        if (!snapOn) return ns;
+        const a = snap(ns, pts, thr);
+        const b = snap(ns + clip.duration, pts, thr) - clip.duration;
+        const da = a !== ns ? Math.abs(a - ns) : Infinity, db = b !== ns ? Math.abs(b - ns) : Infinity;
+        if (da <= db && da < Infinity) { guide = a; return Math.max(0, a); }
+        if (db < Infinity) { guide = b + clip.duration; return Math.max(0, b); }
+        return ns;
+      };
       // which row is under the pointer (for moving between tracks)
       let targetId = trackId;
-      if (mode === 'move') {
+      if (mode === 'move' && track.kind === 'audio') {
         const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-track],[data-newtrack]') as HTMLElement | null;
-        const wantNew = !!el?.dataset.newtrack && (track.kind === 'audio') === (el.dataset.newtrack === 'audio');
-        if (wantNew !== toNewTrack) { toNewTrack = wantNew; setDropRow(wantNew ? (track.kind === 'audio' ? 'new' : 'above') : null); }
+        const last = scrollRef.current!.querySelector('.new-row')!.getBoundingClientRect();
+        const wantNew = el?.dataset.newtrack === 'audio' || ev.clientY > last.top;
+        if (wantNew !== toNewTrack) { toNewTrack = wantNew; setDropRow(wantNew ? 'new' : null); }
         if (el?.dataset.track) targetId = el.dataset.track;
+      } else if (mode === 'move') {
+        const d = dropFor(ev.clientY, track, [clip], alone, (_, away) => startAt(away));
+        above = 'above' in d ? d.above : null;
+        stayTop = 'stay' in d && d.stay === 'top';
+        targetId = 'row' in d ? d.row : origTrack;
+        setNewRow((o) => (above === null ? null : o?.above === above ? o : { above, ids: [clip.id] }));
       }
-      let guide: number | null = null;
       update((p) => {
         const f = findClip(p, clip.id);
         if (!f) return;
         const c = f.clip;
         if (mode === 'move') {
-          let ns = Math.max(0, orig.start + dt);
-          // a sound taken to another row stays in sync unless it is clearly moved sideways too
-          if (track.kind === 'audio' && (toNewTrack || targetId !== origTrack) && Math.abs(ev.clientX - x0) < SNAP_PX) ns = orig.start;
-          else if (snapOn) {
-            const a = snap(ns, pts, thr);
-            const b = snap(ns + c.duration, pts, thr) - c.duration;
-            const da = a !== ns ? Math.abs(a - ns) : Infinity, db = b !== ns ? Math.abs(b - ns) : Infinity;
-            if (da <= db && da < Infinity) { ns = a; guide = a; }
-            else if (db < Infinity) { ns = b; guide = b + c.duration; }
-          }
-          c.start = Math.max(0, ns);
+          c.start = startAt(toNewTrack || above !== null || targetId !== origTrack);
           const tgt = p.tracks.find((t) => t.id === targetId);
           if (tgt && tgt !== f.track && trackAccepts(p, tgt, c, track.kind)) {
             f.track.clips.splice(f.index, 1);
@@ -853,15 +932,19 @@ export function Timeline() {
         if (c) showTrim(clip.id, mode, beforeId, afterId, mode === 'left' ? c.start - orig.start : c.duration - orig.dur);
       }
     };
+    const edge = edgeScroller(y0, move);
+    const onMove = (ev: PointerEvent) => { move(ev); if (moved && mode === 'move') edge.at(ev); };
     const up = () => {
-      window.removeEventListener('pointermove', move);
+      edge.stop();
+      window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', up);
       setDropRow(null);
+      setNewRow(null);
       setSnapLine(null);
       setTrimView(null);
       if (!moved) return;
       const before = useStore.getState().past.at(-1);
-      if (tool === 'position' && before && !toNewTrack && !copyDrag) {
+      if (tool === 'position' && before && !toNewTrack && !above && !copyDrag) {
         // position tool: nothing else moves; what is under the clip is overwritten and its old place stays empty
         update((p) => positionPlace(before, p, [clip.id], mode === 'move'), false);
         return;
@@ -877,24 +960,24 @@ export function Timeline() {
         if (before) followMain(before, p, new Set([clip.id, copyId]));
       }, false);
       if (copyDrag) { select(copyId); useStore.getState().showToast('복사했어요 (⌥ 끌기)'); }
+      else if (stayTop) useStore.getState().showToast('이미 맨 위 줄에 혼자 있어요');
     };
     const place = (p: Project) => {
           const f = findClip(p, clip.id);
           if (!f) return;
           const main = p.tracks.find((t) => t.kind === 'video');
-          if (toNewTrack && f.track.kind !== 'audio') {
-            // dropped on the empty area: put the clip on its own new top layer
-            f.track.clips.splice(f.index, 1);
-            if (f.track === main) closeGaps(main);
-            const nt = addTrack(p, f.track === main ? 'video' : f.track.kind);
-            nt.clips.push(f.clip);
-            cleanupTracks(p);
+          if (above) {
+            const from = f.track;
+            from.clips.splice(f.index, 1);
+            if (from === main) closeGaps(main);
+            openRow(p, [f.clip], from, above);
             return;
           }
           if (f.track === main) {
             // magnetic main track: reorder by position and close gaps
             sortTrack(f.track);
             closeGaps(f.track);
+            cleanupTracks(p);
             return;
           }
           if (main && origTrack === main.id) closeGaps(main); // clip left the main track
@@ -912,8 +995,9 @@ export function Timeline() {
             sortTrack(nt);
             cleanupTracks(p);
           } else resolveOverlaps(f.track, clip.id);
+          cleanupTracks(p);
     };
-    window.addEventListener('pointermove', move);
+    window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', up);
   };
 
@@ -1034,28 +1118,68 @@ export function Timeline() {
     const starts = new Map(ids.map((id) => [id, findClip(p0, id)?.clip.start ?? 0]));
     const minStart = Math.min(...starts.values());
     let moved = false;
-    // pieces of one sound row can be taken to another row together
+    // clips of one row can be taken to another row (or a new one) together
     const from = findClip(p0, leadId)!.track;
-    const rowMove = from.kind === 'audio' && !from.locked && ids.every((id) => findClip(p0, id)?.track === from);
+    const rowMove = !from.locked && ids.every((id) => findClip(p0, id)?.track === from);
+    const picture = from.kind !== 'audio';
+    const clips = from.clips.filter((c) => ids.includes(c.id));
+    const alone = clips.length === from.clips.length;
     let row: string | 'new' | null = null;
+    let above: string | null = null;
+    let stayTop = false;
     const move = (ev: PointerEvent) => {
       if (!moved && Math.abs(ev.clientX - x0) < 3 && !(rowMove && Math.abs(ev.clientY - y0) >= 4)) return;
       if (!moved) { checkpoint(); moved = true; }
-      edgeScroll(ev);
-      if (rowMove) {
+      const side = Math.max(-minStart, (ev.clientX - x0) / zoom);
+      const straight = Math.abs(ev.clientX - x0) < SNAP_PX;
+      if (rowMove && picture) {
+        const d = dropFor(ev.clientY, from, clips, alone, (c) => starts.get(c.id)! + (straight ? 0 : side));
+        above = 'above' in d ? d.above : null;
+        stayTop = 'stay' in d && d.stay === 'top';
+        row = 'row' in d && d.row !== from.id ? d.row : null;
+        setDropRow(row);
+        setNewRow((o) => (above === null ? null : o?.above === above ? o : { above, ids }));
+      } else if (rowMove) {
         const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-track],[data-newtrack]') as HTMLElement | null;
         const t = p0.tracks.find((x) => x.id === el?.dataset.track);
-        row = el?.dataset.newtrack === 'audio' ? 'new' : t && t !== from && t.kind === 'audio' && !t.locked ? t.id : null;
+        const last = scrollRef.current!.querySelector('.new-row')!.getBoundingClientRect();
+        row = el?.dataset.newtrack === 'audio' || ev.clientY > last.top ? 'new' : t && t !== from && t.kind === 'audio' && !t.locked ? t.id : null;
         setDropRow(row);
       }
-      const dt = row && Math.abs(ev.clientX - x0) < SNAP_PX ? 0 : Math.max(-minStart, (ev.clientX - x0) / zoom);
+      const dt = (row || above) && straight ? 0 : side;
       update((p) => { for (const id of ids) { const f = findClip(p, id); if (f && !f.track.locked) f.clip.start = starts.get(id)! + dt; } }, false);
     };
+    const edge = edgeScroller(y0, move);
+    const onMove = (ev: PointerEvent) => { move(ev); if (moved) edge.at(ev); };
     const up = () => {
-      window.removeEventListener('pointermove', move);
+      edge.stop();
+      window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', up);
       setDropRow(null);
+      setNewRow(null);
       if (!moved) { select(leadId); return; }
+      if (stayTop) useStore.getState().showToast('이미 맨 위 줄에 따로 있어요');
+      if (picture && (row || above)) {
+        const before = useStore.getState().past.at(-1);
+        update((p) => {
+          const src = p.tracks.find((t) => t.id === from.id)!;
+          const main = p.tracks.find((t) => t.kind === 'video');
+          const taken = src.clips.filter((c) => ids.includes(c.id));
+          src.clips = src.clips.filter((c) => !ids.includes(c.id));
+          if (src === main) closeGaps(main);
+          const dst = p.tracks.find((t) => t.id === row);
+          if (above) openRow(p, taken, src, above);
+          else if (dst) {
+            dst.clips.push(...taken);
+            sortTrack(dst);
+            if (dst === main) closeGaps(main);
+            else for (const c of taken) resolveOverlaps(dst, c.id);
+            cleanupTracks(p);
+          }
+          if (before) followMain(before, p, new Set(ids));
+        }, false);
+        return;
+      }
       if (row) { update((p) => moveAudioClips(p, ids, from.id, row === 'new' ? null : row), false); return; }
       const before = useStore.getState().past.at(-1);
       if (tool === 'position' && before) { update((p) => positionPlace(before, p, ids.filter((id) => !findClip(p, id)?.track.locked), true), false); return; }
@@ -1070,7 +1194,7 @@ export function Timeline() {
         if (before) followMain(before, p, new Set(ids));
       }, false);
     };
-    window.addEventListener('pointermove', move);
+    window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', up);
   };
 
@@ -1338,7 +1462,10 @@ export function Timeline() {
         }}
       >
         <div className="tl-content" style={{ width: contentW + HEAD_W, height: totalH }}>
-          <Ruler zoom={zoom} width={contentW} view={view} onScrub={onScrub} markers={project.markers} />
+          <Ruler
+            zoom={zoom} width={contentW} view={view} onScrub={onScrub} markers={project.markers}
+            onDragOver={(e) => { e.preventDefault(); setDropRow('above'); }} onDragLeave={() => setDropRow(null)} onDrop={(e) => onRowDrop(e, null, true)}
+          />
           <div
             className={`tl-row spacer-row ${dropRow === 'above' ? 'drop' : ''}`}
             style={{ height: spacerH }}
@@ -1353,7 +1480,7 @@ export function Timeline() {
           {rows.map((track) => (
             <div
               key={track.id}
-              className={`tl-row row-${track.kind} ${track === mainTrack ? "main-row" : ""} ${dropRow === track.id ? 'drop' : ''} ${trackDrag?.id === track.id ? 'track-dragging' : ''} ${trackDrag?.over === track.id ? 'track-over' : ''} ${track.hidden ? 'hidden-track' : ''}`}
+              className={`tl-row row-${track.kind} ${track === mainTrack ? "main-row" : ""} ${dropRow === track.id ? 'drop' : ''} ${trackDrag?.id === track.id ? 'track-dragging' : ''} ${trackDrag?.over === track.id ? 'track-over' : ''} ${track.hidden ? 'hidden-track' : ''} ${newRow && track.clips.some((c) => newRow.ids.includes(c.id)) ? 'lifting' : ''}`}
               style={{ height: rowH(track), marginTop: 4, marginBottom: 4 }}
               data-track={track.id}
               onDragOver={(e) => {
@@ -1460,6 +1587,19 @@ export function Timeline() {
               <span>{trackLabel(project.tracks.find((t) => t.id === trackDrag.id)!, false, project)}</span>
             </div>
           )}
+          {newRow && (() => {
+            const i = rows.findIndex((t) => t.id === newRow.above);
+            if (i < 0) return null;
+            const gap = RULER_H + spacerH + rows.slice(0, i).reduce((s, t) => s + rowH(t) + 8, 0);
+            const h = i ? 22 : 28;
+            return (
+              <div className="new-row-mark" data-above={newRow.above} style={{ top: i ? gap - h / 2 : gap - h - 2, height: h }}>
+                <i style={i ? { top: h / 2 - 1 } : { bottom: -2 }} />
+                <b style={{ width: HEAD_W - 10 }}>＋ 새 줄</b>
+                {newRow.ids.map((id) => findClip(project, id)?.clip).map((c) => c && <em key={c.id} style={{ left: HEAD_W + c.start * zoom, width: Math.max(4, c.duration * zoom) }} />)}
+              </div>
+            );
+          })()}
           {snapLine !== null && <div className="snap-line" style={{ left: HEAD_W + snapLine * zoom, height: totalH }} />}
           {bladeX !== null && <div className="blade-line" style={{ left: HEAD_W + bladeX * zoom, height: totalH }} />}
         </div>

@@ -287,6 +287,12 @@ body.num-dragging, body.num-dragging * { cursor: ew-resize !important; user-sele
 .row-video:last-of-type {}
 .tl-row.drop { background: rgba(255, 122, 89, 0.08); }
 .tl-row.hidden-track .clip { opacity: 0.35; }
+.tl-row.lifting .clip.selected { opacity: 0.35; }
+/* where a new row opens while a clip is dragged: a line between the rows and the clip's place on it */
+.new-row-mark { position: absolute; left: 0; right: 0; z-index: 6; pointer-events: none; }
+.new-row-mark i { position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); }
+.new-row-mark b { position: sticky; left: 5px; display: flex; align-items: center; justify-content: center; height: 100%; border-radius: 6px; background: var(--accent); color: #1b1a24; font-size: 11.5px; z-index: 1; }
+.new-row-mark em { position: absolute; top: 0; bottom: 0; border-radius: 6px; background: rgba(255, 122, 89, 0.55); border: 1.5px solid #fff; }
 .track-head {
   position: sticky; left: 0; z-index: 3; height: 100%; background: var(--panel); border-right: 1px solid var(--line);
   display: flex; align-items: center; justify-content: space-between; padding: 0 6px 0 10px; font-size: 11.5px; color: var(--muted);
