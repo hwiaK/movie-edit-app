@@ -1,0 +1,121 @@
+// ‹ › between keyframes, the count, lit marks on the timeline, clicking a mark, ⌥; ⌥' keys.
+// MOA_SHOT=dir also saves pictures.
+import { _electron as electron } from 'playwright';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+const f = '/tmp/moa-kf.mp4';
+if (!fs.existsSync(f)) execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=8', '-f', 'lavfi', '-i', 'sine=d=8', '-pix_fmt', 'yuv420p', f]);
+const app = await electron.launch({ args: ['--no-sandbox', '--disable-gpu-sandbox', '--use-gl=swiftshader', '.'], env: { ...process.env, MOA_USER_DATA: '/tmp/moa-kfu-' + Date.now() } });
+const win = await app.firstWindow();
+await win.setViewportSize({ width: 1440, height: 900 });
+let fails = 0;
+const ok = (nm, c, x = '') => { if (!c) fails++; console.log(`${c ? 'PASS' : 'FAIL'} ${nm} ${x}`); };
+win.on('pageerror', (e) => ok('no page error', false, e.message));
+await win.waitForSelector('.home'); await win.click('.big-create'); await win.waitForSelector('.editor');
+const shot = (n) => process.env.MOA_SHOT && win.screenshot({ path: `${process.env.MOA_SHOT}/${n}.png` });
+const time = () => win.evaluate(() => +window.__moa.store.getState().time.toFixed(2));
+const to = (t) => win.evaluate((t) => window.__moa.store.getState().setTime(t), t);
+const near = (a, b) => Math.abs(a - b) < 0.03;
+
+await win.evaluate(async (f) => {
+  const { actions, store } = window.__moa;
+  const [m] = await actions.importMedia([f]);
+  actions.addMediaToTimeline(m, 0); actions.addMediaToTimeline(m, 8);
+  const c = store.getState().project.tracks.flatMap((t) => t.clips).sort((a, b) => a.start - b.start)[1];
+  store.getState().select(c.id);
+}, f);
+const row = (l) => win.locator('.slider-row', { has: win.locator('.sl-label', { hasText: new RegExp(`^${l}$`) }) });
+const arrow = (l, i) => row(l).locator('.kf-go').nth(i);
+const bar = () => win.locator('.kf-bar b').innerText();
+ok('no keyframes: no bar', (await win.locator('.kf-bar').count()) === 0);
+ok('no keyframes: arrows hidden', !(await arrow('크기', 0).isVisible()));
+// second clip starts at 8 s: size at 9, 11, 16 (clip end); opacity at 13
+for (const [l, t] of [['크기', 9], ['크기', 11], ['불투명도', 13], ['크기', 16]]) { await to(t); await row(l).locator('.kf-btn').click(); }
+await to(10);
+ok('between keyframes: shows how many', (await bar()) === '4개', await bar());
+await shot('1-between');
+await arrow('크기', 0).click();
+ok('‹ goes to the one before', near(await time(), 9), await time());
+ok('the bar says which one', (await bar()) === '1 / 4', await bar());
+ok('its mark on the timeline is lit, only that one', (await win.locator('.kf.on').count()) === 1 && (await win.locator('.kf').count()) === 4);
+ok('nothing before the first', await arrow('크기', 0).isDisabled());
+await arrow('크기', 1).click(); await arrow('크기', 1).click();
+ok('size › › skips the opacity one, stays on this clip at its end', (await time()) < 16 && (await time()) > 15.96, await time());
+ok('the end one counts as reached', (await bar()) === '4 / 4' && await arrow('크기', 1).isDisabled(), await bar());
+await win.locator('.kf-bar .kf-go').first().click();
+ok('the bar goes through all properties', near(await time(), 13), await time());
+await shot('2-on-key');
+await win.keyboard.press('Alt+Semicolon');
+ok('⌥; = previous', near(await time(), 11), await time());
+await win.keyboard.press('Alt+Quote');
+ok("⌥' = next", near(await time(), 13), await time());
+await win.locator('.kf').first().click();
+ok('clicking a mark goes there', near(await time(), 9), await time());
+await win.keyboard.press('Space'); await win.waitForTimeout(300);
+ok('space still plays', await win.evaluate(() => window.__moa.store.getState().playing));
+await arrow('크기', 1).click();
+ok('› while playing stops on it', near(await time(), 11) && !(await win.evaluate(() => window.__moa.store.getState().playing)), await time());
+// dragging from a mark still moves the clip
+const starts = () => win.evaluate(() => window.__moa.store.getState().project.tracks.flatMap((t) => t.clips).map((c) => c.start).join());
+const before = await starts(), t0 = await time(), b = await win.locator('.kf').nth(2).boundingBox();
+await win.mouse.move(b.x + 5, b.y + 5); await win.mouse.down(); await win.mouse.move(b.x + 60, b.y - 110, { steps: 8 }); await win.mouse.up();
+ok('dragging from a mark moves the clip, not the playhead', (await starts()) !== before && (await time()) === t0, `${before} -> ${await starts()}`);
+await win.evaluate(() => window.__moa.store.getState().undo());
+// zoomed in: the timeline follows
+await win.evaluate(() => { window.__moa.store.getState().setZoom(300); });
+await to(9); await win.evaluate(() => { document.querySelector('.tl-scroll').scrollLeft = 0; });
+await win.waitForTimeout(200);
+await arrow('크기', 1).click(); await win.waitForTimeout(300);
+const seen = await win.evaluate(() => { const p = document.querySelector('.playhead').getBoundingClientRect(), s = document.querySelector('.tl-scroll').getBoundingClientRect(); return p.left > s.left && p.left < s.right; });
+ok('the timeline scrolls to the keyframe', seen);
+// volume points
+await win.click('.insp-tabs button:has-text("오디오")');
+await to(10); await row('볼륨').locator('.kf-btn').click();
+await to(12); await row('볼륨').locator('.kf-btn').click();
+await arrow('볼륨', 0).click();
+ok('volume ‹', near(await time(), 10) && (await win.locator('.vol-key.on').count()) === 1, await time());
+await shot('3-volume');
+// deleting: only the picked keyframe goes, the clip stays
+const clips = () => win.evaluate(() => window.__moa.store.getState().project.tracks.flatMap((t) => t.clips).length);
+const keys = () => win.evaluate(() => { const s = window.__moa.store.getState(); const c = s.project.tracks.flatMap((t) => t.clips).find((c) => c.id === s.selectedId); return Object.entries(c?.keyframes ?? {}).map(([k, l]) => k + ':' + l.map((x) => +x.t.toFixed(1)).join(',')).join(' '); });
+await win.keyboard.press('Delete');
+ok('volume point reached with ‹, Delete takes only it', (await keys()) === 'scale:1,3,8 opacity:5 volume:4' && (await clips()) === 2, await keys());
+await win.locator('.vol-key').first().click();
+ok('clicking a volume point picks it', (await win.locator('.vol-key.picked').count()) === 1);
+await win.keyboard.press('Backspace');
+ok('Delete takes it', (await keys()) === 'scale:1,3,8 opacity:5' && (await clips()) === 2, await keys());
+await win.click('.insp-tabs button:has-text("화면")');
+await win.evaluate(() => window.__moa.store.getState().requestFit()); await win.waitForTimeout(300);
+await to(8); await row('회전').locator('.kf-btn').click();
+await to(2);
+await win.locator('.kf').first().click();
+ok('the mark at the very start of the clip can be clicked', (await win.locator('.kf.picked').count()) === 1 && near(await time(), 8), await time());
+await shot('4-picked');
+await win.keyboard.press('Delete');
+ok('start one deleted, clip stays', (await keys()) === 'scale:1,3,8 opacity:5' && (await clips()) === 2, await keys());
+await win.locator('.kf').last().click();
+await win.click('.tool-btn:has-text("삭제")');
+ok('the one at the end, with the 삭제 button', (await keys()) === 'scale:1,3 opacity:5' && (await clips()) === 2, await keys());
+await win.keyboard.press('Control+z'); await win.waitForTimeout(100);
+await win.evaluate(() => { const s = window.__moa.store.getState(); if (!s.project.tracks.flatMap((t) => t.clips).some((c) => c.keyframes.scale?.length === 3)) s.undo(); });
+ok('undo brings it back', (await keys()) === 'scale:1,3,8 opacity:5', await keys());
+await win.locator('.kf').nth(1).click({ button: 'right' });
+await shot('5-menu');
+await win.click('text=이 키프레임 지우기');
+ok('right click', (await keys()) === 'scale:1,8 opacity:5' && (await clips()) === 2, await keys());
+await to(13); await win.locator('.kf-del').click();
+ok('trash in the panel', (await keys()) === 'scale:1,8' && (await clips()) === 2, await keys());
+await win.locator('.kf').first().click();
+await win.evaluate(() => { const s = window.__moa.store.getState(); s.update((p) => { p.tracks.flatMap((t) => t.clips).find((c) => c.id === s.selectedId).keyframes.scale[0].v = 1.5; p.tracks.flatMap((t) => t.clips).find((c) => c.id === s.selectedId).keyframes.scale.length = 1; }); });
+await win.keyboard.press('Delete');
+ok('the last one gone keeps the size it had', (await keys()) === '' && await win.evaluate(() => { const s = window.__moa.store.getState(); return s.project.tracks.flatMap((t) => t.clips).find((c) => c.id === s.selectedId).transform.scale === 1.5; }));
+// with the clip itself picked, Delete is as before
+await to(9); await row('크기').locator('.kf-btn').click(); await win.locator('.kf').first().click();
+const cb = await win.locator('.clip.selected').boundingBox();
+await win.mouse.click(cb.x + cb.width / 2, cb.y + 25);
+ok('clicking the clip lets the keyframe go', (await win.locator('.kf.picked').count()) === 0);
+await win.keyboard.press('Delete');
+ok('then Delete takes the clip', (await clips()) === 1);
+console.log(fails ? `${fails} FAILED` : 'ALL PASS');
+await app.close();
+process.exit(fails ? 1 : 0);

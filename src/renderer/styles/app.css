@@ -240,6 +240,16 @@ body.num-dragging, body.num-dragging * { cursor: ew-resize !important; user-sele
 .kf-btn { background: transparent; padding: 2px; color: #5c5a70; }
 .kf-btn.has { color: #b197fc; }
 .kf-btn.on { color: #ffd43b; }
+.kf-btn.on svg, .kf-bar.on > svg { fill: currentColor; }
+.kf-set { display: inline-flex; align-items: center; flex-shrink: 0; margin: 0 -4px 0 -4px; }
+.kf-go { background: transparent; padding: 4px 1px; color: var(--text); line-height: 0; }
+.kf-go:disabled { opacity: .25; }
+.kf-set:not(.has) .kf-go { visibility: hidden; }
+.kf-bar { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px; padding: 3px 8px; background: var(--panel-2); border-radius: 6px; font-size: 12px; color: #b197fc; }
+.kf-bar span { flex: 1; color: var(--muted); }
+.kf-bar b { min-width: 42px; text-align: center; font-variant-numeric: tabular-nums; color: var(--text); }
+.kf-bar .kf-go { padding: 5px 7px; }
+.kf-bar.on, .kf-bar.on b { color: #ffd43b; }
 .btn-row { display: flex; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
 .btn-row button { flex: 1; }
 .seg { display: flex; background: var(--panel-2); border-radius: 8px; padding: 2px; margin: 6px 0; }
@@ -306,7 +316,13 @@ body.num-dragging, body.num-dragging * { cursor: ew-resize !important; user-sele
 .fade { position: absolute; top: 0; bottom: 0; pointer-events: none; }
 .fade-in { left: 0; background: linear-gradient(to bottom right, rgba(0, 0, 0, 0.45) 50%, transparent 50%); }
 .fade-out { right: 0; background: linear-gradient(to bottom left, rgba(0, 0, 0, 0.45) 50%, transparent 50%); }
-.kf { position: absolute; bottom: 3px; width: 8px; height: 8px; background: #ffd43b; transform: translateX(-4px) rotate(45deg); pointer-events: none; }
+.kf { position: absolute; bottom: 4px; width: 10px; height: 10px; background: #ffd43b; border: 1px solid #5c4700; transform: translateX(-5px) rotate(45deg); cursor: pointer; z-index: 3; }
+/* easier to hit than it looks */
+.kf::before { content: ''; position: absolute; inset: -4px; }
+.kf:hover, .vol-key:hover { background: #fff3bf; }
+.tl-scroll:not(.tool-select) .kf { pointer-events: none; }
+.kf.on, .vol-key.on { background: #fff; border: 1px solid #e03131; box-shadow: 0 0 0 2px #ff6b6b; z-index: 3; }
+.kf.picked, .vol-key.picked { background: #ff6b6b; border-color: #fff; box-shadow: 0 0 0 2px #fff; }
 .trim { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
 .trim-l { left: 0; }
 .trim-r { right: 0; }

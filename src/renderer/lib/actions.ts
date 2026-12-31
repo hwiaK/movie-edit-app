@@ -495,6 +495,7 @@ export function hasKeyframeAt(c: Clip, prop: AnimProp, lt: number, fps: number) 
 }
 
 export function toggleKeyframe(clipId: string, prop: AnimProp) {
+  useStore.setState({ keySel: null });
   const { time } = S();
   S().update((p) => {
     const f = findClip(p, clipId);
@@ -504,9 +505,9 @@ export function toggleKeyframe(clipId: string, prop: AnimProp) {
     const list = c.keyframes[prop] ?? [];
     const i = list.findIndex((k) => Math.abs(k.t - lt) < 1 / p.fps);
     if (i >= 0) {
-      list.splice(i, 1);
+      const [gone] = list.splice(i, 1);
       if (!list.length) {
-        c.transform[prop] = propValue({ ...c, keyframes: { [prop]: [] } } as Clip, prop, lt);
+        c.transform[prop] = gone.v; // the last one: the clip keeps the look it had there
         delete c.keyframes[prop];
       } else c.keyframes[prop] = list;
     } else {

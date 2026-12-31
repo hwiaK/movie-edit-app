@@ -1,4 +1,5 @@
 import { BOARD_KINDS } from '../render/board';
+import { deletePickedKey, goToKey, KeyProp, keyTimes, MOTION, onKey } from '../lib/keyframes';
 import { breakApart, makeCompound, openCompound, timelineScroll } from '../lib/compound';
 import { TimelineNav } from './TimelineNav';
 import { ClipLookButton, useClipLook } from './ClipLookButton';
@@ -218,6 +219,35 @@ function dragFade(e: React.PointerEvent, clip: Clip, which: 'in' | 'out', zoom: 
   window.addEventListener('pointerup', up);
 }
 
+/** how a keyframe looks: picked (Delete takes it away), or the playhead is on it */
+const useKeyLook = (clip: Clip, t: number, kind: 'motion' | 'volume') => useStore((s) => {
+  const k = s.keySel;
+  if (k?.clipId === clip.id && Math.abs(k.t - t) < 0.5 / s.project!.fps && k.props.some((p) => (p === 'volume') === (kind === 'volume') && clip.keyframes[p]?.some((x) => Math.abs(x.t - k.t) < 0.5 / s.project!.fps))) return 'on picked';
+  return onKey(clip, t, s.time, s.project!.fps) ? 'on' : '';
+});
+
+/** a keyframe on the clip: lit while the playhead is on it, a click picks it and brings the playhead there */
+function KeyMark({ clip, t, zoom }: { clip: Clip; t: number; zoom: number }) {
+  const look = useKeyLook(clip, t, 'motion');
+  const W = clip.duration * zoom;
+  const down = useRef(0);
+  return (
+    <span
+      className={`kf ${look}`} data-key={t} title="누르면 선택돼요 · ⌫ 로 이 키프레임만 지우기"
+      // the first and last ones stay fully inside the clip, where they can be pressed
+      style={{ left: W > 16 ? Math.max(8, Math.min(W - 8, t * zoom)) : t * zoom }}
+      // the press still reaches the clip, so dragging from here moves the clip as before
+      onPointerDown={(e) => { down.current = e.clientX; }}
+      onClick={(e) => { if (useStore.getState().tool === 'select' && !e.metaKey && !e.ctrlKey && !e.shiftKey && Math.abs(e.clientX - down.current) < 4) goToKey(clip, t, MOTION); }}
+    />
+  );
+}
+
+/** a point on the volume line */
+function VolumeKey({ clip, t, ...rest }: { clip: Clip; t: number } & React.HTMLAttributes<HTMLSpanElement>) {
+  return <span className={`vol-key ${useKeyLook(clip, t, 'volume')}`} data-key={t} {...rest} />;
+}
+
 function ClipView({
   clip, track, project, zoom, view, selected, onPointerDown, onOpen, look, names, rh,
 }: {
@@ -227,11 +257,7 @@ function ClipView({
 }) {
   const m = project.media.find((x) => x.id === clip.mediaId);
   const kind = clip.text || clip.board ? 'text' : clip.sticker ? 'sticker' : clip.effect ? 'effect' : m?.kind === 'audio' || track.kind === 'audio' ? 'audio' : 'video';
-  const kfTimes = useMemo(() => {
-    const s = new Set<number>();
-    for (const [k, list] of Object.entries(clip.keyframes)) if (k !== 'volume') list?.forEach((k) => s.add(Math.round(k.t * 100) / 100));
-    return [...s];
-  }, [clip.keyframes]);
+  const kfTimes = useMemo(() => keyTimes(clip, MOTION, project.fps), [clip, project.fps]);
   const def = clip.compound ? project.compounds?.[clip.compound.ref] : undefined;
   // what the clip shows; a compound clip shows every picture and sound inside it (like Final Cut)
   const { pics, sounds } = useMemo<{ pics: Part[]; sounds: Part[] }>(() => {
@@ -306,7 +332,7 @@ function ClipView({
         <VolumeLine clip={clip} zoom={zoom} height={waveH} onMove={(e) => onPointerDown(e, 'move')} />
       )}
       {kfTimes.map((t) => (
-        <span key={t} className="kf" style={{ left: t * zoom }} />
+        <KeyMark key={t} clip={clip} t={t} zoom={zoom} />
       ))}
       <span className="trim trim-l" onPointerDown={(e) => { e.stopPropagation(); onPointerDown(e, 'left'); }} />
       <span className="trim trim-r" onPointerDown={(e) => { e.stopPropagation(); onPointerDown(e, 'right'); }} />
@@ -387,7 +413,7 @@ function VolumeLine({ clip, zoom, height, onMove }: { clip: Clip; zoom: number; 
       const v = Math.max(0, Math.min(MAX_VOLUME, v0 + level(dy)));
       live((c) => { const k = c.keyframes.volume?.[i]; if (k) { k.t = t; k.v = v / c.volume; } });
       setTip({ x: t * zoom, v });
-    });
+    }, () => { useStore.getState().select(clip.id); goToKey(clip, t0, ['volume']); });
   };
   return (
     <div className="vol-area" style={{ height }}>
@@ -398,11 +424,11 @@ function VolumeLine({ clip, zoom, height, onMove }: { clip: Clip; zoom: number; 
         </polyline>
       </svg>
       {shown.map((k) => (
-        <span
-          key={k.t} className="vol-key" style={{ left: k.t * zoom, top: y(clip.volume * k.v) }}
-          title="끌어서 옮기기 · 두 번 클릭하면 지우기"
+        <VolumeKey
+          key={k.t} clip={clip} t={k.t} style={{ left: k.t * zoom, top: y(clip.volume * k.v) }}
+          title="끌어서 옮기기 · 누르고 ⌫ 또는 두 번 클릭하면 지우기"
           onPointerDown={(e) => onKey(e, k.t)}
-          onDoubleClick={(e) => { e.stopPropagation(); useStore.getState().update((p) => { const c = findClip(p, clip.id)?.clip; if (c) removeKey(c, k.t); }); }}
+          onDoubleClick={(e) => { e.stopPropagation(); useStore.getState().update((p) => { const c = findClip(p, clip.id)?.clip; if (c) removeKey(c, k.t); }); useStore.setState({ keySel: null }); }}
         />
       ))}
       {tip && <span className="vol-tip" style={{ left: Math.max(0, Math.min(W - 90, tip.x)) }}>{levelText(tip.v)}</span>}
@@ -1146,6 +1172,7 @@ export function Timeline() {
     const m = st.project!.media.find((x) => x.id === f.clip.mediaId);
     const isVideo = m?.kind === 'video';
     return [
+      ...(st.keySel?.clipId === clipId ? [{ label: '이 키프레임 지우기', hint: '⌫', onClick: () => { deletePickedKey(); }, danger: true }, '-' as const] : []),
       { label: '재생 위치에서 자르기', hint: '⌘B', onClick: splitAtPlayhead, disabled: many },
       { label: '복사', hint: '⌘C', onClick: copySelected },
       { label: '잘라내기', hint: '⌘X', onClick: cutSelected },
@@ -1171,7 +1198,7 @@ export function Timeline() {
       { label: '지금 화면을 사진으로 저장', onClick: saveFrameAsPhoto },
       { label: '지금 화면을 커버로 쓰기', onClick: setCoverFromFrame },
       '-',
-      { label: many ? `${selectedIds().length}개 삭제` : '삭제', hint: '⌫', onClick: () => deleteSelected(), danger: true },
+      { label: many ? `${selectedIds().length}개 삭제` : st.keySel ? '클립 삭제' : '삭제', hint: st.keySel ? undefined : '⌫', onClick: () => deleteSelected(), danger: true },
     ];
   };
 
@@ -1195,7 +1222,7 @@ export function Timeline() {
         </div>
         <span className="sep" />
         <button className="tool-btn" title="분할 (Ctrl/⌘ B)" onClick={splitAtPlayhead}><Icon name="split" /> 분할</button>
-        <button className="tool-btn" title="삭제 (Delete)" disabled={!sel} onClick={() => deleteSelected()}><Icon name="trash" /> 삭제</button>
+        <button className="tool-btn" title="삭제 (Delete)" disabled={!sel} onClick={() => { if (!deletePickedKey()) deleteSelected(); }}><Icon name="trash" /> 삭제</button>
         <button className="tool-btn" title="복제 (Ctrl+D)" disabled={!sel} onClick={duplicateSelected}><Icon name="copy" /> 복제</button>
         <span className="sep" />
         <AutoEditButton />
@@ -1227,6 +1254,10 @@ export function Timeline() {
           const el = (e.target as HTMLElement).closest('[data-clip]') as HTMLElement | null;
           const id = el?.dataset.clip ?? null;
           if (id && !useStore.getState().multi.includes(id)) select(id);
+          const mark = (e.target as HTMLElement).closest('[data-key]') as HTMLElement | null;
+          const kc = mark && findClip(useStore.getState().project!, id)?.clip;
+          const keyProps: KeyProp[] = mark?.classList.contains('vol-key') ? ['volume'] : MOTION;
+          if (kc) { select(kc.id); goToKey(kc, +mark!.dataset.key!, keyProps); }
           if (!id) setTime(timeAt(e.clientX));
           setMenu({ x: e.clientX, y: e.clientY, clipId: id });
         }}
