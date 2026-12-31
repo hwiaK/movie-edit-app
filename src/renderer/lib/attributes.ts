@@ -1,5 +1,6 @@
 import { useStore } from '../model/store';
 import { Clip, Project } from '../model/types';
+import { afterOf, beforeOf, setTransition } from '../model/transition';
 import { closeGaps, findClip, followMain, mediaOf, prevAdjacent, resolveOverlaps, setSpeed } from '../model/ops';
 
 const S = () => useStore.getState();
@@ -127,7 +128,9 @@ export function pasteAttributes(ids: string[], cats: AttrCat[]) {
         if (!c.text && !src.text) c.loop = clone(src.loop);
       }
       if (cats.includes('transition') && f.track.kind !== 'audio' && (!!c.mediaId || !!c.compound || !!c.fill) && prevAdjacent(f.track, c, p.fps)) {
-        c.transition = src.transition && { ...clone(src.transition), duration: Math.min(src.transition.duration, c.duration) };
+        const { duration: _d, before: _b, lap: _l, ...look } = src.transition ?? { type: '', duration: 0 };
+        setTransition(p, c.id, src.transition ? { ...clone(look), pre: beforeOf(src.transition), post: afterOf(src.transition) } : null);
+        touched.add(f.track);
       }
       if (cats.includes('speed') && (c.mediaId || c.compound) && m?.kind !== 'image' && c.speed !== src.speed) {
         setSpeed(p, c, src.speed);

@@ -1,6 +1,7 @@
 import { Clip, Media, Project, Track } from '../model/types';
 import { Drawable, SourceProvider, activeOnTrack, sourceTime } from './compositor';
 import { mediaUrl } from '../lib/util';
+import { sounding, transitionSpans } from '../model/transition';
 import { levelAt, MAX_VOLUME } from '../model/volume';
 import { stickerUrl } from '../model/stickers';
 
@@ -149,10 +150,11 @@ export class PreviewSources implements SourceProvider {
     for (const track of project.tracks) {
       const visualTrack = track.kind !== 'audio';
       const { clip: act, prev } = visualTrack ? activeOnTrack(track, t, project.fps) : { clip: null, prev: null };
+      const pres = new Map((visualTrack ? transitionSpans(track, project.fps) : []).map((s) => [s.clip, s.pre]));
       for (const c of track.clips) {
         const m = this.media(c);
         if (!m || m.kind === 'image') continue;
-        const near = skim ? t >= c.start - 0.05 && t < c.start + c.duration + 0.05 : t > c.start - LOOKAHEAD && t < c.start + c.duration + 1;
+        const near = skim ? t >= c.start - 0.05 && t < c.start + c.duration + 0.05 : c === prev || (t > c.start - LOOKAHEAD && t < c.start + c.duration + 1);
         const isFar = (x: number) => x < c.start - RELEASE || x > c.start + c.duration + RELEASE;
         const far = isFar(t) && !(skim && skim.keep !== null && !isFar(skim.keep));
         const isVideo = m.kind === 'video' && visualTrack;
@@ -169,6 +171,10 @@ export class PreviewSources implements SourceProvider {
         }
         alive.add(c.id);
         const active = !c.disabled && (isVideo ? c === act || c === prev : t >= c.start && t < c.start + c.duration);
+        // where the clip is first seen (a transition shows it before its place) and how it sounds (blended or not)
+        const pre = pres.get(c) ?? 0, seen = c.start - pre, seenIn = Math.max(0, c.in - pre * c.speed);
+        const snd = visualTrack ? sounding(track, c, project.fps) : c;
+        const heard = t >= snd.start - 1e-6 && t < snd.start + snd.duration;
         const hasSound = m.hasAudio || m.kind === 'audio';
         // with a voice effect the sound comes from a processed copy, played by a separate audio element
         const fxFile = c.voice?.file;
@@ -176,14 +182,14 @@ export class PreviewSources implements SourceProvider {
         const drive = (el: HTMLMediaElement, withSound: boolean) => {
           // pre-roll: a clip that starts soon already plays (silent, unseen) a moment before its start, so at the cut
           // it is running and in sync instead of waking up late (cut pauses make many back-to-back clips)
-          const lead = Math.min(PREROLL, c.in / Math.max(0.01, c.speed));
-          if (playing && !active && !c.disabled && lead >= 0.05 && t < c.start && t >= c.start - LOOKAHEAD) {
-            const from = c.in - lead * c.speed;
-            const want = t >= c.start - lead ? c.in - (c.start - t) * c.speed : from;
+          const lead = Math.min(PREROLL, seenIn / Math.max(0.01, c.speed));
+          if (playing && !active && !c.disabled && lead >= 0.05 && t < seen && t >= seen - LOOKAHEAD) {
+            const from = seenIn - lead * c.speed;
+            const want = t >= seen - lead ? seenIn - (seen - t) * c.speed : from;
             this.setLevel(el, 0);
             el.muted = true;
             el.playbackRate = Math.min(16, Math.max(0.0625, c.speed * rate));
-            if (t >= c.start - lead) {
+            if (t >= seen - lead) {
               if (el.paused) { el.currentTime = want; el.play().catch(() => {}); }
               else if (Math.abs(el.currentTime - want) > 0.25 * rate) el.currentTime = want;
             } else {
@@ -193,10 +199,10 @@ export class PreviewSources implements SourceProvider {
             return;
           }
           // a finished clip waits at its last frame (seeking it along with the playhead made every past clip decode)
-          const st = sourceTime(c, active ? t : Math.min(Math.max(t, c.start), c.start + c.duration), m.duration);
-          const level = active && withSound ? this.volumeAt(c, track, Math.min(t, c.start + c.duration - 0.001)) : 0;
+          const st = sourceTime(c, active ? t : Math.min(Math.max(t, seen), c.start + c.duration), m.duration);
+          const level = active && withSound && heard ? this.volumeAt(snd, track, t) : 0;
           this.setLevel(el, level);
-          el.muted = !active || !withSound || c === prev || level === 0;
+          el.muted = !active || !withSound || level === 0;
           let speed = c.speed * rate;
           if (playing && active) {
             if (el.paused) {

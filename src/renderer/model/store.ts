@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Clip, CompoundDef, Media, Project } from './types';
+import { AnimProp, Clip, CompoundDef, Media, Project } from './types';
 import { findClip } from './ops';
 import { skimPref, setSkimPref } from '../lib/prefs';
 import type { TrimViewState } from '../ui/TrimView';
@@ -49,6 +49,8 @@ interface State {
   /** range selection on the timeline (Final Cut I / O / X) */
   range: { a: number; b: number } | null;
   setRange: (r: { a: number; b: number } | null) => void;
+  /** the picked keyframe (clip time t): Delete takes away this one, not the clip. Moving the playhead or selecting something lets it go */
+  keySel: { clipId: string; t: number; props: (AnimProp | 'volume')[] } | null;
   /** skimming (Final Cut S): the time under the mouse on the timeline, shown without moving the playhead */
   skim: number | null;
   skimOn: boolean;
@@ -91,6 +93,9 @@ interface State {
   undo: () => void;
   redo: () => void;
   select: (id: string | null) => void;
+  /** the cut (or the transition on it) before clip `trSel` is selected instead of a clip */
+  trSel: string | null;
+  selectTransition: (id: string) => void;
   toggleMulti: (id: string) => void;
   setMulti: (ids: string[]) => void;
   setTime: (t: number) => void;
@@ -130,7 +135,10 @@ export const useStore = create<State>((set, get) => ({
   busy: null,
   snapOn: true,
   range: null,
-  setRange: (r) => set({ range: r && r.b - r.a > 0.01 ? r : null }),
+  keySel: null,
+  trSel: null,
+  selectTransition: (id) => set({ keySel: null, selectedId: null, multi: [], trSel: id }),
+  setRange: (r) => set({ keySel: null, range: r && r.b - r.a > 0.01 ? r : null }),
   skim: null,
   skimOn: skimPref(),
   setSkim: (t) => { if (get().skim !== t) set({ skim: t }); },
@@ -169,8 +177,8 @@ export const useStore = create<State>((set, get) => ({
   requestFit: () => set({ fitTick: get().fitTick + 1 }),
   setExportOpen: (b) => set({ exportOpen: b }),
 
-  open: (p) => set({ selectedMediaId: null, mediaSel: [], syncPlan: null, nest: [], nestNext: [], skim: null, trimView: null, project: p, screen: 'editor', selectedId: null, multi: [], time: 0, playing: false, past: [], future: [], dirty: false }),
-  close: () => set({ syncPlan: null, nest: [], nestNext: [], skim: null, trimView: null, project: null, screen: 'home', playing: false, selectedId: null, multi: [], past: [], future: [] }),
+  open: (p) => set({ trSel: null, keySel: null, selectedMediaId: null, mediaSel: [], syncPlan: null, nest: [], nestNext: [], skim: null, trimView: null, project: p, screen: 'editor', selectedId: null, multi: [], time: 0, playing: false, past: [], future: [], dirty: false }),
+  close: () => set({ trSel: null, syncPlan: null, nest: [], nestNext: [], skim: null, trimView: null, project: null, screen: 'home', playing: false, selectedId: null, multi: [], past: [], future: [] }),
 
   update: (fn, record = true) => {
     const cur = get().project;
@@ -217,6 +225,7 @@ export const useStore = create<State>((set, get) => ({
     set({ project: future[0], past: [...past, project], future: future.slice(1), dirty: true });
   },
   select: (id) => {
+    set({ keySel: null, trSel: null });
     // clicking a clip that is already part of a multi-selection keeps the group
     if (id && get().multi.length > 1 && get().multi.includes(id)) return set({ selectedId: id });
     set({ selectedId: id, multi: id ? [id] : [] });
@@ -224,10 +233,10 @@ export const useStore = create<State>((set, get) => ({
   toggleMulti: (id) => {
     const cur = get().multi.length ? get().multi : get().selectedId ? [get().selectedId!] : [];
     const multi = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
-    set({ multi, selectedId: multi.includes(id) ? id : multi[multi.length - 1] ?? null });
+    set({ keySel: null, trSel: null, multi, selectedId: multi.includes(id) ? id : multi[multi.length - 1] ?? null });
   },
-  setMulti: (ids) => set({ multi: ids, selectedId: ids[ids.length - 1] ?? null }),
-  setTime: (t) => set({ time: Math.max(0, t), skim: null }),
+  setMulti: (ids) => set({ keySel: null, trSel: null, multi: ids, selectedId: ids[ids.length - 1] ?? null }),
+  setTime: (t) => set({ keySel: null, time: Math.max(0, t), skim: null }),
   setPlaying: (b) => set(b ? { playing: true, skim: null } : { playing: false, playRate: 1, playUntil: null }),
   setZoom: (z) => set({ zoom: Math.min(600, Math.max(4, z)) }),
   setLeftTab: (t) => set({ leftTab: t }),

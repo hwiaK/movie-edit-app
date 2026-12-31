@@ -12,11 +12,13 @@ import {
 } from '../model/defaults';
 import { closeGaps, findClip, maxDuration, mediaOf, prevAdjacent, resolveOverlaps, followMain } from '../model/ops';
 import { copyAttributes, openPasteAttributes } from '../lib/attributes';
+import { afterOf, beforeOf, blendsSound, standsStill } from '../model/transition';
 import { propValue, transitionDefaultDir } from '../render/compositor';
 import {
-  SPEED_CURVES, VOICE_PRESETS, setClipSpeed, setSpeedCurve, setStabilize, setLut, speakTextClips, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, pickFill, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
+  SPEED_CURVES, VOICE_PRESETS, applyTransition, setTransitionSpan, setClipSpeed, setSpeedCurve, setStabilize, setLut, speakTextClips, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, pickFill, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
 } from '../lib/actions';
 import { mediaUrl } from '../lib/util';
+import { deleteKeys, jumpToKey, keyBeside, KeyProp, keyTimes, MOTION, onKey } from '../lib/keyframes';
 import { Icon } from './icons';
 import { FontPicker } from './FontPicker';
 import { BoardDataEditor } from './BoardPanel';
@@ -132,11 +134,53 @@ function Dial({ value, onChange }: { value: number; onChange: (v: number) => voi
   );
 }
 
+type Nav = { prev: boolean; next: boolean; go: (dir: -1 | 1) => void };
+
+/** ‹ › between the keyframes of these properties */
+function keyNav(clip: Clip, props: KeyProp[], time: number, fps: number): Nav {
+  return {
+    prev: keyBeside(clip, props, -1, time, fps) !== undefined,
+    next: keyBeside(clip, props, 1, time, fps) !== undefined,
+    go: (dir) => jumpToKey(clip.id, props, dir),
+  };
+}
+
+function KeyArrow({ nav, dir, keys = '' }: { nav: Nav; dir: -1 | 1; keys?: string }) {
+  return (
+    <button
+      type="button" className="kf-go" disabled={dir < 0 ? !nav.prev : !nav.next}
+      title={(dir < 0 ? '이전 키프레임으로' : '다음 키프레임으로') + keys}
+      // the button must not keep the focus: the space bar plays
+      onClick={(e) => { e.currentTarget.blur(); nav.go(dir); }}
+    >
+      <svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3.4} strokeLinecap="round" strokeLinejoin="round"><path d={dir < 0 ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'} /></svg>
+    </button>
+  );
+}
+
+/** all keyframes of the clip's motion: how many there are, which one the playhead is on */
+function KeyframeBar({ clip, time, fps }: { clip: Clip; time: number; fps: number }) {
+  const ts = keyTimes(clip, MOTION, fps);
+  if (!ts.length) return null;
+  const at = ts.findIndex((t) => onKey(clip, t, time, fps));
+  const nav = keyNav(clip, MOTION, time, fps);
+  return (
+    <div className={`kf-bar ${at >= 0 ? 'on' : ''}`}>
+      <Icon name="diamond" size={13} />
+      <span>키프레임</span>
+      <KeyArrow nav={nav} dir={-1} keys=" (⌥;)" />
+      <b>{at >= 0 ? `${at + 1} / ${ts.length}` : `${ts.length}개`}</b>
+      <KeyArrow nav={nav} dir={1} keys=" (⌥')" />
+      <button type="button" className="kf-go kf-del" disabled={at < 0} title={at < 0 ? '‹ › 로 키프레임에 가면 지울 수 있어요' : '이 키프레임 지우기 (⌫)'} onClick={(e) => { e.currentTarget.blur(); useStore.setState({ keySel: null }); deleteKeys(clip.id, ts[at], MOTION); }}><Icon name="trash" size={13} /></button>
+    </div>
+  );
+}
+
 function Slider({
   label, value, min, max, step = 0.01, onChange, unit = U.d2, kf, dial,
 }: {
   label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void;
-  unit?: Unit; kf?: { active: boolean; has: boolean; onToggle: () => void }; dial?: boolean;
+  unit?: Unit; kf?: { active: boolean; has: boolean; onToggle: () => void; nav: Nav }; dial?: boolean;
 }) {
   return (
     <div className={`slider-row ${dial ? 'dial-row' : ''}`}>
@@ -158,6 +202,8 @@ function Slider({
       )}
       <NumBox value={value} min={min} max={max} step={step} unit={unit} onChange={onChange} />
       {kf && (
+        <span className={`kf-set ${kf.has ? 'has' : ''}`}>
+        <KeyArrow nav={kf.nav} dir={-1} />
         <button
           type="button"
           className={`kf-btn ${kf.active ? 'on' : ''} ${kf.has ? 'has' : ''}`}
@@ -166,6 +212,8 @@ function Slider({
         >
           <Icon name="diamond" size={13} />
         </button>
+        <KeyArrow nav={kf.nav} dir={1} />
+        </span>
       )}
     </div>
   );
@@ -192,12 +240,14 @@ function TransformSection({ clip, project, time }: { clip: Clip; project: Projec
   const kf = (prop: AnimProp) => ({
     active: inside && hasKeyframeAt(clip, prop, lt, project.fps),
     has: !!clip.keyframes[prop]?.length,
+    nav: keyNav(clip, [prop], time, project.fps),
     onToggle: () => (inside ? toggleKeyframe(clip.id, prop) : S().showToast('재생 위치를 이 클립 안으로 옮겨주세요')),
   });
   const isMedia = !!clip.mediaId;
   return (
     <section>
       <h4>위치·크기 <small className="muted">◆ = 키프레임 (시간에 따라 움직이기)</small></h4>
+      <KeyframeBar clip={clip} time={time} fps={project.fps} />
       <Slider label="크기" value={propValue(clip, 'scale', lt)} min={0.05} max={5} onChange={(v) => setAnimProp(clip.id, 'scale', v, false)} unit={U.pct} kf={kf('scale')} />
       <Slider label="가로 위치" value={propValue(clip, 'x', lt)} min={-0.5} max={1.5} onChange={(v) => setAnimProp(clip.id, 'x', v, false)} unit={U.pos} kf={kf('x')} />
       <Slider label="세로 위치" value={propValue(clip, 'y', lt)} min={-0.5} max={1.5} onChange={(v) => setAnimProp(clip.id, 'y', v, false)} unit={U.pos} kf={kf('y')} />
@@ -540,7 +590,7 @@ function AudioSection({ clip, project, time }: { clip: Clip; project: Project; t
         label="볼륨" value={Math.min(MAX_VOLUME, levelAt(clip, lt))} min={0} max={MAX_VOLUME} unit={U.pct}
         onChange={(v) => edit(clip.id, (c, p) => { if (c.keyframes.volume) putKey(c, lt, v, 1 / p.fps); else c.volume = v; })}
         kf={{
-          active: !!here, has: !!keys?.length,
+          active: !!here, has: !!keys?.length, nav: keyNav(clip, ['volume'], time, project.fps),
           onToggle: () => (inside ? edit(clip.id, (c) => { if (here) removeKey(c, here.t); else putKey(c, lt); }, false) : S().showToast('재생 위치를 이 클립 안으로 옮겨주세요')),
         }}
       />
@@ -756,24 +806,53 @@ function FilterSection({ clip, project }: { clip: Clip; project: Project }) {
 
 function TransitionSection({ clip, project }: { clip: Clip; project: Project }) {
   const track = project.tracks.find((t) => t.clips.includes(clip))!;
-  if (track.kind === 'audio' || !(clip.mediaId || clip.compound) || !prevAdjacent(track, clip, project.fps)) {
+  if (track.kind === 'audio' || !(clip.mediaId || clip.compound || clip.fill) || !prevAdjacent(track, clip, project.fps)) {
     return <p className="muted">전환은 바로 앞에 붙어 있는 클립이 있을 때 넣을 수 있어요.</p>;
   }
   const tr = clip.transition;
+  const pre = tr ? beforeOf(tr) : 0, post = tr ? afterOf(tr) : 0;
+  const still = standsStill(project, clip.id);
+  const top = Math.max(3, Math.ceil(pre), Math.ceil(post));
+  const lap = tr?.lap ? tr.lap.a + tr.lap.b : 0;
   return (
     <section>
-      <div className="anim-chips">
-        <button className={!tr ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.transition = undefined; }, false)}>없음</button>
-        {TRANSITIONS.map((t) => (
-          <button key={t.id} className={tr?.type === t.id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.transition = { type: t.id, duration: Math.min(tr?.duration ?? 0.6, c.duration) }; }, false)}>{t.name}</button>
-        ))}
-      </div>
-      {tr && <Slider label="길이" value={tr.duration} min={0.1} max={Math.min(2, clip.duration)} step={0.05} onChange={(v) => edit(clip.id, (c) => { c.transition!.duration = v; })} unit={U.sec} />}
+      {tr && (
+        <>
+          <h4>전환 구간</h4>
+          <Slider label="앞 영상 끝" value={pre} min={0} max={top} step={0.05} onChange={(v) => setTransitionSpan(clip.id, v, post, 'post', false)} unit={U.sec} />
+          <Slider label="뒤 영상 처음" value={post} min={0} max={top} step={0.05} onChange={(v) => setTransitionSpan(clip.id, pre, v, 'pre', false)} unit={U.sec} />
+          <Slider label="전체 길이" value={tr.duration} min={0.1} max={top * 2} step={0.05} onChange={(v) => setTransitionSpan(clip.id, (v * pre) / tr.duration, (v * post) / tr.duration, undefined, false)} unit={U.sec} />
+          <p className="muted">앞 영상이 끝나기 {pre.toFixed(2)}초 전부터 뒤 영상 {post.toFixed(2)}초까지 이어져요. 타임라인에서 회색 전환 칸의 양 끝을 끌어도 돼요.</p>
+          {(still.prev > 0 || still.next > 0) && (
+            <p className="muted tr-still">{still.prev > 0 ? '앞' : '뒤'} 영상에 남은 장면이 없어서 전환하는 동안 멈춰 보여요.{' '}
+              <button onClick={() => { S().checkpoint(); setTransitionSpan(clip.id, tr.duration / 2, tr.duration / 2, undefined, false); }}>멈춤 없애기</button>
+            </p>
+          )}
+          {lap > 0 && <p className="muted">남은 장면이 없어서 두 클립을 {lap.toFixed(2)}초 겹쳤어요. 전환을 빼거나 줄이면 되돌아와요.</p>}
+          <label className="check"><input type="checkbox" checked={blendsSound(tr)} onChange={(e) => edit(clip.id, (c) => { c.transition!.sound = e.target.checked; }, false)} /> 소리도 함께 섞기</label>
+        </>
+      )}
+      {tr && (tr.type.startsWith('dip-') || tr.fill === 'color') && (
+        <>
+          <h4>색상</h4>
+          <ColorInput onStart={() => S().checkpoint()} value={tr.color ?? (tr.type === 'dip-white' ? '#ffffff' : '#000000')} onChange={(v) => edit(clip.id, (c) => { c.transition!.color = v; })} />
+        </>
+      )}
+      {tr && (
+        <>
+          <h4>움직임</h4>
+          <div className="seg">
+            {([[undefined, '부드럽게'], ['linear', '일정하게'], ['in', '빨라지게'], ['out', '느려지게']] as const).map(([id, name]) => (
+              <button key={name} className={tr.ease === id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.transition!.ease = id; }, false)}>{name}</button>
+            ))}
+          </div>
+        </>
+      )}
       {tr && !tr.type.startsWith('dip-') && (
         <>
           <h4>바탕</h4>
           <div className="seg">
-            {([['prev', '앞 영상'], ['black', '검정'], ['white', '흰색'], ['blur', '흐림']] as const).map(([id, name]) => (
+            {([['prev', '앞 영상'], ['black', '검정'], ['white', '흰색'], ['blur', '흐림'], ['color', '색 고르기']] as const).map(([id, name]) => (
               <button key={id} className={(tr.fill ?? 'prev') === id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.transition!.fill = id; }, false)}>{name}</button>
             ))}
           </div>
@@ -793,17 +872,15 @@ function TransitionSection({ clip, project }: { clip: Clip; project: Project }) 
         <Slider label="경계 부드럽게" value={tr.soft ?? 0} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.transition!.soft = v; })} unit={U.pct} />
       )}
       {tr && (
-        <div className="btn-row"><button onClick={() => {
-          const spec = { ...tr };
-          S().update((p) => {
-            for (const t of p.tracks) {
-              if (t.kind !== 'video') continue;
-              for (const c of t.clips) if (prevAdjacent(t, c, p.fps)) c.transition = { ...spec, duration: Math.min(spec.duration, c.duration) };
-            }
-          });
-          S().showToast('모든 클립 사이에 같은 전환을 넣었어요');
-        }}>모든 클립 사이에 적용</button></div>
+        <div className="btn-row"><button onClick={() => { applyTransition(tr.type, undefined, true, clip.id); }}>모든 클립 사이에 적용</button></div>
       )}
+      {tr && <h4>종류 바꾸기</h4>}
+      <div className="anim-chips">
+        <button className={!tr ? 'on' : ''} onClick={() => applyTransition(null, undefined, false, clip.id)}>없음</button>
+        {TRANSITIONS.map((t) => (
+          <button key={t.id} className={tr?.type === t.id ? 'on' : ''} onClick={() => applyTransition(t.id, undefined, false, clip.id)}>{t.name}</button>
+        ))}
+      </div>
     </section>
   );
 }
@@ -892,8 +969,9 @@ function ProjectSection({ project }: { project: Project }) {
         <p className="hint">파이널컷 프로와 같은 키예요. 윈도우에서는 ⌘ 대신 Ctrl, ⌃ 대신 Alt를 써요.</p>
         <ul>
           <li><b>도구</b> <kbd>A</kbd> 선택 · <kbd>T</kbd> 트리밍 · <kbd>P</kbd> 위치 (밀지 않고 놓기) · <kbd>B</kbd> 자르기 · <kbd>Z</kbd> 확대 · <kbd>H</kbd> 손</li>
+          <li><b>미리보기</b> (마우스를 미리보기 위에 두고) <kbd>⌘=</kbd><kbd>⌘-</kbd> 크게/작게 · <kbd>⇧Z</kbd> 맞춤</li>
           <li><b>재생</b> <kbd>Space</kbd> · <kbd>J</kbd><kbd>K</kbd><kbd>L</kbd> (L 여러 번 = 빠르게) · <kbd>/</kbd> 선택 클립 재생</li>
-          <li><b>이동</b> <kbd>←</kbd><kbd>→</kbd> 1프레임 (<kbd>⇧</kbd> 10) · <kbd>↑</kbd><kbd>↓</kbd> 이전/다음 편집점 · <kbd>Home</kbd><kbd>End</kbd></li>
+          <li><b>이동</b> <kbd>←</kbd><kbd>→</kbd> 1프레임 (<kbd>⇧</kbd> 10) · <kbd>↑</kbd><kbd>↓</kbd> 이전/다음 편집점 · <kbd>⌥;</kbd><kbd>⌥'</kbd> 이전/다음 키프레임 · <kbd>Home</kbd><kbd>End</kbd></li>
           <li><b>자르기</b> <kbd>⌘B</kbd> 재생 위치 · <kbd>⇧⌘B</kbd> 모든 트랙 · <kbd>⌥[</kbd><kbd>⌥]</kbd> 앞/뒤 잘라내기</li>
           <li><b>넣기</b> (왼쪽 미디어 선택 후) <kbd>E</kbd> 뒤에 붙이기 · <kbd>W</kbd> 끼워넣기 · <kbd>Q</kbd> 위에 겹치기 · <kbd>D</kbd> 덮어쓰기</li>
           <li><b>클립</b> <kbd>V</kbd> 끄기/켜기 · <kbd>Delete</kbd> 삭제 · <kbd>⇧Delete</kbd> 빈자리 남기고 삭제 · <kbd>,</kbd><kbd>.</kbd> 1프레임 밀기 (메인은 앞뒤 클립이 맞춰져요)</li>
@@ -936,8 +1014,19 @@ export function Inspector() {
   useEffect(() => { if (isBoard) setTab('board'); }, [selectedId, isBoard]);
   const isFill = !!findClip(project, selectedId)?.clip.fill;
   useEffect(() => { if (isFill) setTab('fill'); }, [selectedId, isFill]);
+  const trSel = useStore((s) => s.trSel);
   const attrSource = useStore((s) => s.attrSource);
   const f = findClip(project, selectedId);
+  const cut = findClip(project, trSel);
+  if (cut) {
+    const tr = cut.clip.transition;
+    return (
+      <div className="inspector insp-transition">
+        <div className="insp-head"><h3>화면 전환{tr ? `: ${TRANSITIONS.find((x) => x.id === tr.type)?.name ?? ''}` : ''}</h3></div>
+        <div className="insp-body"><TransitionSection clip={cut.clip} project={project} /></div>
+      </div>
+    );
+  }
   if (!f) return <div className="inspector"><ProjectSection project={project} /></div>;
   if (f.clip.gap) {
     return (

@@ -9,7 +9,7 @@ import { LOOPS } from '../render/textArt';
 import { EffectTile, GroupChips, TextTile } from './LookTiles';
 import { fmtTime } from '../lib/util';
 import {
-  addAllToTimeline, addEffect, addMediaToTimeline, addSticker, addText, applyFilterPreset, applyTextPreset, applyTextPresetToCaptions, applyTransition, exportSrt, importMedia, importSrt,
+  addAllToTimeline, addEffect, addMediaToTimeline, addSticker, addText, applyFilterPreset, applyTextPreset, applyTextPresetToCaptions, applyTransition, transitionTarget, exportSrt, importMedia, importSrt,
   isRecording, toggleRecording,
 } from '../lib/actions';
 import { syncFolder } from '../lib/folderSync';
@@ -442,18 +442,18 @@ function EffectTab() {
 function TransitionTab() {
   // select stable references only (a fresh object each time would re-render forever)
   const project = useStore((s) => s.project);
-  const selectedId = useStore((s) => s.selectedId);
-  const sel = project ? findClip(project, selectedId) : null;
+  const target = useStore(transitionTarget);
+  const sel = project ? findClip(project, target) : null;
   const current = sel?.clip.transition?.type ?? null;
   return (
     <div>
-      <p className="hint">타임라인에서 두 클립 사이의 <Icon name="transition" size={11} /> 버튼을 누른 뒤 전환을 고르세요.</p>
+      <p className="hint">전환을 두 영상 사이로 끌어다 놓거나, 영상 사이의 <Icon name="transition" size={11} /> 버튼을 누른 뒤 고르세요. 넣은 전환을 누르면 길이와 색상을 바꿀 수 있어요.</p>
       <div className="preset-grid">
         <button className={`tr-item ${current === null && sel ? 'active' : ''}`} onClick={() => applyTransition(null)}>
           <span className="tr-swatch none">없음</span><small>없음</small>
         </button>
         {TRANSITIONS.map((t) => (
-          <button key={t.id} className={`tr-item ${current === t.id ? 'active' : ''}`} onClick={() => applyTransition(t.id)}>
+          <button key={t.id} className={`tr-item ${current === t.id ? 'active' : ''}`} draggable onDragStart={(e) => e.dataTransfer.setData('application/x-moa-transition', t.id)} onClick={() => applyTransition(t.id)}>
             <span className={`tr-swatch tr-${t.id}`}><i /><b /></span>
             <small>{t.name}</small>
           </button>

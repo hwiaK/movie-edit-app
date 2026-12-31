@@ -18,10 +18,10 @@ const tl = () => win.evaluate(() => window.__moa.store.getState().project.tracks
 const is = async (nm, want) => { const got = await tl(); ok(nm, got === want, got); };
 const at = (t) => win.evaluate((x) => window.__moa.store.getState().setTime(x), t);
 const undo = () => win.evaluate(() => window.__moa.store.getState().undo());
-/** middle of the preview at time t */
+/** a spot of the preview at time t, above the middle where the title is */
 const pixel = async (t) => {
   await at(t); await win.waitForTimeout(350);
-  return win.evaluate(() => { const c = document.querySelector('.preview canvas'); return [...c.getContext('2d').getImageData(c.width >> 1, c.height >> 1, 1, 1).data].slice(0, 3).join(); });
+  return win.evaluate(() => { const c = document.querySelector('.preview canvas'); return [...c.getContext('2d').getImageData(c.width >> 1, c.height >> 2, 1, 1).data].slice(0, 3).join(); });
 };
 const near = (a, b, d = 12) => a.split(',').every((v, i) => Math.abs(v - b[i]) <= d);
 
@@ -92,6 +92,12 @@ await win.evaluate(() => {
 });
 const w = await win.evaluate(() => { const c = window.__moa.store.getState().project.tracks[0].clips[2]; return [c.transition?.type, c.filter.preset].join(); });
 ok('transition and filter work on it', w === 'fade,mono', w);
+// across the cut: half video, half white (the end of the video is used up, so the two overlap by half a second)
+const mix = await pixel(8.5), after = await pixel(9.2);
+await is('the video keeps moving in the transition into a background', 'grad:#30cfd0,#330867@0+3 video@3+5.5 #ffffff@8.5+3 | text@7+3');
+ok('in the middle both show, afterwards only the background', !near(mix, [255, 255, 255], 3) && near(after, [255, 255, 255]), mix + ' / ' + after);
+await win.evaluate(() => { const { actions, store } = window.__moa; actions.applyTransition(null); store.getState().select(store.getState().project.tracks[0].clips[2].id); });
+await is('without the transition everything is back', 'grad:#30cfd0,#330867@0+3 video@3+6 #ffffff@9+3 | text@7+3');
 await win.locator('.inspector .insp-tabs button', { hasText: '배경' }).click();
 await win.locator('.inspector button', { hasText: '빈 화면으로 비우기' }).click();
 ok('it can be emptied again', /none@9\+3/.test(await tl()), await tl());
