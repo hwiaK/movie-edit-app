@@ -89,6 +89,8 @@ export async function templateFromProject(p: Project, name: string, description:
     slots.push({ index: i + 1, kind: isAudio ? 'audio' : 'visual', duration: c.duration, label: isAudio ? `음악 ${i + 1}` : `장면 ${i + 1}` });
     delete c.mediaId;
     c.in = 0;
+    // the videos put in later start at their first picture: nothing to show before the cut
+    if (c.transition) { delete c.transition.before; delete c.transition.lap; }
   });
   // embed the user's own sticker images so the template works on other computers
   for (const t of tracks)

@@ -117,6 +117,13 @@ export interface AnimSpec {
   dir?: 'left' | 'right' | 'up' | 'down';
   /** transitions: soft edge for wipe / circle, 0..1 */
   soft?: number;
+  /** transitions: how much of `duration` lies before the cut (older ones: none, they start at the cut) */
+  before?: number;
+  /** transitions: blend the sound of both clips too (default: only when they were overlapped) */
+  sound?: boolean;
+  /** transitions: seconds of source video trimmed from the end of the previous clip `prev` and from the start of this
+   *  one so that both keep moving; given back if they still end at `out` / start at `in` */
+  lap?: { a: number; b: number; prev: string; out: number; in: number; /** titles that belong to this clip but begin before the cut now */ on?: string[]; /** titles shortened to make room: their length before and now */ short?: Record<string, [number, number]> };
 }
 
 export interface EffectSpec {

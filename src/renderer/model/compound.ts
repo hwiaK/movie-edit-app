@@ -4,6 +4,7 @@
 // timeline (ids `<compound id>/<inner id>`), so video players, decoders and the audio mix work as before.
 import { Clip, CompoundDef, Keyframe, Project, Track } from './types';
 import { multiplyKeys } from './volume';
+import { Reach, blendKeys, reachOf } from './transition';
 
 /** the contents of compound clip `c` */
 export function defOf(p: { compounds?: Record<string, CompoundDef> }, c: Clip): CompoundDef | undefined {
@@ -35,6 +36,7 @@ export function clipWindow(ic: Clip, from: number, to: number, at: number, speed
     c.fadeIn = ic.fadeIn / speed;
     c.fadeOut = ic.fadeOut / speed;
     c.transition = quick(ic.transition);
+    if (c.transition?.before) c.transition.before /= speed;
     c.animIn = quick(ic.animIn);
     c.animOut = quick(ic.animOut);
   }
@@ -66,39 +68,37 @@ export function innerView(parent: Project, c: Clip): Project {
   return v;
 }
 
-/** how long the clip after `c` lets it show on in a transition */
-function tailOf(t: Track, c: Clip, fps: number) {
-  const end = c.start + c.duration;
-  const next = t.clips.find((x) => x.transition && Math.abs(x.start - end) < 1.5 / fps && x !== c);
-  return next?.transition?.duration ?? 0;
+/** the compound clip's own loudness over its time: its volume line, its fades, and silence (or the blend) beyond its ends */
+function envelope(c: Clip, r: Reach): Keyframe[] | undefined {
+  let keys = c.keyframes.volume?.length ? c.keyframes.volume : undefined;
+  if (c.fadeIn > 0 && !r.inS) keys = multiplyKeys(keys, [{ t: 0, v: 0 }, { t: c.fadeIn, v: 1 }]);
+  if (c.fadeOut > 0 && !r.outS) keys = multiplyKeys(keys, [{ t: c.duration - c.fadeOut, v: 1 }, { t: c.duration, v: 0 }]);
+  if (r.head > 0 && !r.inS) keys = multiplyKeys(keys, [{ t: -0.002, v: 0 }, { t: 0, v: 1 }]);
+  if (r.tail > 0 && !r.outS) keys = multiplyKeys(keys, [{ t: c.duration, v: 1 }, { t: c.duration + 0.002, v: 0 }]);
+  return multiplyKeys(keys, blendKeys(c, r));
 }
 
-/** the compound clip's own loudness over its time: its volume line, its fades, and silence after its end */
-function envelope(c: Clip, tail: number): Keyframe[] | undefined {
-  let keys = c.keyframes.volume?.length ? c.keyframes.volume : undefined;
-  if (c.fadeIn > 0) keys = multiplyKeys(keys, [{ t: 0, v: 0 }, { t: c.fadeIn, v: 1 }]);
-  if (c.fadeOut > 0) keys = multiplyKeys(keys, [{ t: c.duration - c.fadeOut, v: 1 }, { t: c.duration, v: 0 }]);
-  if (tail > 0) keys = multiplyKeys(keys, [{ t: c.duration, v: 1 }, { t: c.duration + 0.002, v: 0 }]);
-  return keys;
-}
+/** holds the place of a compound clip whose inside is laid out on other tracks (its neighbours' transitions need it) */
+const placeholder = (c: Clip): Clip => ({ ...c, compound: undefined, gap: true });
 
 /** inner clips of compound `c` placed on the parent timeline (recursively), with the compound's volume and on/off */
-function flatTracks(p: Project, c: Clip, parentTrack: Track): Track[] {
+function flatTracks(p: Project, c: Clip, parentTrack: Track, r: Reach): Track[] {
   const prefix = c.id + SEP;
   const def = defOf(p, c);
   const out: Track[] = [];
-  const tail = tailOf(parentTrack, c, p.fps);
-  const env = envelope(c, tail);
+  const tail = r.tail, head = Math.min(r.head, c.in / c.speed);
+  const env = envelope(c, r);
+  const from = c.in - head * c.speed;
   const to = c.in + (c.duration + tail) * c.speed;
   for (const t of def?.tracks ?? []) {
     const clips: Clip[] = [];
     let nested: Track[] = [];
     for (const ic0 of t.clips) {
-      if (ic0.start >= to || ic0.start + ic0.duration + tail * c.speed <= c.in) continue;
+      if (ic0.start >= to || ic0.start + ic0.duration + tail * c.speed <= from) continue;
       const hasMedia = !!ic0.mediaId && p.media.find((m) => m.id === ic0.mediaId)?.kind !== 'image';
       // a transition after the compound's very end: its last clips stay on screen a little longer
       const ic = tail > 0 && ic0.start + ic0.duration >= def!.length - 0.05 ? { ...ic0, duration: ic0.duration + tail * c.speed } : ic0;
-      const w = clipWindow(ic, c.in, to, c.start, c.speed, prefix, hasMedia);
+      const w = clipWindow(ic, from, to, c.start - head, c.speed, prefix, hasMedia);
       if (!w) continue;
       w.volume = ic.volume * c.volume;
       if (env) {
@@ -106,8 +106,12 @@ function flatTracks(p: Project, c: Clip, parentTrack: Track): Track[] {
         w.keyframes = { ...w.keyframes, volume: multiplyKeys(w.keyframes.volume, env.map((k) => ({ ...k, t: k.t - at }))) };
       }
       if (c.disabled) w.disabled = true;
-      if (w.compound) nested = nested.concat(flatTracks(p, w, t));
-      else clips.push(w);
+      if (w.compound) {
+        const i = reachOf(t, ic0, p.fps), k = c.speed;
+        const quick = (s: Reach['inS']) => s && { ...s, pre: s.pre / k, post: s.post / k };
+        nested = nested.concat(flatTracks(p, w, t, { head: i.head / k, tail: i.tail / k, inS: quick(i.inS), outS: quick(i.outS) }));
+      }
+      clips.push(w.compound ? placeholder(w) : w);
     }
     out.push({ ...t, id: prefix + t.id, clips, muted: t.muted || parentTrack.muted, hidden: t.hidden || parentTrack.hidden }, ...nested);
   }
@@ -123,8 +127,8 @@ export function flatten(p: Project): Project {
   if (f) return f;
   const tracks: Track[] = [];
   for (const t of p.tracks) {
-    tracks.push({ ...t, clips: t.clips.filter((c) => !c.compound) });
-    for (const c of t.clips) if (c.compound) tracks.push(...flatTracks(p, c, t));
+    tracks.push({ ...t, clips: t.clips.map((c) => (c.compound ? placeholder(c) : c)) });
+    for (const c of t.clips) if (c.compound) tracks.push(...flatTracks(p, c, t, reachOf(t, c, p.fps)));
   }
   f = { ...p, tracks };
   flatCache.set(p, f);

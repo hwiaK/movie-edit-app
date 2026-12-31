@@ -5,7 +5,8 @@ import { loadSegmenter } from '../lib/segment';
 import { Drawable, SourceProvider, clipsNeedingSource, renderFrame } from './compositor';
 import { ImageCache, stickerSrc } from './previewSources';
 import { mediaUrl } from '../lib/util';
-import { findClip, nextAdjacent } from '../model/ops';
+import { findClip } from '../model/ops';
+import { reachOf, sounding } from '../model/transition';
 import { flatten } from '../model/compound';
 
 export interface ExportOptions {
@@ -24,7 +25,7 @@ class ExportSources implements SourceProvider {
   images = new ImageCache();
   image(src: string) { return this.images.get(src); }
   private decoders = new Map<string, {
-    id: string; canvas: OffscreenCanvas; w: number; h: number; index: number; ended: boolean; tail: number;
+    id: string; canvas: OffscreenCanvas; w: number; h: number; index: number; ended: boolean; tail: number; t0: number;
   }>();
   constructor(private project: Project, private fps: number, private W: number, private H: number) {}
 
@@ -52,19 +53,20 @@ class ExportSources implements SourceProvider {
       let d = this.decoders.get(c.id);
       if (!d) {
         const f = findClip(this.project, c.id);
-        const next = f ? nextAdjacent(f.track, c, this.project.fps) : null;
-        const tail = next?.transition?.duration ?? 0;
+        const reach = f ? reachOf(f.track, c, this.project.fps) : null;
+        // a transition shows the clip before its start and after its end
+        const tail = reach?.tail ?? 0, head = Math.min(reach?.head ?? 0, c.in / c.speed);
         const long = Math.max(this.W, this.H) * 1.25;
         const k = Math.min(1, long / Math.max(m.width, m.height));
         const w = even(m.width * k), h = even(m.height * k);
         const id = c.id + '-' + Math.random().toString(36).slice(2, 7);
         await window.moa.decoderOpen(id, {
-          path: m.playPath, in: c.in, sourceLen: (c.duration + tail) * c.speed + 0.1, speed: c.speed, fps: this.fps, width: w, height: h,
+          path: m.playPath, in: c.in - head * c.speed, sourceLen: (c.duration + head + tail) * c.speed + 0.1, speed: c.speed, fps: this.fps, width: w, height: h,
         });
-        d = { id, canvas: new OffscreenCanvas(w, h), w, h, index: -1, ended: false, tail };
+        d = { id, canvas: new OffscreenCanvas(w, h), w, h, index: -1, ended: false, tail, t0: c.start - head };
         this.decoders.set(c.id, d);
       }
-      const want = Math.floor((t - c.start) * this.fps + 1e-6);
+      const want = Math.floor((t - d.t0) * this.fps + 1e-6);
       while (d.index < want && !d.ended) {
         const frame = await window.moa.decoderRead(d.id);
         if (!frame) { d.ended = true; break; }
@@ -97,7 +99,8 @@ export function collectAudio(project0: Project) {
   const media = new Map(project.media.map((m) => [m.id, m]));
   for (const track of project.tracks) {
     if (track.muted) continue;
-    for (const c of track.clips) {
+    for (const clip of track.clips) {
+      const c = track.kind === 'audio' ? clip : sounding(track, clip, project.fps);
       const m = media.get(c.mediaId ?? '');
       if (c.disabled || !m || m.kind === 'image' || !(m.hasAudio || m.kind === 'audio') || c.volume <= 0) continue;
       segs.push({

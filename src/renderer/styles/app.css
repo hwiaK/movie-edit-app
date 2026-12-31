@@ -319,6 +319,18 @@ body.num-dragging, body.num-dragging * { cursor: ew-resize !important; user-sele
   background: #fff; color: #333; border-radius: 4px; opacity: 0; display: grid; place-items: center;
 }
 .tl-row:hover .tr-btn, .tr-btn.has { opacity: 0.85; }
+/* the stretch a transition covers, over the top of both clips; its ends can be dragged */
+.tr-span {
+  position: absolute; top: 0; height: 16px; z-index: 3; box-sizing: border-box; border-radius: 4px; cursor: pointer;
+  background: rgba(20, 20, 24, 0.55); border: 1px solid rgba(255, 255, 255, 0.75);
+}
+.tr-span.selected, .tr-span:hover { border-color: var(--accent); background: rgba(20, 20, 24, 0.75); }
+.tr-span .tr-end { position: absolute; top: -1px; bottom: -1px; width: 9px; cursor: ew-resize; }
+.tr-span .tr-end::after { content: ''; position: absolute; top: 2px; bottom: 2px; left: 3px; width: 3px; border-radius: 2px; background: #fff; }
+.tr-span .tr-end.l { left: -5px; }
+.tr-span .tr-end.r { right: -5px; }
+.tr-span.locked .tr-end { display: none; }
+.tr-span em { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); font-style: normal; font-size: 11px; white-space: nowrap; padding: 1px 6px; border-radius: 4px; background: #111; color: #fff; }
 .tr-btn.has { background: var(--accent); color: #fff; }
 .tr-btn:hover { opacity: 1; background: #fff; }
 .playhead { position: absolute; top: 0; width: 2px; background: #fff; z-index: 6; pointer-events: none; transform: translateX(-1px); }

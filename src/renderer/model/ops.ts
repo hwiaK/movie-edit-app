@@ -2,6 +2,7 @@ import { photoDuration } from '../lib/prefs';
 import { Clip, Media, Project, Track, TrackKind } from './types';
 import { makeClip, makeTrack } from './defaults';
 import { uid } from '../lib/util';
+import { settleTransitions } from './transition';
 
 export const MIN_CLIP = 0.1;
 
@@ -150,6 +151,8 @@ export function splitClip(p: Project, id: string, t: number): string | null {
     if (!c.keyframes[k]!.length) delete c.keyframes[k];
     if (!right.keyframes[k]!.length) delete right.keyframes[k];
   }
+  // the transition after this clip now belongs to its second half
+  for (const x of f.track.clips) if (x.transition?.lap?.prev === c.id) x.transition.lap.prev = right.id;
   f.track.clips.splice(f.index + 1, 0, right);
   return right.id;
 }
@@ -467,6 +470,7 @@ export function separateOverlaps(tracks: Track[]): Track[] {
  * everything after moves with its clip. `before` is the project before the change; `skip` = clips moved by hand.
  */
 export function followMain(before: Project, p: Project, skip: Set<string> = new Set()) {
+  settleTransitions(p);
   const ob = before.tracks.find((t) => t.kind === 'video');
   const nb = p.tracks.find((t) => t.kind === 'video');
   if (!ob || !nb || !ob.clips.length) return;

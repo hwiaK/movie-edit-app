@@ -12,9 +12,10 @@ import {
 } from '../model/defaults';
 import { closeGaps, findClip, maxDuration, mediaOf, prevAdjacent, resolveOverlaps, followMain } from '../model/ops';
 import { copyAttributes, openPasteAttributes } from '../lib/attributes';
+import { afterOf, beforeOf, blendsSound, standsStill } from '../model/transition';
 import { propValue, transitionDefaultDir } from '../render/compositor';
 import {
-  SPEED_CURVES, VOICE_PRESETS, setClipSpeed, setSpeedCurve, setStabilize, setLut, speakTextClips, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
+  SPEED_CURVES, VOICE_PRESETS, applyTransition, setTransitionSpan, setClipSpeed, setSpeedCurve, setStabilize, setLut, speakTextClips, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
 } from '../lib/actions';
 import { mediaUrl } from '../lib/util';
 import { Icon } from './icons';
@@ -758,15 +759,34 @@ function TransitionSection({ clip, project }: { clip: Clip; project: Project }) 
     return <p className="muted">전환은 바로 앞에 붙어 있는 클립이 있을 때 넣을 수 있어요.</p>;
   }
   const tr = clip.transition;
+  const pre = tr ? beforeOf(tr) : 0, post = tr ? afterOf(tr) : 0;
+  const still = standsStill(project, clip.id);
+  const top = Math.max(3, Math.ceil(pre), Math.ceil(post));
+  const lap = tr?.lap ? tr.lap.a + tr.lap.b : 0;
   return (
     <section>
       <div className="anim-chips">
-        <button className={!tr ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.transition = undefined; }, false)}>없음</button>
+        <button className={!tr ? 'on' : ''} onClick={() => applyTransition(null)}>없음</button>
         {TRANSITIONS.map((t) => (
-          <button key={t.id} className={tr?.type === t.id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.transition = { type: t.id, duration: Math.min(tr?.duration ?? 0.6, c.duration) }; }, false)}>{t.name}</button>
+          <button key={t.id} className={tr?.type === t.id ? 'on' : ''} onClick={() => applyTransition(t.id)}>{t.name}</button>
         ))}
       </div>
-      {tr && <Slider label="길이" value={tr.duration} min={0.1} max={Math.min(2, clip.duration)} step={0.05} onChange={(v) => edit(clip.id, (c) => { c.transition!.duration = v; })} unit={U.sec} />}
+      {tr && (
+        <>
+          <h4>전환 구간</h4>
+          <Slider label="앞 영상 끝" value={pre} min={0} max={top} step={0.05} onChange={(v) => setTransitionSpan(clip.id, v, post, 'post', false)} unit={U.sec} />
+          <Slider label="뒤 영상 처음" value={post} min={0} max={top} step={0.05} onChange={(v) => setTransitionSpan(clip.id, pre, v, 'pre', false)} unit={U.sec} />
+          <Slider label="전체 길이" value={tr.duration} min={0.1} max={top * 2} step={0.05} onChange={(v) => setTransitionSpan(clip.id, (v * pre) / tr.duration, (v * post) / tr.duration, undefined, false)} unit={U.sec} />
+          <p className="muted">앞 영상이 끝나기 {pre.toFixed(2)}초 전부터 뒤 영상 {post.toFixed(2)}초까지 이어져요. 타임라인에서 전환 막대의 양 끝을 끌어도 돼요.</p>
+          {(still.prev > 0 || still.next > 0) && (
+            <p className="muted tr-still">{still.prev > 0 ? '앞' : '뒤'} 영상에 남은 장면이 없어서 전환하는 동안 멈춰 보여요.{' '}
+              <button onClick={() => { S().checkpoint(); setTransitionSpan(clip.id, tr.duration / 2, tr.duration / 2, undefined, false); }}>멈춤 없애기</button>
+            </p>
+          )}
+          {lap > 0 && <p className="muted">남은 장면이 없어서 두 클립을 {lap.toFixed(2)}초 겹쳤어요. 전환을 빼거나 줄이면 되돌아와요.</p>}
+          <label className="check"><input type="checkbox" checked={blendsSound(tr)} onChange={(e) => edit(clip.id, (c) => { c.transition!.sound = e.target.checked; }, false)} /> 소리도 함께 섞기</label>
+        </>
+      )}
       {tr && !tr.type.startsWith('dip-') && (
         <>
           <h4>바탕</h4>
@@ -791,16 +811,7 @@ function TransitionSection({ clip, project }: { clip: Clip; project: Project }) 
         <Slider label="경계 부드럽게" value={tr.soft ?? 0} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.transition!.soft = v; })} unit={U.pct} />
       )}
       {tr && (
-        <div className="btn-row"><button onClick={() => {
-          const spec = { ...tr };
-          S().update((p) => {
-            for (const t of p.tracks) {
-              if (t.kind !== 'video') continue;
-              for (const c of t.clips) if (prevAdjacent(t, c, p.fps)) c.transition = { ...spec, duration: Math.min(spec.duration, c.duration) };
-            }
-          });
-          S().showToast('모든 클립 사이에 같은 전환을 넣었어요');
-        }}>모든 클립 사이에 적용</button></div>
+        <div className="btn-row"><button onClick={() => { applyTransition(tr.type, undefined, true); }}>모든 클립 사이에 적용</button></div>
       )}
     </section>
   );
@@ -931,6 +942,9 @@ export function Inspector() {
   // a newly selected info board opens on its content
   const isBoard = !!findClip(project, selectedId)?.clip.board;
   useEffect(() => { if (isBoard) setTab('board'); }, [selectedId, isBoard]);
+  // a transition just added, or pressed on the timeline, shows its settings
+  const inTransition = useStore((s) => s.leftTab === 'transition') && !!findClip(project, selectedId)?.clip.transition;
+  useEffect(() => { if (inTransition) setTab('transition'); }, [selectedId, inTransition]);
   const attrSource = useStore((s) => s.attrSource);
   const f = findClip(project, selectedId);
   if (!f) return <div className="inspector"><ProjectSection project={project} /></div>;
