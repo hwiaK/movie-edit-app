@@ -42,6 +42,39 @@ await win.click('.wide-btn:has-text("모든 자막에 입히기")');
 const caps = (await texts()).filter((x) => x.text.isCaption);
 ok('look on all captions, words, size and place stay', caps.length === 2 && caps.every((x) => x.text.stroke2 && x.text.size === 47 && Math.abs(x.transform.y - 0.84) < 1e-6) && caps[0].text.content !== caps[1].text.content);
 
+// ---- a picked look is exactly that look, whatever the text looked like before (box looks used to leave their box and colour)
+const mix = await S(() => {
+  const { actions, store } = window.__moa, st = store.getState;
+  const ids = window.__looks().map(([id]) => id), bad = [];
+  const cur = () => { const s = st(); for (const t of s.project.tracks) for (const c of t.clips) if (c.id === s.selectedId) return c; };
+  // key order does not matter; size is checked apart because most looks keep the text's own
+  const look = () => { const { content, size, ...r } = cur().text; return JSON.stringify(Object.entries(r).sort()); };
+  const drop = () => { const id = st().selectedId; st().update((p) => { for (const t of p.tracks) t.clips = t.clips.filter((c) => c.id !== id); }); };
+  const fresh = {};
+  for (const id of ids) { actions.addText(id, '가'); fresh[id] = { look: look(), size: cur().text.size }; drop(); }
+  const basic = ids.slice(0, 10);
+  actions.addText('plain', '가');
+  for (const a of ids) for (const b of ids) {
+    actions.applyTextPreset(a); actions.applyTextPreset(b);
+    if (look() !== fresh[b].look || (basic.includes(b) && cur().text.size !== fresh[b].size)) bad.push(a + '>' + b);
+  }
+  drop();
+  return { n: ids.length ** 2, bad };
+});
+ok('any look after any other look', mix.n > 7000 && !mix.bad.length, `${mix.n} pairs, ${mix.bad.length} wrong ${mix.bad.slice(0, 6).join()}`);
+await win.click('.group-chips button:text-is("기본")');
+await S(() => { window.__moa.store.getState().setTime(0); window.__moa.actions.addText('plain', '스타일 바꾸기'); });
+for (const id of ['box', 'neon', 'mint', 'serif', 'pinkbox', 'plain']) {
+  await win.click(`[data-look="${id}"]`);
+  await win.waitForTimeout(500);
+  await win.locator('.preview-canvas-wrap').screenshot({ path: path.join(out, `switch-${id}.png`) });
+}
+c = await sel();
+ok('clicking through box looks ends without a box', c.text.bgOpacity === 0 && c.text.color === '#ffffff' && c.text.size === 72);
+await win.click('[data-look="box"]');
+await win.click('.wide-btn:has-text("모든 자막에 입히기")');
+ok('basic look on all captions keeps their size', (await texts()).filter((x) => x.text.isCaption).every((x) => x.text.size === 47 && x.text.bgOpacity === 0.65));
+
 // ---- each group's tiles have a picture
 const tileInk = () => S(() => [...document.querySelectorAll('.left-body .look-canvas')].map((cv) => { const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) n++; return n; }));
 const groupsOf = () => S(() => [...document.querySelectorAll('.left-body .group-chips button')].map((b) => b.textContent));
