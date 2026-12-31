@@ -22,8 +22,9 @@ import { fmtTime } from '../lib/util';
 import { getPeaks, onWaveformReady, PEAKS_PER_SEC } from '../lib/waveform';
 import {
   addAllToTimeline, copySelected, cutSelected, deleteSelected, detachAudio, duplicateSelected, freezeFrame, importMedia, paste,
-  replaceClipMedia, reverseClip, saveFrameAsPhoto, selectedIds, setCoverFromFrame, splitAtPlayhead, toggleDisabled,
+  replaceClipMedia, reverseClip, saveFrameAsPhoto, selectedIds, setTransitionSpan, setCoverFromFrame, splitAtPlayhead, toggleDisabled,
 } from '../lib/actions';
+import { afterOf, beforeOf, planTransition, transitionSpans } from '../model/transition';
 import { ContextMenu, MenuEntry } from './ContextMenu';
 import { copyAttributes, openPasteAttributes } from '../lib/attributes';
 import { Icon } from './icons';
@@ -912,6 +913,47 @@ export function Timeline() {
     window.addEventListener('pointerup', up);
   };
 
+  /** one end of a transition: where it starts in the clip before, or where it ends in the clip after */
+  const [trDrag, setTrDrag] = useState<{ id: string; pre: number; post: number } | null>(null);
+  const dragTransition = (e: React.PointerEvent, id: string, side: 'pre' | 'post') => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (e.button !== 0) return;
+    select(id);
+    setLeftTab('transition');
+    const p0 = useStore.getState().project!;
+    const f = findClip(p0, id), s = f?.clip.transition;
+    if (!f || !s || f.track.locked) return;
+    const x0 = e.clientX, pre0 = beforeOf(s), post0 = afterOf(s), hold = side === 'pre' ? 'post' as const : 'pre' as const;
+    let now: { pre: number; post: number } | null = null;
+    const move = (ev: PointerEvent) => {
+      if (!now && Math.abs(ev.clientX - x0) < 3) return;
+      const dt = (ev.clientX - x0) / zoom;
+      const plan = planTransition(p0, id, side === 'pre' ? Math.max(0, pre0 - dt) : pre0, side === 'post' ? Math.max(0, post0 + dt) : post0, hold);
+      if (!plan) return;
+      now = { pre: plan.pre, post: plan.post };
+      setTrDrag({ id, ...now });
+      // the two pictures it runs between: the first of the transition and the last
+      const a = plan.prev, b = f.clip;
+      const len = Math.max(MIN_CLIP / 2, a.duration + plan.ra - plan.la - plan.pre);
+      const skip = plan.lb - plan.rb + plan.post;
+      setTrimView({
+        left: { clip: { ...a, duration: len }, edge: 'last', label: '전환 시작 (앞 영상)' },
+        right: { clip: { ...b, in: b.mediaId || b.compound ? b.in + skip * b.speed : b.in, duration: Math.max(MIN_CLIP, b.duration - skip) }, edge: 'first', label: '전환 끝 (뒤 영상)' },
+        note: `앞 영상 끝 ${plan.pre.toFixed(2)}초 + 뒤 영상 처음 ${plan.post.toFixed(2)}초`,
+      });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setTrDrag(null);
+      setTrimView(null);
+      if (now) setTransitionSpan(id, now.pre, now.post, hold);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
   /** roll: moves the cut between two neighbouring main clips; the total length (and captions) stay put */
   const rollEdit = (e: React.PointerEvent, leftId: string, rightId: string) => {
     const s0 = useStore.getState();
@@ -944,6 +986,7 @@ export function Timeline() {
       window.removeEventListener('pointerup', up);
       setSnapLine(null);
       setTrimView(null);
+      if (moved) { const b = useStore.getState().project!; update((p) => followMain(b, p), false); }
       if (moved) useStore.getState().showToast('롤 편집: 두 클립 사이 컷을 옮겼어요');
     };
     window.addEventListener('pointermove', move);
@@ -972,6 +1015,7 @@ export function Timeline() {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       setTrimView(null);
+      if (moved) { const b = useStore.getState().project!; update((p) => followMain(b, p), false); }
       if (moved) useStore.getState().showToast('슬립: 클립 안의 보이는 부분을 옮겼어요');
     };
     window.addEventListener('pointermove', move);
@@ -1263,7 +1307,7 @@ export function Timeline() {
         }}
         onPointerDown={(e) => {
           // a press anywhere that isn't a clip or a control starts a selection box (also below the last track)
-          if ((e.target as HTMLElement).closest('.clip,.tr-btn,.ruler,button,input,.ctx-menu,.track-resize,.track-name,.track-head.draggable')) return;
+          if ((e.target as HTMLElement).closest('.clip,.tr-btn,.tr-span,.ruler,button,input,.ctx-menu,.track-resize,.track-name,.track-head.draggable')) return;
           onEmptyDown(e);
         }}
         onPointerMove={(e) => { mouseX.current = e.clientX; setBladeX(tool === 'blade' ? bladeTime(e.clientX) : null); skimTo(e.buttons || menu ? null : e.clientX); }}
@@ -1344,6 +1388,23 @@ export function Timeline() {
                     </button>
                   ) : null,
                 )}
+              {track.kind !== 'audio' && transitionSpans(track, project.fps).filter((x) => onScreen(x.clip) || onScreen(x.prev)).map((x) => {
+                const d = trDrag?.id === x.clip.id ? trDrag : null;
+                const pre = d?.pre ?? x.pre, post = d?.post ?? x.post;
+                return (
+                  <div
+                    key={'span' + x.clip.id}
+                    className={`tr-span ${selectedId === x.clip.id ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
+                    style={{ left: HEAD_W + (x.clip.start - pre) * zoom, width: Math.max(2, (pre + post) * zoom) }}
+                    title="전환 구간: 양 끝을 끌면 앞 영상 어디부터 뒤 영상 어디까지인지 바뀌어요"
+                    onPointerDown={(e) => { e.stopPropagation(); if (e.button === 0) { select(x.clip.id); setLeftTab('transition'); } }}
+                  >
+                    <span className="tr-end l" onPointerDown={(e) => dragTransition(e, x.clip.id, 'pre')} />
+                    <span className="tr-end r" onPointerDown={(e) => dragTransition(e, x.clip.id, 'post')} />
+                    {d && <em>{(pre + post).toFixed(2)}초</em>}
+                  </div>
+                );
+              })}
               {track.kind === 'video' && track.clips.length === 0 && (
                 <div className="row-hint" style={{ left: HEAD_W + 12 }}>메인 트랙: 사진이나 영상을 여기로 끌어오세요</div>
               )}

@@ -1,3 +1,4 @@
+import { Span, transitionSpans } from '../model/transition';
 import { boardLayout } from './board';
 import { mediaUrl } from '../lib/util';
 import { personMask } from '../lib/segment';
@@ -446,10 +447,11 @@ export function transitionDefaultDir(type: string): Dir {
 }
 
 function drawTransition(
-  ctx: Ctx, a: Clip, b: Clip, t: number, W: number, H: number, provider: SourceProvider, boxes?: Map<string, Box>,
+  ctx: Ctx, span: Span, t: number, W: number, H: number, provider: SourceProvider, boxes?: Map<string, Box>,
 ) {
+  const { prev: a, clip: b } = span;
   const spec = b.transition!;
-  const p = easeInOut(clamp((t - b.start) / spec.duration, 0, 1));
+  const p = easeInOut(clamp((t - span.from) / (span.to - span.from), 0, 1));
   const fill = spec.fill ?? 'prev';
   const dir = (spec.dir ?? transitionDefaultDir(spec.type)) as Dir;
   const [vx, vy] = DIR_VEC[dir] ?? DIR_VEC.left;
@@ -590,15 +592,17 @@ function drawTransition(
   }
 }
 
-/** the clip shown on a track at time t, plus the previous clip when a transition is running */
-export function activeOnTrack(track: Track, t: number, fps: number) {
-  const clip = track.clips.find((c) => !c.disabled && !c.effect && t >= c.start && t < c.start + c.duration);
-  if (!clip) return { clip: null as Clip | null, prev: null as Clip | null };
-  let prev: Clip | null = null;
-  if (clip.transition && clip.transition.duration > 0 && t < clip.start + clip.transition.duration) {
-    prev = track.clips.find((c) => c !== clip && !c.disabled && Math.abs(c.start + c.duration - clip.start) < 1.5 / fps) ?? null;
-  }
-  return { clip, prev };
+/** the clip shown on a track at time t; while a transition runs, the incoming clip plus the previous one */
+export function activeOnTrack(track: Track, t: number, fps: number): { clip: Clip | null; prev: Clip | null; span: Span | null } {
+  const span = transitionSpans(track, fps).find((s) => t >= s.from && t < s.to);
+  if (span) return { clip: span.clip, prev: span.prev, span };
+  const clip = track.clips.find((c) => !c.disabled && !c.effect && t >= c.start && t < c.start + c.duration) ?? null;
+  return { clip, prev: null, span: null };
+}
+/** the clip whose place on the timeline is at t */
+function shownOnTrack(track: Track, t: number, fps: number) {
+  const { clip, prev } = activeOnTrack(track, t, fps);
+  return prev && clip && t < clip.start ? prev : clip;
 }
 
 // ---------- effects ----------
@@ -938,8 +942,8 @@ function compoundPicture(clip: Clip, t: number, W: number, H: number, provider: 
   ctx.clearRect(0, 0, W, H);
   const parent = renderingProject;
   const length = defOf(parent, clip)?.length ?? Infinity;
-  // past its end (in a transition) the inside plays on, or stays on its last picture
-  const it = Math.min(length - 0.5 / parent.fps, clip.in + Math.max(0, t - clip.start) * clip.speed);
+  // beyond its ends (in a transition) the inside plays on, or stays on its last picture
+  const it = Math.min(length - 0.5 / parent.fps, clip.in + (t - clip.start) * clip.speed);
   renderFrame(ctx, innerView(parent, clip), Math.max(0, it), provider);
   renderingProject = parent;
   return { img: cv, w: W, h: H };
@@ -952,7 +956,7 @@ function backdropOf(p: Project, clip: Clip, t: number, provider: SourceProvider)
   const v = innerView(p, clip), it = clip.in + (t - clip.start) * clip.speed;
   for (const tr of v.tracks) {
     if (tr.kind === 'audio' || tr.hidden) continue;
-    const c = activeOnTrack(tr, it, p.fps).clip;
+    const c = shownOnTrack(tr, it, p.fps);
     const d = c && backdropOf(v, c, it, provider);
     if (d) return d;
   }
@@ -995,7 +999,7 @@ export function renderFrame(
 
   if (bgBlur) {
     const main = project.tracks.find((tr) => tr.kind === 'video' && !tr.hidden);
-    const { clip } = main ? activeOnTrack(main, t, project.fps) : { clip: null };
+    const clip = main ? shownOnTrack(main, t, project.fps) : null;
     const d = clip ? backdropOf(project, clip, t, provider) : null;
     if (d) {
       const k = Math.max(W / d.w, H / d.h) * 1.1;
@@ -1008,9 +1012,9 @@ export function renderFrame(
   for (const track of project.tracks) {
     if (track.kind === 'audio' || track.hidden) continue;
     // any layer can hold any kind of visual clip (video, photo, text, sticker, effect)
-    const { clip, prev } = activeOnTrack(track, t, project.fps);
+    const { clip, span } = activeOnTrack(track, t, project.fps);
     if (clip) {
-      if (prev) drawTransition(ctx, prev, clip, t, W, H, provider, opts.boxes);
+      if (span) drawTransition(ctx, span, t, W, H, provider, opts.boxes);
       else drawClip(ctx, clip, t, W, H, provider, {}, opts.boxes);
     }
     for (const c of track.clips) if (c.effect && !c.disabled && t >= c.start && t < c.start + c.duration) applyEffect(ctx, c, t, W, H);

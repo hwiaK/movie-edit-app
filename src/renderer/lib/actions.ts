@@ -1,3 +1,4 @@
+import { afterOf, beforeOf, ridingIds, setTransition, settleTransitions } from '../model/transition';
 import { rippleDelete } from './autocut';
 import { useStore } from '../model/store';
 import { AnimProp, BoardData, Clip, Media, Project, Track } from '../model/types';
@@ -233,11 +234,22 @@ function blocked(ids: string[]) {
   return true;
 }
 
+/** clips that lost the neighbour of their transition get their overlapped ends back */
+function settleAfterCut(p: Project) {
+  const mid = structuredClone(p);
+  if (settleTransitions(p)) followMain(mid, p);
+}
+
 export function deleteSelected(ripple = false) {
   if (blocked(selectedIds())) return;
   const ids = selectedIds().filter((id) => !locked(id));
   if (!ids.length) return;
   S().update((p) => {
+    // a clip that goes takes its transition along: the end it was overlapped with comes back
+    const skip = ridingIds(p);
+    let back = false;
+    for (const id of ids) if (findClip(p, id)?.clip.transition?.lap) { setTransition(p, id, null, { follow: true }); back = true; }
+    if (back) followMain(S().project!, p, skip);
     // remove later clips first so ripple shifts stay correct
     const main = p.tracks.find((t) => t.kind === 'video');
     const found = ids.map((id) => findClip(p, id)).filter(Boolean).sort((a, b) => b!.clip.start - a!.clip.start);
@@ -247,6 +259,7 @@ export function deleteSelected(ripple = false) {
     const spans = found.filter((f) => f!.track === main).map((f) => [f!.clip.start, f!.clip.start + f!.clip.duration]);
     for (const [a, b] of spans) rippleDelete(p, a, b);
     if (main) closeGaps(main);
+    settleAfterCut(p);
   });
   S().select(null);
 }
@@ -433,26 +446,56 @@ export async function freezeFrame() {
   S().select(still.id);
 }
 
-export function applyTransition(type: string | null, duration = 0.6, all = false) {
+/** changes a transition with `fn`; titles, captions and other tracks follow when the clips had to be overlapped */
+function changeTransitions(fn: (p: Project) => void, record = true) {
+  const before = S().project!;
+  S().update((p) => {
+    const skip = ridingIds(p);
+    fn(p);
+    followMain(before, p, skip);
+  }, record);
+}
+const lapped = (c: Clip | undefined) => (c?.transition?.lap ? c.transition.lap.a + c.transition.lap.b : 0);
+
+/** puts a transition across the cut before the selected clip (half before the cut, half after it) */
+export function applyTransition(type: string | null, duration?: number, all = false) {
   const { project, selectedId } = S();
   if (!project) return;
+  const f = findClip(project, selectedId);
+  const cur = f?.clip.transition;
+  // another kind keeps the place and length that were set
+  const place = cur && duration === undefined ? { pre: beforeOf(cur), post: afterOf(cur) } : { pre: (duration ?? 0.6) / 2, post: (duration ?? 0.6) / 2 };
   if (all) {
-    S().update((p) => {
+    const { duration: _d, before: _b, lap: _l, ...look } = cur && cur.type === type ? cur : { type: type ?? '', duration: 0 };
+    let n = 0;
+    changeTransitions((p) => {
       for (const t of p.tracks) {
-        if (t.kind !== 'video') continue;
-        for (const c of t.clips) if (prevAdjacent(t, c, p.fps)) c.transition = type ? { type, duration } : undefined;
+        if (t.kind !== 'video' || t.locked) continue;
+        for (const c of [...t.clips]) if (!c.gap && prevAdjacent(t, c, p.fps) && setTransition(p, c.id, type ? { ...look, ...place } : null, { follow: true }) && lapped(c)) n++;
       }
     });
-    return S().showToast(type ? '모든 클립 사이에 전환을 넣었어요' : '전환을 모두 지웠어요');
+    return S().showToast(!type ? '전환을 모두 지웠어요' : n ? `모든 클립 사이에 전환을 넣었어요. 남은 영상이 없는 ${n}곳은 두 클립을 겹쳤어요` : '모든 클립 사이에 전환을 넣었어요');
   }
-  const f = findClip(project, selectedId);
   if (!f || f.track.kind === 'audio' || !(f.clip.mediaId || f.clip.compound)) return S().showToast('뒤쪽 영상 클립을 선택하거나 클립 사이의 ⧉ 버튼을 눌러주세요');
+  if (blocked([f.clip.id])) return;
   if (!prevAdjacent(f.track, f.clip, project.fps)) return S().showToast('바로 앞에 붙어 있는 클립이 있어야 전환을 넣을 수 있어요');
-  S().update((p) => {
-    const ff = findClip(p, selectedId)!;
-    const maxD = Math.min(ff.clip.duration, 2);
-    ff.clip.transition = type ? { type, duration: Math.min(duration, maxD) } : undefined;
-  });
+  const id = f.clip.id, was = lapped(f.clip);
+  let done = true;
+  changeTransitions((p) => { done = setTransition(p, id, type ? { type, sound: cur?.sound, ...place } : null, { follow: true }); });
+  if (type && !done) return S().showToast('클립이 너무 짧아서 전환을 넣을 수 없어요');
+  const now = lapped(findClip(S().project!, id)?.clip);
+  if (type && now > 0 && !was) S().showToast(`영상이 멈추지 않게 두 클립을 ${now.toFixed(1)}초 겹쳤어요 (전환을 빼면 되돌아와요)`);
+}
+
+/** from how long before the cut to how long after it the transition runs; `hold` = the side that isn't being changed */
+export function setTransitionSpan(id: string, pre: number, post: number, hold?: 'pre' | 'post', record = true) {
+  const s = findClip(S().project!, id)?.clip.transition;
+  if (!s || blocked([id])) return;
+  const { duration: _d, before: _b, lap: _l, ...look } = s;
+  // never down to nothing while dragging: that would take the transition away
+  const least = 2 / S().project!.fps;
+  if (pre + post < least) { if (hold === 'post') pre = least - post; else post = least - pre; }
+  changeTransitions((p) => { setTransition(p, id, { ...look, pre, post }, { hold, follow: true }); }, record);
 }
 
 export function applyFilterPreset(preset: string | null, all = false) {
@@ -1228,6 +1271,7 @@ export function deleteRange() {
   if (!range) return false;
   S().update((p) => {
     rippleDelete(p, range.a, range.b);
+    settleAfterCut(p);
     const main = p.tracks.find((t) => t.kind === 'video');
     if (main) closeGaps(main);
     cleanupTracks(p);
