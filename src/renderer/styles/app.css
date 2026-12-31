@@ -616,6 +616,14 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .vol-tip { position: absolute; bottom: calc(100% + 2px); background: #000; color: #ffd43b; font-size: 11px; padding: 2px 6px; border-radius: 4px; white-space: nowrap; z-index: 8; }
 .clip.clip-gap { background: repeating-linear-gradient(135deg, rgba(255,255,255,.05) 0 6px, rgba(255,255,255,.1) 6px 12px); border-style: dashed; }
 .clip-gap .clip-label { opacity: .6; }
+/* backgrounds */
+.fill-tile { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; background-size: cover; background-position: center; }
+.fill-colors .swatch { width: 30px; height: 30px; }
+.fill-custom { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.background-tab kbd { margin-left: 4px; opacity: .8; }
+.fill-colors .swatch.on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+.clip-fill { background-size: 100% 100%; }
+.clip-fill .clip-label span { background: rgba(0, 0, 0, .55); border-radius: 4px; padding: 0 5px; }
 .tl-scroll.tool-position .clip { cursor: move; }
 .trim-view { position: absolute; inset: 0; z-index: 12; background: #0d0c12; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; }
 .trim-panes { display: flex; gap: 4px; width: 100%; min-height: 0; flex: 1; justify-content: center; align-items: center; }
@@ -753,12 +761,3 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .tr-swatch.tr-clock b { clip-path: polygon(50% 50%, 50% 0, 100% 0, 100% 100%, 40% 100%); }
 .tr-swatch.tr-blinds b { inset: 0; background: repeating-linear-gradient(90deg, #8b5cf6 0 9px, transparent 9px 18px); }
 .tr-swatch.tr-doors b { inset: 0 28%; }
-
-/* backgrounds */
-.fill-tile { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; background-size: cover; background-position: center; }
-.fill-colors .swatch { width: 30px; height: 30px; }
-.fill-custom { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-.background-tab kbd { margin-left: 4px; opacity: .8; }
-.fill-colors .swatch.on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
-.clip-fill { background-size: 100% 100%; }
-.clip-fill .clip-label span { background: rgba(0, 0, 0, .55); border-radius: 4px; padding: 0 5px; }
