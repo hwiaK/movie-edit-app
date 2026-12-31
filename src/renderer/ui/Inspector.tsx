@@ -814,19 +814,13 @@ function TransitionSection({ clip, project }: { clip: Clip; project: Project }) 
   const lap = tr?.lap ? tr.lap.a + tr.lap.b : 0;
   return (
     <section>
-      <div className="anim-chips">
-        <button className={!tr ? 'on' : ''} onClick={() => applyTransition(null)}>없음</button>
-        {TRANSITIONS.map((t) => (
-          <button key={t.id} className={tr?.type === t.id ? 'on' : ''} onClick={() => applyTransition(t.id)}>{t.name}</button>
-        ))}
-      </div>
       {tr && (
         <>
           <h4>전환 구간</h4>
           <Slider label="앞 영상 끝" value={pre} min={0} max={top} step={0.05} onChange={(v) => setTransitionSpan(clip.id, v, post, 'post', false)} unit={U.sec} />
           <Slider label="뒤 영상 처음" value={post} min={0} max={top} step={0.05} onChange={(v) => setTransitionSpan(clip.id, pre, v, 'pre', false)} unit={U.sec} />
           <Slider label="전체 길이" value={tr.duration} min={0.1} max={top * 2} step={0.05} onChange={(v) => setTransitionSpan(clip.id, (v * pre) / tr.duration, (v * post) / tr.duration, undefined, false)} unit={U.sec} />
-          <p className="muted">앞 영상이 끝나기 {pre.toFixed(2)}초 전부터 뒤 영상 {post.toFixed(2)}초까지 이어져요. 타임라인에서 전환 막대의 양 끝을 끌어도 돼요.</p>
+          <p className="muted">앞 영상이 끝나기 {pre.toFixed(2)}초 전부터 뒤 영상 {post.toFixed(2)}초까지 이어져요. 타임라인에서 회색 전환 칸의 양 끝을 끌어도 돼요.</p>
           {(still.prev > 0 || still.next > 0) && (
             <p className="muted tr-still">{still.prev > 0 ? '앞' : '뒤'} 영상에 남은 장면이 없어서 전환하는 동안 멈춰 보여요.{' '}
               <button onClick={() => { S().checkpoint(); setTransitionSpan(clip.id, tr.duration / 2, tr.duration / 2, undefined, false); }}>멈춤 없애기</button>
@@ -836,11 +830,27 @@ function TransitionSection({ clip, project }: { clip: Clip; project: Project }) 
           <label className="check"><input type="checkbox" checked={blendsSound(tr)} onChange={(e) => edit(clip.id, (c) => { c.transition!.sound = e.target.checked; }, false)} /> 소리도 함께 섞기</label>
         </>
       )}
+      {tr && (tr.type.startsWith('dip-') || tr.fill === 'color') && (
+        <>
+          <h4>색상</h4>
+          <ColorInput onStart={() => S().checkpoint()} value={tr.color ?? (tr.type === 'dip-white' ? '#ffffff' : '#000000')} onChange={(v) => edit(clip.id, (c) => { c.transition!.color = v; })} />
+        </>
+      )}
+      {tr && (
+        <>
+          <h4>움직임</h4>
+          <div className="seg">
+            {([[undefined, '부드럽게'], ['linear', '일정하게'], ['in', '빨라지게'], ['out', '느려지게']] as const).map(([id, name]) => (
+              <button key={name} className={tr.ease === id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.transition!.ease = id; }, false)}>{name}</button>
+            ))}
+          </div>
+        </>
+      )}
       {tr && !tr.type.startsWith('dip-') && (
         <>
           <h4>바탕</h4>
           <div className="seg">
-            {([['prev', '앞 영상'], ['black', '검정'], ['white', '흰색'], ['blur', '흐림']] as const).map(([id, name]) => (
+            {([['prev', '앞 영상'], ['black', '검정'], ['white', '흰색'], ['blur', '흐림'], ['color', '색 고르기']] as const).map(([id, name]) => (
               <button key={id} className={(tr.fill ?? 'prev') === id ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.transition!.fill = id; }, false)}>{name}</button>
             ))}
           </div>
@@ -860,8 +870,15 @@ function TransitionSection({ clip, project }: { clip: Clip; project: Project }) 
         <Slider label="경계 부드럽게" value={tr.soft ?? 0} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.transition!.soft = v; })} unit={U.pct} />
       )}
       {tr && (
-        <div className="btn-row"><button onClick={() => { applyTransition(tr.type, undefined, true); }}>모든 클립 사이에 적용</button></div>
+        <div className="btn-row"><button onClick={() => { applyTransition(tr.type, undefined, true, clip.id); }}>모든 클립 사이에 적용</button></div>
       )}
+      {tr && <h4>종류 바꾸기</h4>}
+      <div className="anim-chips">
+        <button className={!tr ? 'on' : ''} onClick={() => applyTransition(null, undefined, false, clip.id)}>없음</button>
+        {TRANSITIONS.map((t) => (
+          <button key={t.id} className={tr?.type === t.id ? 'on' : ''} onClick={() => applyTransition(t.id, undefined, false, clip.id)}>{t.name}</button>
+        ))}
+      </div>
     </section>
   );
 }
@@ -992,11 +1009,19 @@ export function Inspector() {
   // a newly selected info board opens on its content
   const isBoard = !!findClip(project, selectedId)?.clip.board;
   useEffect(() => { if (isBoard) setTab('board'); }, [selectedId, isBoard]);
-  // a transition just added, or pressed on the timeline, shows its settings
-  const inTransition = useStore((s) => s.leftTab === 'transition') && !!findClip(project, selectedId)?.clip.transition;
-  useEffect(() => { if (inTransition) setTab('transition'); }, [selectedId, inTransition]);
+  const trSel = useStore((s) => s.trSel);
   const attrSource = useStore((s) => s.attrSource);
   const f = findClip(project, selectedId);
+  const cut = findClip(project, trSel);
+  if (cut) {
+    const tr = cut.clip.transition;
+    return (
+      <div className="inspector insp-transition">
+        <div className="insp-head"><h3>화면 전환{tr ? `: ${TRANSITIONS.find((x) => x.id === tr.type)?.name ?? ''}` : ''}</h3></div>
+        <div className="insp-body"><TransitionSection clip={cut.clip} project={project} /></div>
+      </div>
+    );
+  }
   if (!f) return <div className="inspector"><ProjectSection project={project} /></div>;
   if (f.clip.gap) {
     return (

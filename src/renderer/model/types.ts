@@ -112,7 +112,11 @@ export interface AnimSpec {
   type: string;
   duration: number;
   /** transitions: what the outgoing side shows (default: previous clip) */
-  fill?: 'prev' | 'black' | 'white' | 'blur';
+  fill?: 'prev' | 'black' | 'white' | 'blur' | 'color';
+  /** transitions: the colour of `fill: 'color'`, or the one a fade goes through (default: black / white) */
+  color?: string;
+  /** transitions: how it moves (default: slow at both ends) */
+  ease?: 'linear' | 'in' | 'out';
   /** transitions: direction for push / cover / wipe */
   dir?: 'left' | 'right' | 'up' | 'down';
   /** transitions: soft edge for wipe / circle, 0..1 */

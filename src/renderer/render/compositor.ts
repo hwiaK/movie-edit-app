@@ -451,7 +451,8 @@ function drawTransition(
 ) {
   const { prev: a, clip: b } = span;
   const spec = b.transition!;
-  const p = easeInOut(clamp((t - span.from) / (span.to - span.from), 0, 1));
+  const raw = clamp((t - span.from) / (span.to - span.from), 0, 1);
+  const p = spec.ease === 'linear' ? raw : spec.ease === 'in' ? raw * raw * raw : spec.ease === 'out' ? 1 - (1 - raw) ** 3 : easeInOut(raw);
   const fill = spec.fill ?? 'prev';
   const dir = (spec.dir ?? transitionDefaultDir(spec.type)) as Dir;
   const [vx, vy] = DIR_VEC[dir] ?? DIR_VEC.left;
@@ -459,9 +460,9 @@ function drawTransition(
   const B = (mods: Partial<Mods>) => drawClip(ctx, b, t, W, H, provider, mods, boxes);
   /** the outgoing side: the previous clip, or a plain colour / blurred copy chosen in the inspector */
   const A = (mods: Partial<Mods>) => {
-    if (fill === 'black' || fill === 'white') {
+    if (fill === 'black' || fill === 'white' || fill === 'color') {
       ctx.save();
-      ctx.fillStyle = fill === 'black' ? '#000' : '#fff';
+      ctx.fillStyle = fill === 'color' ? spec.color ?? '#000' : fill === 'black' ? '#000' : '#fff';
       ctx.fillRect(0, 0, W, H);
       ctx.restore();
     } else if (fill === 'blur') {
@@ -488,7 +489,7 @@ function drawTransition(
       if (p < 0.5) A({}); else B({});
       ctx.save();
       ctx.globalAlpha = 1 - Math.abs(p - 0.5) * 2;
-      ctx.fillStyle = spec.type === 'dip-black' ? '#000' : '#fff';
+      ctx.fillStyle = spec.color ?? (spec.type === 'dip-black' ? '#000' : '#fff');
       ctx.fillRect(0, 0, W, H);
       ctx.restore();
       break;
