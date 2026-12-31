@@ -1,4 +1,5 @@
 import { boardLayout } from './board';
+import { fillPicture } from './fills';
 import { mediaUrl } from '../lib/util';
 import { personMask } from '../lib/segment';
 import { AnimProp, Clip, FilterSettings, Project, TextStyle, Track } from '../model/types';
@@ -216,7 +217,7 @@ function drawClip(
   const lt = t - clip.start;
   const m = combine(clipMods(clip, Math.min(lt, clip.duration)), extra);
   if (m.alpha <= 0.001) return;
-  const d = clip.compound ? compoundPicture(clip, t, W, H, provider) : clip.text || clip.board || clip.sticker?.kind === 'emoji' ? null : provider.visual(clip, t);
+  const d = clip.compound ? compoundPicture(clip, t, W, H, provider) : clip.fill ? fillPicture(clip.fill, W, H) : clip.text || clip.board || clip.sticker?.kind === 'emoji' ? null : provider.visual(clip, t);
   if (!clip.text && !clip.board && !clip.sticker && !d) return;
   if (clip.sticker && clip.sticker.kind !== 'emoji' && !d) return;
 

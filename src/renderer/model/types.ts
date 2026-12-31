@@ -189,6 +189,8 @@ export interface Clip {
   compound?: { ref: string };
   /** empty space on the magnetic main track (Final Cut's gap clip): nothing is shown or heard */
   gap?: boolean;
+  /** full-screen background drawn by the app, see render/fills.ts: 'none' (empty screen), a colour, a blend or a pattern */
+  fill?: string;
   sticker?: StickerData;
   board?: BoardData;
   effect?: EffectSpec;

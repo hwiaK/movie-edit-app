@@ -14,12 +14,14 @@ import { closeGaps, findClip, maxDuration, mediaOf, prevAdjacent, resolveOverlap
 import { copyAttributes, openPasteAttributes } from '../lib/attributes';
 import { propValue, transitionDefaultDir } from '../render/compositor';
 import {
-  SPEED_CURVES, VOICE_PRESETS, setClipSpeed, setSpeedCurve, setStabilize, setLut, speakTextClips, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
+  SPEED_CURVES, VOICE_PRESETS, setClipSpeed, setSpeedCurve, setStabilize, setLut, speakTextClips, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, pickFill, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
 } from '../lib/actions';
 import { mediaUrl } from '../lib/util';
 import { Icon } from './icons';
 import { FontPicker } from './FontPicker';
 import { BoardDataEditor } from './BoardPanel';
+import { EMPTY, fillName } from '../render/fills';
+import { FillPicker } from './BackgroundPanel';
 import { BOARD_ACCENTS, BOARD_THEMES } from '../render/board';
 import { photoDuration, setPhotoDuration } from '../lib/prefs';
 
@@ -865,6 +867,7 @@ function ProjectSection({ project }: { project: Project }) {
         </select>
       </label>
       <h4>배경</h4>
+      <p className="hint">영상 전체의 빈 곳(화면 비율이 안 맞는 가장자리, 빈 화면)에 깔려요. 한 장면만 넣으려면 왼쪽 "배경" 탭을 쓰세요.</p>
       <div className="bg-row">
         <button className={project.background === 'blur' ? 'on' : ''} onClick={() => S().update((p) => { p.background = 'blur'; })}>흐린 배경</button>
         {['#000000', '#ffffff', '#1e1b2e', '#ff6b6b', '#ffd43b', '#4dabf7', '#69db7c'].map((c) => (
@@ -895,7 +898,7 @@ function ProjectSection({ project }: { project: Project }) {
           <li><b>넣기</b> (왼쪽 미디어 선택 후) <kbd>E</kbd> 뒤에 붙이기 · <kbd>W</kbd> 끼워넣기 · <kbd>Q</kbd> 위에 겹치기 · <kbd>D</kbd> 덮어쓰기</li>
           <li><b>클립</b> <kbd>V</kbd> 끄기/켜기 · <kbd>Delete</kbd> 삭제 · <kbd>⇧Delete</kbd> 빈자리 남기고 삭제 · <kbd>,</kbd><kbd>.</kbd> 1프레임 밀기 (메인은 앞뒤 클립이 맞춰져요)</li>
           <li><b>편집</b> <kbd>⌘Z</kbd> · <kbd>⇧⌘Z</kbd> · <kbd>⌘X</kbd><kbd>⌘C</kbd><kbd>⌘V</kbd> · <kbd>⌘D</kbd> 복제</li>
-          <li><b>기타</b> <kbd>⌘T</kbd> 디졸브 · <kbd>⌃T</kbd> 제목 · <kbd>⌃⇧T</kbd> 하단 자막 · <kbd>⌥F</kbd> 정지 화면 · <kbd>⌃=</kbd><kbd>⌃-</kbd> 볼륨</li>
+          <li><b>기타</b> <kbd>⌘T</kbd> 디졸브 · <kbd>⌃T</kbd> 제목 · <kbd>⌃⇧T</kbd> 하단 자막 · <kbd>⌥F</kbd> 정지 화면 · <kbd>⌥W</kbd> 빈 화면 · <kbd>⌃=</kbd><kbd>⌃-</kbd> 볼륨</li>
           <li><b>보기</b> <kbd>⌘=</kbd><kbd>⌘-</kbd> 확대/축소 · <kbd>⇧Z</kbd> 전체 · <kbd>N</kbd> 스냅 · <kbd>S</kbd> 훑어보기 · <kbd>⇧⌘F</kbd> 전체 화면</li>
           <li><b>파일</b> <kbd>⌘I</kbd> 가져오기 · <kbd>⌘E</kbd> 내보내기 · <kbd>⌘S</kbd> 저장</li>
         </ul>
@@ -904,7 +907,7 @@ function ProjectSection({ project }: { project: Project }) {
   );
 }
 
-type Tab = 'basic' | 'board' | 'boardStyle' | 'text' | 'audio' | 'speed' | 'anim' | 'filter' | 'transition' | 'effect';
+type Tab = 'fill' | 'basic' | 'board' | 'boardStyle' | 'text' | 'audio' | 'speed' | 'anim' | 'filter' | 'transition' | 'effect';
 
 /** clip length, typed in seconds */
 function DurationBox({ clip, project }: { clip: Clip; project: Project }) {
@@ -931,6 +934,8 @@ export function Inspector() {
   // a newly selected info board opens on its content
   const isBoard = !!findClip(project, selectedId)?.clip.board;
   useEffect(() => { if (isBoard) setTab('board'); }, [selectedId, isBoard]);
+  const isFill = !!findClip(project, selectedId)?.clip.fill;
+  useEffect(() => { if (isFill) setTab('fill'); }, [selectedId, isFill]);
   const attrSource = useStore((s) => s.attrSource);
   const f = findClip(project, selectedId);
   if (!f) return <div className="inspector"><ProjectSection project={project} /></div>;
@@ -938,7 +943,8 @@ export function Inspector() {
     return (
       <div className="inspector">
         <div className="insp-head"><h3>빈 공간</h3><DurationBox clip={f.clip} project={project} /></div>
-        <p className="hint">위치 도구(P)로 만든 빈자리예요. 지우면(⌫) 뒤 클립이 당겨져요.</p>
+        <p className="hint">위치 도구(P)로 만든 빈자리예요. 지우면(⌫) 뒤 클립이 당겨져요. 아래에서 색이나 무늬를 고르면 그 배경으로 채워져요.</p>
+        <div className="insp-body"><section><FillPicker /></section></div>
       </div>
     );
   }
@@ -949,15 +955,16 @@ export function Inspector() {
   else if (f.track.kind === 'audio') tabs.push({ id: 'audio', name: '오디오' }, { id: 'speed', name: '속도' });
   else {
     if (c.board) tabs.push({ id: 'board', name: '내용' }, { id: 'boardStyle', name: '디자인' });
+    if (c.fill) tabs.push({ id: 'fill', name: '배경' });
     if (c.text) tabs.push({ id: 'text', name: '텍스트' });
-    tabs.push({ id: 'basic', name: '화면' });
+    if (c.fill !== EMPTY) tabs.push({ id: 'basic', name: '화면' });
     if (c.compound || (m && m.kind === 'video')) tabs.push({ id: 'audio', name: '오디오' }, { id: 'speed', name: '속도' });
-    tabs.push({ id: 'anim', name: '애니메이션' });
-    if (c.mediaId || c.compound || c.sticker?.kind === 'image' || c.sticker?.kind === 'svg') tabs.push({ id: 'filter', name: '필터·조정' });
-    if (c.mediaId || c.compound) tabs.push({ id: 'transition', name: '전환' });
+    if (c.fill !== EMPTY) tabs.push({ id: 'anim', name: '애니메이션' });
+    if (c.mediaId || c.compound || (c.fill && c.fill !== EMPTY) || c.sticker?.kind === 'image' || c.sticker?.kind === 'svg') tabs.push({ id: 'filter', name: '필터·조정' });
+    if (c.mediaId || c.compound || c.fill) tabs.push({ id: 'transition', name: '전환' });
   }
   const active = tabs.find((t) => t.id === tab) ? tab : tabs[0].id;
-  const title = c.board ? '표·자료' : c.text ? '텍스트' : c.sticker ? '스티커' : c.effect ? '효과' : c.compound ? project.compounds?.[c.compound.ref]?.name ?? '묶음' : m?.name ?? '클립';
+  const title = c.fill ? fillName(c.fill) : c.board ? '표·자료' : c.text ? '텍스트' : c.sticker ? '스티커' : c.effect ? '효과' : c.compound ? project.compounds?.[c.compound.ref]?.name ?? '묶음' : m?.name ?? '클립';
   return (
     <div className="inspector">
       <div className="insp-head">
@@ -974,6 +981,7 @@ export function Inspector() {
         ))}
       </div>
       <div className="insp-body">
+        {active === 'fill' && <section><p className="hint">{c.fill === EMPTY ? '아무것도 없는 화면이에요. 색이나 무늬를 고르면 그 배경으로 바뀌어요.' : '다른 색이나 무늬를 누르면 바로 바뀌어요.'}</p>{c.fill !== EMPTY && <button className="wide-btn" onClick={() => pickFill(EMPTY)}>빈 화면으로 비우기</button>}<FillPicker /></section>}
         {active === 'basic' && <TransformSection clip={c} project={project} time={time} />}
         {active === 'text' && <TextSection clip={c} />}
         {active === 'board' && <BoardDataEditor clip={c} />}

@@ -235,13 +235,13 @@ export function moveAudioClips(p: Project, ids: string[], fromId: string, target
   cleanupTracks(p);
 }
 
-/** can this clip go on that track? Visual clips can share any layer; the main track takes only videos and photos. */
+/** can this clip go on that track? Visual clips can share any layer; the main track takes only videos, photos and backgrounds. */
 export function trackAccepts(p: Project, track: Track, clip: Clip, fromKind: TrackKind): boolean {
   if (track.locked) return false;
   if (clip.gap) return false;
   if ((track.kind === 'audio') !== (fromKind === 'audio')) return false;
   const main = p.tracks.find((t) => t.kind === 'video');
-  if (track === main) return !!clip.compound || (!!clip.mediaId && mediaOf(p, clip)?.kind !== 'audio');
+  if (track === main) return !!clip.compound || !!clip.fill || (!!clip.mediaId && mediaOf(p, clip)?.kind !== 'audio');
   return true;
 }
 
@@ -472,7 +472,7 @@ export function followMain(before: Project, p: Project, skip: Set<string> = new 
   if (!ob || !nb || !ob.clips.length) return;
   const sig = (cs: Clip[]) => cs.map((c) => `${c.id}:${c.start.toFixed(5)}:${c.duration.toFixed(5)}:${c.in.toFixed(5)}:${c.speed}`).join('|');
   if (sig(ob.clips) === sig(nb.clips)) return;
-  const key = (c: Clip) => (c.compound ? 'c:' + c.compound.ref : c.mediaId ? 'm:' + c.mediaId : 'x:' + c.id);
+  const key = (c: Clip) => (c.compound ? 'c:' + c.compound.ref : c.mediaId ? 'm:' + c.mediaId : c.fill ? 'f:' + c.fill : 'x:' + c.id);
   const oldEnd = Math.max(...ob.clips.map((c) => c.start + c.duration));
   const newEnd = nb.clips.length ? Math.max(...nb.clips.map((c) => c.start + c.duration)) : 0;
   const E = 1e-6;

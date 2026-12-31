@@ -13,6 +13,7 @@ const P: Record<string, React.ReactNode> = {
   media: <><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M10 9.5v5l4.5-2.5z" fill="currentColor" /></>,
   audio: <><path d="M9 18V6l11-2v12" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="17.5" cy="16" r="2.5" /></>,
   text: <><path d="M5 6V4h14v2" /><path d="M12 4v16" /><path d="M9 20h6" /></>,
+  background: <><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M4 16.5L14.5 5.5M9.5 18.5L20 7.5" /></>,
   board: <><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M3 9.5h18M9 9.5V20" /></>,
   kTable: <><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M3 9.5h18M3 14.8h18M9.5 9.5V20" /></>,
   kList: <><rect x="3.5" y="5" width="4" height="4" rx="1" /><rect x="3.5" y="15" width="4" height="4" rx="1" /><path d="M10.5 7h10M10.5 17h10" /></>,
