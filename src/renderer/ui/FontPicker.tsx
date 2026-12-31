@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FONTS } from '../model/defaults';
 import { BUNDLED_FONTS } from '../model/fontList';
 import { familyOf, localFontFamilies } from '../lib/fonts';
@@ -27,6 +27,8 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (v: s
   const [cat, setCat] = useState('');
   const [local, setLocal] = useState<string[] | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const findCurrent = useRef(false); // set on opening: bring the font in use into view, once
 
   useEffect(() => {
     if (!open) return;
@@ -47,10 +49,32 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (v: s
     return qq ? list.filter((f) => f.name.toLowerCase().includes(qq) || f.value.toLowerCase().includes(qq)) : list;
   }, [group, local, q, cat]);
 
+  const toggle = () => {
+    if (!open) {
+      findCurrent.current = true;
+      // another text may have been selected since: show the group its font is in
+      if (!items.some((f) => f.value === value)) {
+        const bundled = BUNDLED_FONTS.find((f) => f.value === value);
+        if (bundled) setGroup(bundled.group as Group);
+        else if (!FONTS.some((f) => f.value === value)) setGroup('local');
+        setCat('');
+        setQ('');
+      }
+    }
+    setOpen(!open);
+  };
+  useLayoutEffect(() => {
+    if (!open || !findCurrent.current || (group === 'local' && local === null)) return;
+    findCurrent.current = false;
+    const list = listRef.current;
+    const on = list?.querySelector('.font-item.on');
+    if (list && on) list.scrollTop += on.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - on.clientHeight) / 2;
+  }, [open, items]);
+
   const sample = group === 'en' ? 'Hello Movie 123' : group === 'local' ? '가나다 Abc 123' : '가나다라 Abc';
   return (
     <div className="font-picker" ref={ref}>
-      <button className="font-current" style={{ fontFamily: value }} onClick={() => setOpen(!open)}>
+      <button className="font-current" style={{ fontFamily: value }} onClick={toggle}>
         <span>{fontLabel(value)}</span><span className="caret">▾</span>
       </button>
       {open && (
@@ -60,13 +84,13 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (v: s
           </div>
           {group === 'ko' && <div className="group-chips">{CATS.map((c) => <button key={c.id} className={c.id === cat ? 'on' : ''} onClick={() => setCat(c.id)}>{c.name}</button>)}</div>}
           <input className="font-search" placeholder="글꼴 찾기" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
-          <div className="font-list">
+          <div className="font-list" ref={listRef}>
             {group === 'local' && local === null && <p className="muted">내 컴퓨터 글꼴을 불러오는 중…</p>}
             {group === 'local' && local !== null && local.length === 0 && (
               <p className="muted">컴퓨터 글꼴을 읽지 못했어요. <button className="link" onClick={() => { setLocal(null); loadLocal(); }}>다시 시도</button></p>
             )}
             {items.map((f) => (
-              <button key={f.value} className={`font-item ${f.value === value ? 'on' : ''}`} onClick={() => { onChange(f.value); setOpen(false); }}>
+              <button key={f.value} className={`font-item ${f.value === value ? 'on' : ''}`} onClick={() => onChange(f.value)}>
                 <span className="font-sample" style={{ fontFamily: f.value }}>{sample}</span>
                 <span className="font-name">{f.name}</span>
               </button>
