@@ -1,7 +1,7 @@
 import { detectBeats } from './beats';
 import { Curves, matchSounds, readCurves } from './soundSync';
 import { listVoices, speak } from './tts';
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, screen, shell } from 'electron';
 import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -91,6 +91,17 @@ async function serveFile(request: Request): Promise<Response> {
 
 let win: BrowserWindow | null = null;
 
+/** an Edit-menu command for the text field that is being typed in */
+function editText(cmd: string) {
+  const w = win?.webContents;
+  if (cmd === 'undo') w?.undo();
+  else if (cmd === 'redo') w?.redo();
+  else if (cmd === 'cut') w?.cut();
+  else if (cmd === 'copy') w?.copy();
+  else if (cmd === 'paste') w?.paste();
+  else if (cmd === 'selectAll') w?.selectAll();
+}
+
 /**
  * Our own menu: the default Electron menu grabs keys like Cmd+Z / Cmd+= / Cmd+R before the editor sees them.
  * Edit commands are forwarded to the page, which applies them to a text field or to the timeline.
@@ -174,6 +185,15 @@ function createWindow() {
     },
   });
   win.setMenuBarVisibility(false);
+  // right click in a text field: the usual cut, copy and paste
+  win.webContents.on('context-menu', (_e, p) => {
+    if (!p.isEditable) return;
+    const item = (label: string, cmd: string, enabled: boolean) => ({ label, enabled, click: () => editText(cmd) });
+    Menu.buildFromTemplate([
+      item('잘라내기', 'cut', p.editFlags.canCut), item('복사', 'copy', p.editFlags.canCopy),
+      item('붙여넣기', 'paste', p.editFlags.canPaste), { type: 'separator' }, item('모두 선택', 'selectAll', p.editFlags.canSelectAll),
+    ]).popup({ window: win! });
+  });
   let saveTimer: NodeJS.Timeout | null = null;
   const later = () => { if (saveTimer) clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { b.save(); } catch { /* ignore */ } }, 500); };
   // macOS sometimes gives the window a huge size when its edge is pressed (seen on a user's Mac:
@@ -698,6 +718,8 @@ function registerIpc() {
   ipcMain.handle('ai:models', (_e, provider: string) => aiModels(provider));
   ipcMain.handle('ai:ask', (_e, provider: string, prompt: string, model?: string) => aiAsk(provider, prompt, model));
   ipcMain.handle('ai:setGeminiKey', (_e, key: string | null) => aiSetGeminiKey(key));
+  ipcMain.handle('edit:text', (_e, cmd: string) => editText(cmd));
+  ipcMain.handle('edit:clipboard', () => clipboard.readText());
   ipcMain.handle('ai:open', (_e, page: string) => aiOpen(page));
   ipcMain.handle('ai:chatgptSignIn', () => chatgptSignIn());
   ipcMain.handle('ai:chatgptCancel', () => cancelSignIn());

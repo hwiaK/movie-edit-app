@@ -92,6 +92,8 @@ const api = {
   levels: (file: string): Promise<Float32Array> => ipcRenderer.invoke('media:levels', file),
   hiss: (file: string): Promise<Uint8Array> => ipcRenderer.invoke('media:hiss', file),
   beats: (file: string): Promise<{ bpm: number; beats: number[] }> => ipcRenderer.invoke('media:beats', file),
+  editText: (cmd: string) => ipcRenderer.invoke('edit:text', cmd),
+  clipboardText: (): Promise<string> => ipcRenderer.invoke('edit:clipboard'),
   onMenuCommand: (cb: (cmd: string) => void) => {
     const fn = (_: unknown, cmd: string) => cb(cmd);
     ipcRenderer.on('menu:command', fn);

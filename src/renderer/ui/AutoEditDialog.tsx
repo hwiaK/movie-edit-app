@@ -375,7 +375,7 @@ function PasteWay({ list, kind, done, setDone, take, report, setMsg }: {
     report(got.used);
   };
   const paste = async () => {
-    const t = await navigator.clipboard.readText().catch(() => '');
+    const t = await window.moa.clipboardText();
     if (!t.trim()) return setMsg({ ok: false, text: '복사해 둔 답이 없어요. 아래 칸에 직접 붙여넣어도 돼요.' });
     read(t);
   };
@@ -418,6 +418,7 @@ function KeyWay({ asking, ask }: AskProps) {
         {mine.hasKey ? <AskButton asking={asking} onClick={() => ask(who)}>{who === 'claude' ? 'Claude' : 'Gemini'}에게 맡기기</AskButton> : (
           <>
             <input type="password" placeholder="키 붙여넣기" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
+            <button onClick={async () => setText((await window.moa.clipboardText()).trim())}><Icon name="paste" size={14} /> 붙여넣기</button>
             <button className="primary" disabled={text.trim().length < 10} onClick={() => put(text)}>저장</button>
           </>
         )}
