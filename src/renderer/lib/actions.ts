@@ -144,12 +144,12 @@ export function addText(presetId = 'plain', content = '텍스트를 입력하세
 }
 
 /** puts a ready-made look on texts: the given ones, or the selected ones. False when there was no text to change */
-export function applyTextPreset(presetId: string, ids?: string[]) {
+export function applyTextPreset(presetId: string, ids?: string[], keepSize = false) {
   const preset = TEXT_PRESETS.find((x) => x.id === presetId), p = S().project;
   if (!preset || !p) return false;
   const list = (ids ?? selectedIds()).filter((id) => findClip(p, id)?.clip.text);
   if (!list.length || blocked(list)) return false;
-  S().update((q) => { for (const id of list) { const c = findClip(q, id)?.clip; if (c?.text) c.text = presetText(c.text, preset); } });
+  S().update((q) => { for (const id of list) { const c = findClip(q, id)?.clip; if (c?.text) c.text = presetText(c.text, preset, keepSize); } });
   return true;
 }
 /** every caption gets the ready-made look (size and place stay) */
@@ -157,7 +157,7 @@ export function applyTextPresetToCaptions(presetId: string) {
   const p = S().project;
   const ids = p ? p.tracks.flatMap((t) => t.clips).filter((c) => c.text?.isCaption).map((c) => c.id) : [];
   if (!ids.length) return S().showToast('자막이 없어요. 먼저 자막을 만들어 주세요');
-  if (applyTextPreset(presetId, ids)) S().showToast(`자막 ${ids.length}개에 모양을 입혔어요`);
+  if (applyTextPreset(presetId, ids, true)) S().showToast(`자막 ${ids.length}개에 모양을 입혔어요`);
 }
 
 export function addBoard(data: BoardData) {

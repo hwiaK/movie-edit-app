@@ -141,10 +141,18 @@ export function restyled(text: TextStyle, style: Partial<TextStyle>): TextStyle 
   for (const k of EXTRAS) delete base[k];
   return { ...base, ...structuredClone(style), content: text.content, isCaption: text.isCaption };
 }
-/** the ready-made look on an existing text: also resets outline, spacing and box, but keeps size and alignment */
-export function presetText(text: TextStyle, p: TextPreset): TextStyle {
-  if (p.group === '기본') return restyled(text, p.style);
-  return restyled({ ...text, italic: false, color: '#ffffff', strokeWidth: 0, bgOpacity: 0, letterSpacing: 0, lineHeight: 1.25 }, p.style);
+/** what a look leaves unsaid; the same values as a new text, so a picked look matches its picture in the list */
+export const PLAIN: Omit<TextStyle, 'content' | 'size' | 'align'> = {
+  font: 'Pretendard, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif', bold: true, italic: false, color: '#ffffff',
+  strokeColor: '#000000', strokeWidth: 0, bgColor: '#000000', bgOpacity: 0, shadow: true, lineHeight: 1.25, letterSpacing: 0,
+};
+/**
+ * the ready-made look on an existing text: nothing of the old look stays (box, colour, font, outline…), alignment does.
+ * Basic looks also bring their own letter size, unless `keepSize`; the other groups always keep the text's size.
+ */
+export function presetText(text: TextStyle, p: TextPreset, keepSize = false): TextStyle {
+  const size = keepSize || p.group !== '기본' ? text.size : p.style.size ?? (text.isCaption ? 52 : 72);
+  return restyled(text, { ...PLAIN, ...p.style, size });
 }
 
 /** short words in variety-show looks, added as texts so the words can be changed */

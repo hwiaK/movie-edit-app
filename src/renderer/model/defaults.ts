@@ -1,25 +1,16 @@
 import { Clip, FilterSettings, Project, TextStyle, Track, TrackKind } from './types';
 import { uid } from '../lib/util';
+import { PLAIN } from './textLooks';
 
 export const defaultFilter = (): FilterSettings => ({
   preset: null, intensity: 1, brightness: 0, contrast: 0, saturation: 0, temperature: 0, hue: 0, blur: 0, vignette: 0,
 });
 
 export const defaultText = (content = '텍스트를 입력하세요'): TextStyle => ({
+  ...PLAIN,
   content,
-  font: 'Pretendard, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif',
   size: 72,
-  bold: true,
-  italic: false,
-  color: '#ffffff',
-  strokeColor: '#000000',
-  strokeWidth: 0,
-  bgColor: '#000000',
-  bgOpacity: 0,
-  shadow: true,
   align: 'center',
-  lineHeight: 1.25,
-  letterSpacing: 0,
 });
 
 export function makeClip(partial: Partial<Clip> = {}): Clip {
