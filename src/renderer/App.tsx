@@ -19,7 +19,7 @@ function onMenuCommand(cmd: string) {
     return;
   }
   const s = useStore.getState();
-  if (s.screen !== 'editor' || dialogOpen()) return;
+  if (s.screen !== 'editor' || s.viewerFull || dialogOpen()) return;
   if (cmd === 'undo') s.undo();
   else if (cmd === 'redo') s.redo();
   else if (cmd === 'copy') copySelected();

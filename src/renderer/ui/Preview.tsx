@@ -66,6 +66,21 @@ function fitView(r: DOMRect, aspect: number, v: PvView) {
   return { z: v.z, x: keep(v.x, w * v.z, r.width), y: keep(v.y, h * v.z, r.height) };
 }
 
+/** the position line of the full screen view: click or drag to move through the video */
+function SeekBar({ time, dur }: { time: number; dur: number }) {
+  const start = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const r = e.currentTarget.getBoundingClientRect();
+    const go = (ev: { clientX: number }) => useStore.getState().setTime(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * dur);
+    const up = () => { window.removeEventListener('pointermove', go); window.removeEventListener('pointerup', up); };
+    go(e);
+    window.addEventListener('pointermove', go);
+    window.addEventListener('pointerup', up);
+  };
+  return <div className="pv-seek" onPointerDown={start}><i style={{ width: `${dur > 0 ? Math.min(100, (time / dur) * 100) : 0}%` }} /></div>;
+}
+
 // playback clock shared with the rest of the app
 const clock = { base: 0, t0: 0, lastSet: -1 };
 
@@ -77,7 +92,7 @@ export function Preview() {
   const [view, setView] = useState<PvView>(FIT);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const full = useStore((s) => s.viewerFull);
-  const handTool = useStore((s) => s.tool === 'hand');
+  const handTool = useStore((s) => s.tool === 'hand') && !full;
   /** centre guide lines while moving something (like Final Cut / CapCut) */
   const [guide, setGuide] = useState<{ v: boolean; h: boolean } | null>(null);
   /** grid lines over the picture, kept on this computer */
@@ -96,8 +111,9 @@ export function Preview() {
     const fit = () => {
       const r = el.getBoundingClientRect();
       const aspect = project.width / project.height;
-      let w = r.width - 24, h = w / aspect;
-      if (h > r.height - 24) { h = r.height - 24; w = h * aspect; }
+      const edge = full ? 0 : 24; // full screen: up to the edges
+      let w = r.width - edge, h = w / aspect;
+      if (h > r.height - edge) { h = r.height - edge; w = h * aspect; }
       w = Math.max(10, Math.floor(w)); h = Math.max(10, Math.floor(h));
       // the full screen view always shows the whole picture
       const v = full ? FIT : fitView(r, aspect, view);
@@ -119,6 +135,43 @@ export function Preview() {
     fit();
     return () => ro.disconnect();
   }, [project.width, project.height, view, full]);
+
+  // ---------- full screen ----------
+  // the whole page goes full screen (not only this part), so messages at the top still show
+  useEffect(() => {
+    if (!full) return;
+    const s = useStore.getState();
+    if (!s.playing && s.skim !== null) s.setTime(s.skim); // the moment being looked at
+    // refused: the view still fills the window
+    document.documentElement.requestFullscreen().catch(() => {});
+    return () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
+  }, [full]);
+  useEffect(() => {
+    const on = () => {
+      const s = useStore.getState();
+      if (!document.fullscreenElement) s.setViewerFull(false); // Esc, or the system took it back
+      else if (!s.viewerFull) document.exitFullscreen().catch(() => {}); // closed again while it was still opening
+    };
+    document.addEventListener('fullscreenchange', on);
+    return () => { document.removeEventListener('fullscreenchange', on); useStore.getState().setViewerFull(false); };
+  }, []);
+  /** the buttons and the mouse pointer go away when the mouse rests */
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    setIdle(false);
+    if (!full) return;
+    let timer = 0;
+    const wake = (e?: PointerEvent) => {
+      if (e?.type === 'pointermove' && !e.movementX && !e.movementY) return; // the page moved, not the mouse
+      setIdle(false);
+      clearTimeout(timer);
+      timer = window.setTimeout(() => { if (!document.querySelector('.viewer-full .transport:hover')) setIdle(true); }, 2500);
+    };
+    wake();
+    window.addEventListener('pointermove', wake);
+    window.addEventListener('pointerdown', wake);
+    return () => { clearTimeout(timer); window.removeEventListener('pointermove', wake); window.removeEventListener('pointerdown', wake); };
+  }, [full]);
 
   // ---------- zoom and pan of the picture (only how it is shown, the video itself does not change) ----------
   const changeView = (f: (v: PvView) => PvView) => setView((v) => fitView(wrapRef.current!.getBoundingClientRect(), project.width / project.height, f(v)));
@@ -324,6 +377,7 @@ export function Preview() {
   };
 
   const onCanvasDown = (e: React.PointerEvent) => {
+    if (full) return; // only for watching: a click plays or stops
     const p = toCanvas(e);
     const id = hitTest(p.x, p.y);
     useStore.getState().select(id);
@@ -337,12 +391,12 @@ export function Preview() {
   const setTime = useStore((s) => s.setTime);
 
   return (
-    <div className={`preview ${full ? 'viewer-full' : ''}`}>
-      <div className={`preview-stage ${handTool ? 'hand' : ''}`} ref={wrapRef} onPointerDownCapture={startPan}>
+    <div className={`preview ${full ? 'viewer-full' : ''} ${full && idle ? 'idle' : ''}`}>
+      <div className={`preview-stage ${handTool ? 'hand' : ''}`} ref={wrapRef} onPointerDownCapture={startPan} onClick={full ? () => setPlaying(!playing) : undefined}>
         <TrimView />
         <div className="preview-canvas-wrap" style={{ width: css.w, height: css.h, transform: pan.x || pan.y ? `translate(${pan.x}px, ${pan.y}px)` : undefined }}>
-          <canvas ref={canvasRef} style={{ width: css.w, height: css.h }} onPointerDown={onCanvasDown} onDoubleClick={() => document.getElementById('text-content-input')?.focus()} />
-          {grid && (
+          <canvas ref={canvasRef} style={{ width: css.w, height: css.h }} onPointerDown={onCanvasDown} onDoubleClick={() => { if (!full) document.getElementById('text-content-input')?.focus(); }} />
+          {grid && !full && (
             <div className="pv-grid" aria-hidden>
               {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => <i key={'v' + i} className={`gv ${i === 5 ? 'mid' : ''}`} style={{ left: `${i * 10}%` }} />)}
               {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => <i key={'h' + i} className={`gh ${i === 5 ? 'mid' : ''}`} style={{ top: `${i * 10}%` }} />)}
@@ -358,7 +412,7 @@ export function Preview() {
               <i className={`gh ${guide.h ? 'on' : ''}`} style={{ top: '50%' }} />
             </div>
           )}
-          {box && selectedId && (
+          {box && selectedId && !full && (
             <div
               className="sel-box"
               style={{
@@ -391,6 +445,7 @@ export function Preview() {
         )}
       </div>
       <div className="transport">
+        {full && <SeekBar time={time} dur={dur} />}
         <span className={`tc ${skim !== null ? 'skimming' : ''}`}>{fmtTime(skim ?? time, project.fps, true)} <em>/ {fmtTime(dur, project.fps, true)}</em></span>
         <div className="transport-mid">
           <button className="icon-btn" title="이전 프레임 (←)" onClick={() => setTime(Math.max(0, time - 1 / project.fps))}><Icon name="prevFrame" /></button>
@@ -398,7 +453,7 @@ export function Preview() {
           <button className="icon-btn" title="다음 프레임 (→)" onClick={() => setTime(time + 1 / project.fps)}><Icon name="nextFrame" /></button>
         </div>
         <span className="tc-right">
-          <button className={`icon-btn grid-btn ${grid ? 'on' : ''}`} title="눈금 보기 (격자·가운데선)" onClick={toggleGrid}>#</button>
+          {!full && <><button className={`icon-btn grid-btn ${grid ? 'on' : ''}`} title="눈금 보기 (격자·가운데선)" onClick={toggleGrid}>#</button>
           <label className="ratio-pick" title="화면 비율 (언제든 바꿀 수 있어요)">
             <Icon name="ratio" size={15} />
             <select
@@ -411,7 +466,8 @@ export function Preview() {
               {ASPECTS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
               {!ASPECTS.some((a) => Math.abs(a.w / a.h - project.width / project.height) < 0.01) && <option value="custom">{project.width}×{project.height}</option>}
             </select>
-          </label>
+          </label></>}
+          <button className="icon-btn full-btn" title={full ? '전체화면 끝내기 (Esc)' : '전체화면으로 보기 (⇧⌘F)'} onClick={(e) => { e.currentTarget.blur(); useStore.getState().setViewerFull(!full); }}><Icon name={full ? 'fullscreenExit' : 'fullscreen'} size={16} /></button>
         </span>
       </div>
     </div>

@@ -26,6 +26,9 @@ import { ContextMenu } from './ContextMenu';
 import { previewZoomKey } from './Preview';
 import { dialogOpen, isTextEditing } from '../lib/keys';
 
+/** keys that still work in the full screen view */
+const WATCH_KEYS = ['Space', 'KeyJ', 'KeyK', 'KeyL', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Escape'];
+
 export function Editor() {
   const project = useStore((s) => s.project!);
   const dirty = useStore((s) => s.dirty);
@@ -64,6 +67,9 @@ export function Editor() {
       const stop = () => e.preventDefault();
       const plain = !cmd && !ctrl && !opt;
 
+      // full screen is for watching: keys that change the hidden timeline do nothing
+      if (s.viewerFull && !(cmd && shift && code === 'KeyF') && !(plain && WATCH_KEYS.includes(code))) { if (cmd) stop(); return; }
+
       // --- with Command ---
       if (cmd && !opt) {
         if (code === 'KeyG' && shift) { stop(); breakApart(); }
@@ -76,7 +82,7 @@ export function Editor() {
         else if (code === 'KeyE') { stop(); s.setExportOpen(true); }
         else if (code === 'KeyI') { stop(); importMedia(); }
         else if (code === 'KeyT') { stop(); applyTransition('fade', 0.5); }
-        else if (code === 'KeyF' && shift) { stop(); s.setViewerFull(!s.viewerFull); }
+        else if (code === 'KeyF' && shift) { stop(); if (!e.repeat) s.setViewerFull(!s.viewerFull); }
         else if (code === 'KeyA' && shift) { stop(); s.select(null); s.setMediaSel([]); }
         else if (code === 'Equal') { stop(); if (!previewZoomKey.current('in')) s.setZoom(s.zoom * 1.4); }
         else if (code === 'Minus') { stop(); if (!previewZoomKey.current('out')) s.setZoom(s.zoom / 1.4); }

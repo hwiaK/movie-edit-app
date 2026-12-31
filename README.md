@@ -41,6 +41,7 @@ Actions 탭에서 "Run workflow"를 누르거나 `v0.1.0` 같은 태그를 올�
 node scripts/smoke-test.mjs /path/to/media /tmp/out
 node scripts/template-test.mjs /path/to/media /tmp/out
 node scripts/looks-test.mjs         # 글자 모양·스티커·효과·글꼴, 내보낸 화면 = 미리보기
+node scripts/fullscreen-test.mjs    # 미리보기 전체화면
 ```
 (리눅스 서버에서는 `xvfb-run -a` 를 앞에 붙이세요.)
 
