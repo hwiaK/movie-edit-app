@@ -97,6 +97,58 @@ export function EffectTile({ type, w = 88, h = 66 }: { type: string; w?: number;
   return <canvas ref={ref} className="look-canvas" style={{ width: '100%', aspectRatio: `${w}/${h}` }} onPointerEnter={start} onPointerLeave={stop} />;
 }
 
+/** the second picture of a transition: a night city, unlike the first scene in colour and shapes */
+let night: HTMLCanvasElement | null = null;
+function nightScene() {
+  if (night) return night;
+  night = document.createElement('canvas');
+  night.width = 320; night.height = 240;
+  const c = night.getContext('2d')!;
+  const g = c.createLinearGradient(0, 0, 0, 240);
+  g.addColorStop(0, '#0d3b3f'); g.addColorStop(1, '#22a08a');
+  c.fillStyle = g; c.fillRect(0, 0, 320, 240);
+  drawShape(c, 'dot', 78, 62, 26, '#e9fff4');
+  for (const [x, y, w] of [[14, 130, 58], [82, 96, 52], [144, 140, 62], [216, 76, 48], [270, 118, 44]]) {
+    c.fillStyle = '#082a30'; c.fillRect(x, y, w, 240 - y);
+    c.fillStyle = '#ffd84d';
+    for (let wy = y + 14; wy < 226; wy += 26) for (let wx = x + 9; wx < x + w - 12; wx += 18) c.fillRect(wx, wy, 9, 12);
+  }
+  return night;
+}
+/** how far along each transition tells most about itself while still (0..1) */
+const TR_STILL: Record<string, number> = { 'dip-black': 0.36, 'dip-white': 0.38, 'cover-left': 0.45, 'zoom-in': 0.55, 'zoom-out': 0.36, circle: 0.42, heart: 0.38, star: 0.4, diamond: 0.42, clock: 0.42, blur: 0.47, spin: 0.4, 'zoom-through': 0.4, glitch: 0.47 };
+const TR_BEFORE = 0.2, TR_LEN = 1, TR_LOOP = 1.8; // first picture, change, then the second picture for a moment
+/** a magnifier with + or −: still, the two zooms look too much like a plain dissolve */
+function zoomSign(c: CanvasRenderingContext2D, W: number, H: number, plus: boolean) {
+  const r = H * 0.15, x = W / 2 - r * 0.3, y = H / 2 - r * 0.3;
+  const sign = () => {
+    c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2);
+    c.moveTo(x + r * 0.71, y + r * 0.71); c.lineTo(x + r * 1.55, y + r * 1.55);
+    c.moveTo(x - r * 0.45, y); c.lineTo(x + r * 0.45, y);
+    if (plus) { c.moveTo(x, y - r * 0.45); c.lineTo(x, y + r * 0.45); }
+    c.stroke();
+  };
+  c.save();
+  c.fillStyle = 'rgba(0,0,0,.45)'; c.beginPath(); c.arc(W / 2, H / 2, r * 2, 0, Math.PI * 2); c.fill();
+  c.lineCap = 'round'; c.strokeStyle = '#fff'; c.lineWidth = r * 0.26; sign();
+  c.restore();
+}
+export function TransitionTile({ type, w = 88, h = 66 }: { type: string; w?: number; h?: number }) {
+  const still = TR_BEFORE + TR_LEN * (TR_STILL[type] ?? 0.5);
+  const { ref, start, stop } = useTileCanvas((ctx, W, H, t) => {
+    const p = makeProject('', W, H);
+    const v = makeTrack('video');
+    v.clips = [
+      makeClip({ duration: TR_BEFORE, mediaId: 'a', fit: 'fill' }),
+      makeClip({ start: TR_BEFORE, duration: 99, mediaId: 'b', fit: 'fill', transition: { type, duration: TR_LEN } }),
+    ];
+    p.tracks = [v];
+    renderFrame(ctx, p, t % TR_LOOP, { visual: (c) => ({ img: c.mediaId === 'a' ? sampleScene() : nightScene(), w: 320, h: 240 }) });
+    if (t === still && (type === 'zoom-in' || type === 'zoom-out')) zoomSign(ctx, W, H, type === 'zoom-in');
+  }, w, h, () => Promise.resolve(), [type], still);
+  return <canvas ref={ref} className="look-canvas" style={{ width: '100%', aspectRatio: `${w}/${h}` }} onPointerEnter={start} onPointerLeave={stop} />;
+}
+
 export function GroupChips({ groups, value, onChange }: { groups: string[]; value: string; onChange: (g: string) => void }) {
   return (
     <div className="group-chips">

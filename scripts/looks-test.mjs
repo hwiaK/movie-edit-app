@@ -62,6 +62,33 @@ const allTiles = async (t) => {
 };
 for (const t of ['text', 'effect']) { const r = await allTiles(t); ok(`${t} tiles drawn`, r.n > 40 && !r.empty.length, `${r.n} ${r.empty.join()}`); }
 
+// ---- transitions: each tile is a picture of its own, still and moving
+await tab('transition');
+await win.locator('.left-body .look-canvas').last().scrollIntoViewIfNeeded();
+await win.waitForTimeout(700);
+const trPics = await S(() => [...document.querySelectorAll('[data-transition]')].map((b) => { const cv = b.querySelector('canvas'); return { id: b.dataset.transition, d: [...cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data] }; }));
+const alike = [];
+trPics.forEach((a, i) => trPics.slice(i + 1).forEach((b) => { let n = 0; for (let k = 0; k < a.d.length; k++) n += Math.abs(a.d[k] - b.d[k]); if (n / a.d.length < 4) alike.push(`${a.id}=${b.id}`); }));
+ok('every transition tile looks different', trPics.length >= 19 && !alike.length, `${trPics.length} ${alike.join()}`);
+await win.locator('.tr-item').first().scrollIntoViewIfNeeded();
+await win.locator('.left-panel').screenshot({ path: path.join(out, 'tiles-transition.png') });
+const stuck = [];
+for (const { id } of trPics) {
+  const cv = win.locator(`[data-transition="${id}"] canvas`);
+  const pic = () => cv.evaluate((c) => c.toDataURL());
+  await win.mouse.move(700, 5);
+  const still = await pic();
+  await cv.hover();
+  await win.waitForTimeout(250);
+  const a = await pic();
+  await win.waitForTimeout(300);
+  const b = await pic();
+  await win.mouse.move(700, 5);
+  await win.waitForTimeout(60);
+  if (a === b || (await pic()) !== still) stuck.push(id);
+}
+ok('transition tiles move under the mouse and rest after', !stuck.length, stuck.join());
+
 // ---- stickers
 await tab('sticker');
 await win.fill('.sticker-search', '강아지');
