@@ -21,6 +21,7 @@ import { openProjectFile, saveProjectFile } from '../lib/projectFile';
 import { checkMissing, missingText, relinkMissing, useMissing } from '../lib/missing';
 import { baseName } from '../lib/util';
 import { ContextMenu } from './ContextMenu';
+import { previewZoomKey } from './Preview';
 import { dialogOpen, isTextEditing } from '../lib/keys';
 
 export function Editor() {
@@ -75,8 +76,8 @@ export function Editor() {
         else if (code === 'KeyT') { stop(); applyTransition('fade', 0.5); }
         else if (code === 'KeyF' && shift) { stop(); s.setViewerFull(!s.viewerFull); }
         else if (code === 'KeyA' && shift) { stop(); s.select(null); s.setMediaSel([]); }
-        else if (code === 'Equal') { stop(); s.setZoom(s.zoom * 1.4); }
-        else if (code === 'Minus') { stop(); s.setZoom(s.zoom / 1.4); }
+        else if (code === 'Equal') { stop(); if (!previewZoomKey.current('in')) s.setZoom(s.zoom * 1.4); }
+        else if (code === 'Minus') { stop(); if (!previewZoomKey.current('out')) s.setZoom(s.zoom / 1.4); }
         return;
       }
       // --- with Control (Mac) ---
@@ -109,7 +110,7 @@ export function Editor() {
       else if (code === 'KeyP') s.setTool('position');
       else if (code === 'KeyS') { s.setSkimOn(!s.skimOn); s.showToast(s.skimOn ? '훑어보기 끔 (S)' : '훑어보기 켬 (S): 마우스를 클립 위로 움직이면 그 장면이 보여요'); }
       else if (code === 'KeyB') s.setTool('blade');
-      else if (code === 'KeyZ' && shift) { stop(); s.requestFit(); }
+      else if (code === 'KeyZ' && shift) { stop(); if (!previewZoomKey.current('fit')) s.requestFit(); }
       else if (code === 'KeyZ') s.setTool('zoom');
       else if (code === 'KeyH') s.setTool('hand');
       else if (code === 'KeyV') toggleDisabled();

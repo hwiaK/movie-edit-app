@@ -938,6 +938,7 @@ function ProjectSection({ project }: { project: Project }) {
         <p className="hint">파이널컷 프로와 같은 키예요. 윈도우에서는 ⌘ 대신 Ctrl, ⌃ 대신 Alt를 써요.</p>
         <ul>
           <li><b>도구</b> <kbd>A</kbd> 선택 · <kbd>T</kbd> 트리밍 · <kbd>P</kbd> 위치 (밀지 않고 놓기) · <kbd>B</kbd> 자르기 · <kbd>Z</kbd> 확대 · <kbd>H</kbd> 손</li>
+          <li><b>미리보기</b> (마우스를 미리보기 위에 두고) <kbd>⌘=</kbd><kbd>⌘-</kbd> 크게/작게 · <kbd>⇧Z</kbd> 맞춤</li>
           <li><b>재생</b> <kbd>Space</kbd> · <kbd>J</kbd><kbd>K</kbd><kbd>L</kbd> (L 여러 번 = 빠르게) · <kbd>/</kbd> 선택 클립 재생</li>
           <li><b>이동</b> <kbd>←</kbd><kbd>→</kbd> 1프레임 (<kbd>⇧</kbd> 10) · <kbd>↑</kbd><kbd>↓</kbd> 이전/다음 편집점 · <kbd>⌥;</kbd><kbd>⌥'</kbd> 이전/다음 키프레임 · <kbd>Home</kbd><kbd>End</kbd></li>
           <li><b>자르기</b> <kbd>⌘B</kbd> 재생 위치 · <kbd>⇧⌘B</kbd> 모든 트랙 · <kbd>⌥[</kbd><kbd>⌥]</kbd> 앞/뒤 잘라내기</li>
