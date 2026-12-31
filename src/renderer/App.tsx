@@ -14,7 +14,8 @@ function onMenuCommand(cmd: string) {
   if (cmd === 'openFile') return void openProjectFile();
   if (cmd === 'saveFile' || cmd === 'saveArchive') return void saveProjectFile(cmd === 'saveArchive');
   if (isTextEditing(document.activeElement)) {
-    document.execCommand(cmd === 'pasteAttributes' ? 'paste' : cmd);
+    // a page may not paste by itself (nor copy when a menu asks): the window does it
+    window.moa.editText(cmd === 'pasteAttributes' ? 'paste' : cmd);
     return;
   }
   const s = useStore.getState();
