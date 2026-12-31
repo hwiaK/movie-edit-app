@@ -46,6 +46,26 @@ export async function captureClip(clipId: string, t: number, withBackground: boo
   return (await c.convertToBlob({ type: 'image/png' })).arrayBuffer();
 }
 
+/** zoom of the preview picture: 1 = fits the area */
+const PV_STEPS = [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 8];
+interface PvView { z: number; x: number; y: number }
+const FIT: PvView = { z: 1, x: 0, y: 0 };
+
+/** keyboard zoom: works on the preview while the mouse is over it, otherwise returns false (the timeline takes it) */
+export const previewZoomKey: { current: (what: 'in' | 'out' | 'fit') => boolean } = { current: () => false };
+
+/** size of the picture when it just fits the area, and the pan kept so that the picture can't get lost */
+function fitView(r: DOMRect, aspect: number, v: PvView) {
+  let w = r.width - 24, h = w / aspect;
+  if (h > r.height - 24) { h = r.height - 24; w = h * aspect; }
+  // some room past the edge, so the corner dots can be reached
+  const keep = (p: number, size: number, area: number) => {
+    const max = v.z > 1 && size > area - 24 ? (size - area) / 2 + 60 : 0;
+    return Math.max(-max, Math.min(max, p));
+  };
+  return { z: v.z, x: keep(v.x, w * v.z, r.width), y: keep(v.y, h * v.z, r.height) };
+}
+
 // playback clock shared with the rest of the app
 const clock = { base: 0, t0: 0, lastSet: -1 };
 
@@ -54,6 +74,10 @@ export function Preview() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState<Box | null>(null);
   const [css, setCss] = useState({ w: 0, h: 0, k: 1 });
+  const [view, setView] = useState<PvView>(FIT);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const full = useStore((s) => s.viewerFull);
+  const handTool = useStore((s) => s.tool === 'hand');
   /** centre guide lines while moving something (like Final Cut / CapCut) */
   const [guide, setGuide] = useState<{ v: boolean; h: boolean } | null>(null);
   /** grid lines over the picture, kept on this computer */
@@ -64,7 +88,7 @@ export function Preview() {
   const playing = useStore((s) => s.playing);
   const boxesRef = useRef(new Map<string, Box>());
   const srcRef = useRef<PreviewSources | null>(null);
-  const drawRef = useRef<() => void>(() => {});
+  const drawRef = useRef<() => void>(() => {}); // draws at once
 
   // fit the canvas into the available area keeping the project's aspect ratio
   useLayoutEffect(() => {
@@ -75,19 +99,76 @@ export function Preview() {
       let w = r.width - 24, h = w / aspect;
       if (h > r.height - 24) { h = r.height - 24; w = h * aspect; }
       w = Math.max(10, Math.floor(w)); h = Math.max(10, Math.floor(h));
+      // the full screen view always shows the whole picture
+      const v = full ? FIT : fitView(r, aspect, view);
+      w = Math.max(10, Math.round(w * v.z)); h = Math.max(10, Math.round(h * v.z));
+      setPan((o) => (o.x === v.x && o.y === v.y ? o : { x: v.x, y: v.y }));
       const dpr = window.devicePixelRatio || 1;
       const cw = Math.min(project.width, Math.round(w * dpr));
       const c = canvasRef.current!;
+      const ch = Math.round(cw / aspect);
+      setCss({ w, h, k: w / cw });
+      if (c.width === cw && c.height === ch) return;
+      // a new size empties the canvas: draw in the same moment, or it blinks while a divider is dragged
       c.width = cw;
-      c.height = Math.round(cw / aspect);
-      setCss({ w, h, k: w / c.width });
+      c.height = ch;
       drawRef.current();
     };
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     fit();
     return () => ro.disconnect();
-  }, [project.width, project.height]);
+  }, [project.width, project.height, view, full]);
+
+  // ---------- zoom and pan of the picture (only how it is shown, the video itself does not change) ----------
+  const changeView = (f: (v: PvView) => PvView) => setView((v) => fitView(wrapRef.current!.getBoundingClientRect(), project.width / project.height, f(v)));
+  /** the point under the mouse stays where it is; without a point the middle does */
+  const zoomTo = (next: (z: number) => number, at?: { clientX: number; clientY: number }) => {
+    const r = wrapRef.current!.getBoundingClientRect();
+    const px = at ? at.clientX - r.left - r.width / 2 : 0, py = at ? at.clientY - r.top - r.height / 2 : 0;
+    changeView((v) => {
+      const z = Math.max(PV_STEPS[0], Math.min(PV_STEPS[PV_STEPS.length - 1], next(v.z)));
+      return { z, x: px - (px - v.x) * (z / v.z), y: py - (py - v.y) * (z / v.z) };
+    });
+  };
+  const zoomStep = (dir: 1 | -1) => zoomTo((z) => (dir > 0 ? PV_STEPS.find((s) => s > z + 0.01) : [...PV_STEPS].reverse().find((s) => s < z - 0.01)) ?? z);
+  const onWheel = (e: WheelEvent) => {
+    if (full) return;
+    const pinch = e.ctrlKey || e.metaKey;
+    if (!pinch && view.z <= 1) return;
+    e.preventDefault();
+    if (pinch) zoomTo((z) => z * Math.exp(-Math.max(-25, Math.min(25, e.deltaY)) * 0.01), e);
+    else changeView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
+  };
+  const wheelRef = useRef(onWheel);
+  wheelRef.current = onWheel;
+  previewZoomKey.current = (what) => {
+    if (full || !wrapRef.current?.matches(':hover')) return false;
+    if (what === 'fit') setView(FIT); else zoomStep(what === 'in' ? 1 : -1);
+    return true;
+  };
+  useEffect(() => {
+    // added by hand: React's own wheel events can't be stopped
+    const el = wrapRef.current!;
+    const on = (e: WheelEvent) => wheelRef.current(e);
+    el.addEventListener('wheel', on, { passive: false });
+    return () => { el.removeEventListener('wheel', on); previewZoomKey.current = () => false; };
+  }, []);
+  /** hand tool or middle button: drag the picture around */
+  const startPan = (e: React.PointerEvent) => {
+    if (full || !(e.button === 1 || (e.button === 0 && handTool)) || (e.target as HTMLElement).closest('.pv-zoom, .trim-view')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    let { clientX: x, clientY: y } = e;
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - x, dy = ev.clientY - y;
+      x = ev.clientX; y = ev.clientY;
+      changeView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
+    };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
 
   useEffect(() => {
     const src = new PreviewSources();
@@ -116,7 +197,7 @@ export function Preview() {
       pending = true;
       requestAnimationFrame(() => { pending = false; draw(); });
     };
-    drawRef.current = request;
+    drawRef.current = draw;
     src.onUpdate = request;
     src.onMediaError = (m) => useStore.getState().showToast(`재생할 수 없는 파일: ${m.name}`);
     const unsub = useStore.subscribe((s, prev) => {
@@ -256,10 +337,10 @@ export function Preview() {
   const setTime = useStore((s) => s.setTime);
 
   return (
-    <div className={`preview ${useStore((s) => s.viewerFull) ? 'viewer-full' : ''}`}>
-      <div className="preview-stage" ref={wrapRef}>
+    <div className={`preview ${full ? 'viewer-full' : ''}`}>
+      <div className={`preview-stage ${handTool ? 'hand' : ''}`} ref={wrapRef} onPointerDownCapture={startPan}>
         <TrimView />
-        <div className="preview-canvas-wrap" style={{ width: css.w, height: css.h }}>
+        <div className="preview-canvas-wrap" style={{ width: css.w, height: css.h, transform: pan.x || pan.y ? `translate(${pan.x}px, ${pan.y}px)` : undefined }}>
           <canvas ref={canvasRef} style={{ width: css.w, height: css.h }} onPointerDown={onCanvasDown} onDoubleClick={() => document.getElementById('text-content-input')?.focus()} />
           {grid && (
             <div className="pv-grid" aria-hidden>
@@ -295,6 +376,19 @@ export function Preview() {
             </div>
           )}
         </div>
+        {!full && (
+          <div className="pv-zoom" title="미리보기 크기 (영상은 그대로예요)">
+            <button className="icon-btn" title="미리보기 작게 (마우스를 여기 두고 ⌘-)" disabled={view.z <= PV_STEPS[0]} onClick={() => zoomStep(-1)}><Icon name="zoomOut" size={15} /></button>
+            <select
+              value={view.z}
+              onChange={(e) => { const z = +e.target.value; if (z === 1) setView(FIT); else zoomTo(() => z); e.target.blur(); }}
+            >
+              {!PV_STEPS.includes(view.z) && <option value={view.z}>{Math.round(view.z * 100)}%</option>}
+              {PV_STEPS.map((z) => <option key={z} value={z}>{z === 1 ? '맞춤' : `${z * 100}%`}</option>)}
+            </select>
+            <button className="icon-btn" title="미리보기 크게 (마우스를 여기 두고 ⌘=)" disabled={view.z >= PV_STEPS[PV_STEPS.length - 1]} onClick={() => zoomStep(1)}><Icon name="zoomIn" size={15} /></button>
+          </div>
+        )}
       </div>
       <div className="transport">
         <span className={`tc ${skim !== null ? 'skimming' : ''}`}>{fmtTime(skim ?? time, project.fps, true)} <em>/ {fmtTime(dur, project.fps, true)}</em></span>
