@@ -26,6 +26,7 @@ function onMenuCommand(cmd: string) {
   else if (cmd === 'cut') cutSelected();
   else if (cmd === 'paste') paste();
   else if (cmd === 'pasteAttributes') openPasteAttributes();
+  else if (cmd === 'selectAll' && s.project && s.mediaFocus) s.setMediaSel(s.project.media.filter((m) => s.leftTab !== 'audio' || m.kind === 'audio').map((m) => m.id));
   else if (cmd === 'selectAll' && s.project) s.setMulti(s.project.tracks.flatMap((t) => t.clips.map((c) => c.id)));
 }
 
