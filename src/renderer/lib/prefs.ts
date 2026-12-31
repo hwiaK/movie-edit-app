@@ -43,3 +43,8 @@ export const setClipNames = (v: boolean) => { put('clipNames', v); window.dispat
 /** skimming on the timeline (S), on by default like Final Cut */
 export const skimPref = () => get<boolean>('skim', true);
 export const setSkimPref = (b: boolean) => put('skim', b);
+
+/** widths of the panels beside the preview */
+export const DEFAULT_PANELS = { left: 340, right: 320 };
+export const panelWidths = () => ({ ...DEFAULT_PANELS, ...get<Partial<typeof DEFAULT_PANELS>>('panelWidths', {}) });
+export const setPanelWidths = (v: typeof DEFAULT_PANELS) => put('panelWidths', v);

@@ -143,8 +143,11 @@ kbd { background: var(--panel-3); border-radius: 4px; padding: 1px 5px; font-siz
 .export-btn:hover { filter: brightness(1.08); background: var(--grad) !important; }
 .workspace { flex: 1; display: flex; min-height: 0; }
 
-.left-panel { width: 340px; display: flex; background: var(--panel); border-right: 1px solid var(--line); min-height: 0; }
-.left-tabs { width: 64px; display: flex; flex-direction: column; padding: 6px 4px; gap: 2px; border-right: 1px solid var(--line); overflow-y: auto; }
+/* widths come from Workspace.tsx; in a small window the panels give way before the preview does */
+.panel-resizer { width: 5px; flex: none; cursor: ew-resize; background: var(--line); touch-action: none; }
+.panel-resizer:hover, .panel-resizer:active { background: var(--accent); }
+.left-panel { flex: 0 1 var(--left-w, 340px); min-width: 300px; display: flex; background: var(--panel); min-height: 0; }
+.left-tabs { width: 64px; flex: none; display: flex; flex-direction: column; padding: 6px 4px; gap: 2px; border-right: 1px solid var(--line); overflow-y: auto; }
 .left-tabs button { flex-direction: column; gap: 2px; background: transparent; padding: 6px 2px; flex: none; font-size: 10.5px; color: var(--muted); border-radius: 8px; }
 .left-tabs button.active { color: #fff; background: var(--panel-3); }
 .left-tabs button.active svg { color: var(--accent); }
@@ -152,7 +155,7 @@ kbd { background: var(--panel-3); border-radius: 4px; padding: 1px 5px; font-siz
 .import-btn { width: 100%; flex-direction: column; padding: 16px; border: 1.5px dashed #4a4860; background: var(--panel-2); gap: 4px; }
 .import-btn small { color: var(--muted); font-size: 11px; }
 .media-tab.over .import-btn { border-color: var(--accent); background: rgba(255, 122, 89, 0.1); }
-.media-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px; }
+.media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); gap: 8px; margin-top: 10px; }
 .media-item { cursor: grab; }
 /* reaches the panel's edges, so a selection box can start at any empty spot */
 .media-tab { position: relative; margin: 0 -12px -12px; padding: 0 12px 12px; min-height: calc(100% + 12px); }
@@ -169,7 +172,7 @@ kbd { background: var(--panel-3); border-radius: 4px; padding: 1px 5px; font-siz
 .media-thumb .add { position: absolute; right: 4px; top: 4px; padding: 3px; border-radius: 50%; background: var(--accent); color: #fff; opacity: 0; }
 .media-item:hover .add { opacity: 1; }
 .media-name { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
-.preset-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 8px; }
 .preset-grid > button { flex-direction: column; padding: 6px; gap: 5px; background: var(--panel-2); }
 .preset-grid > button small { font-size: 11px; color: var(--muted); }
 .preset-grid > button.active { border-color: var(--accent); }
@@ -184,7 +187,7 @@ kbd { background: var(--panel-3); border-radius: 4px; padding: 1px 5px; font-siz
 .tr-item:hover .tr-swatch b { animation: trB 0.9s ease-in-out infinite alternate; }
 @keyframes trA { to { opacity: 0.2; transform: translateX(-20%); } }
 @keyframes trB { from { opacity: 0.3; } to { transform: translateX(-60%); } }
-.sticker-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px; }
 .sticker-item { aspect-ratio: 1; padding: 6px; background: var(--panel-2); }
 .sticker-item img { width: 100%; height: 100%; object-fit: contain; }
 .sticker-grid.emoji .sticker-item { font-size: 24px; }
@@ -193,7 +196,7 @@ kbd { background: var(--panel-3); border-radius: 4px; padding: 1px 5px; font-siz
 .tpl-list li { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; background: var(--panel-2); border-radius: 8px; margin-bottom: 4px; }
 
 /* preview */
-.preview { flex: 1; display: flex; flex-direction: column; min-width: 0; background: #0d0c12; }
+.preview { flex: 1 1 0; display: flex; flex-direction: column; min-width: 330px; background: #0d0c12; }
 .preview-stage { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; position: relative; overflow: hidden; }
 .preview-canvas-wrap { position: relative; box-shadow: 0 0 0 1px #23222d; }
 .preview-canvas-wrap canvas { display: block; }
@@ -213,7 +216,7 @@ kbd { background: var(--panel-3); border-radius: 4px; padding: 1px 5px; font-siz
 .play-btn:hover { background: #fff !important; transform: scale(1.05); }
 
 /* inspector */
-.inspector { width: 320px; background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding: 12px 14px; }
+.inspector { flex: 0 1 var(--right-w, 320px); min-width: 290px; background: var(--panel); overflow-y: auto; padding: 12px 14px; }
 .inspector h3 { font-size: 14px; margin-bottom: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .insp-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .insp-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
@@ -753,3 +756,15 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .tr-swatch.tr-clock b { clip-path: polygon(50% 50%, 50% 0, 100% 0, 100% 100%, 40% 100%); }
 .tr-swatch.tr-blinds b { inset: 0; background: repeating-linear-gradient(90deg, #8b5cf6 0 9px, transparent 9px 18px); }
 .tr-swatch.tr-doors b { inset: 0 28%; }
+
+/* the play bar when the panels leave little room for the preview */
+.transport { container-type: inline-size; }
+@container (max-width: 520px) {
+  .transport .tc { width: 104px; font-size: 11.5px; white-space: nowrap; }
+  .transport .tc em { display: block; }
+  .transport .tc-right { width: 104px; display: flex; justify-content: flex-end; align-items: center; }
+  .transport .grid-btn { margin-right: 2px; }
+  .transport .ratio-pick { min-width: 0; padding-left: 6px; }
+  .transport .ratio-pick svg { display: none; }
+  .transport .ratio-pick select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+}
