@@ -73,7 +73,7 @@ export function Editor() {
         else if (code === 'KeyI') { stop(); importMedia(); }
         else if (code === 'KeyT') { stop(); applyTransition('fade', 0.5); }
         else if (code === 'KeyF' && shift) { stop(); s.setViewerFull(!s.viewerFull); }
-        else if (code === 'KeyA' && shift) { stop(); s.select(null); }
+        else if (code === 'KeyA' && shift) { stop(); s.select(null); s.setMediaSel([]); }
         else if (code === 'Equal') { stop(); s.setZoom(s.zoom * 1.4); }
         else if (code === 'Minus') { stop(); s.setZoom(s.zoom / 1.4); }
         return;
@@ -132,7 +132,7 @@ export function Editor() {
       else if (k === 'arrowdown') { stop(); jumpToEdit(1); }
       else if (k === 'home') s.setTime(0);
       else if (k === 'end') s.setTime(projectDuration(s.project!));
-      else if (k === 'escape') { if (s.viewerFull) s.setViewerFull(false); else { s.select(null); s.setRange(null); } }
+      else if (k === 'escape') { if (s.viewerFull) s.setViewerFull(false); else { s.select(null); s.setRange(null); s.setMediaSel([]); } }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

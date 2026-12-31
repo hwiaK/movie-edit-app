@@ -154,6 +154,15 @@ kbd { background: var(--panel-3); border-radius: 4px; padding: 1px 5px; font-siz
 .media-tab.over .import-btn { border-color: var(--accent); background: rgba(255, 122, 89, 0.1); }
 .media-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px; }
 .media-item { cursor: grab; }
+/* reaches the panel's edges, so a selection box can start at any empty spot */
+.media-tab { position: relative; margin: 0 -12px -12px; padding: 0 12px 12px; min-height: calc(100% + 12px); }
+.media-bar { position: sticky; top: -12px; z-index: 5; display: flex; gap: 6px; margin: 10px -12px 0; padding: 8px 12px; background: var(--panel); }
+.media-bar button { padding: 7px 10px; font-size: 12px; white-space: nowrap; }
+.media-bar .primary { flex: 1; }
+.media-thumb .tick { position: absolute; z-index: 1; left: 4px; top: 4px; width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1.5px solid #fff; background: rgba(0, 0, 0, 0.45); color: #fff; opacity: 0; display: flex; align-items: center; justify-content: center; }
+.media-item:hover .tick, .media-item.sel .tick { opacity: 1; }
+.media-item.sel .tick { background: var(--accent); }
+.drag-count { position: fixed; left: -200px; top: 0; padding: 6px 12px; border-radius: 14px; background: var(--accent); color: #fff; font-weight: 700; font-size: 13px; }
 .media-thumb { aspect-ratio: 16/10; border-radius: 8px; background: #000 center/cover no-repeat; position: relative; display: flex; align-items: center; justify-content: center; color: var(--muted); }
 .media-item.kind-audio .media-thumb { background: linear-gradient(135deg, #1f6f5c, #173d36); color: #b2f2e4; }
 .media-thumb .dur { position: absolute; right: 4px; bottom: 4px; background: rgba(0, 0, 0, 0.7); font-size: 10px; padding: 1px 5px; border-radius: 4px; color: #fff; }

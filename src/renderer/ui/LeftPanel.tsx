@@ -9,7 +9,7 @@ import { LOOPS } from '../render/textArt';
 import { EffectTile, GroupChips, TextTile } from './LookTiles';
 import { fmtTime } from '../lib/util';
 import {
-  addEffect, addMediaToTimeline, addSticker, addText, applyFilterPreset, applyTextPreset, applyTextPresetToCaptions, applyTransition, exportSrt, importMedia, importSrt,
+  addAllToTimeline, addEffect, addMediaToTimeline, addSticker, addText, applyFilterPreset, applyTextPreset, applyTextPresetToCaptions, applyTransition, exportSrt, importMedia, importSrt,
   isRecording, toggleRecording,
 } from '../lib/actions';
 import { syncFolder } from '../lib/folderSync';
@@ -63,9 +63,91 @@ function ThumbSkim({ media }: { media: Media }) {
 
 function MediaTab({ audioOnly = false }: { audioOnly?: boolean }) {
   const media = useStore((s) => s.project!.media).filter((m) => (audioOnly ? m.kind === 'audio' : true));
-  const selectedMediaId = useStore((s) => s.selectedMediaId);
+  const mediaSel = useStore((s) => s.mediaSel);
   const selectMedia = useStore((s) => s.selectMedia);
+  const setMediaSel = useStore((s) => s.setMediaSel);
+  const picked = media.filter((m) => mediaSel.includes(m.id));
   const [over, setOver] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+
+  useEffect(() => {
+    const down = (e: PointerEvent) => useStore.setState({ mediaFocus: !!root.current?.contains(e.target as Node) });
+    window.addEventListener('pointerdown', down, true);
+    return () => { window.removeEventListener('pointerdown', down, true); useStore.setState({ mediaFocus: false }); };
+  }, []);
+
+  const toggle = (id: string) => {
+    const cur = picked.map((m) => m.id);
+    setMediaSel(cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id], cur.includes(id) ? undefined : id);
+  };
+  /** click = this one, ⌘-click = one more or one less, shift-click = everything from the last one to here */
+  const onPick = (e: React.MouseEvent, id: string) => {
+    if (e.metaKey || e.ctrlKey) return toggle(id);
+    const from = media.findIndex((m) => m.id === useStore.getState().selectedMediaId);
+    if (!e.shiftKey || from < 0) return selectMedia(id);
+    const to = media.findIndex((m) => m.id === id);
+    const run = media.slice(Math.min(from, to), Math.max(from, to) + 1).map((m) => m.id);
+    setMediaSel(run, media[from].id);
+  };
+  /** dragging one of the selected files takes all of them along */
+  const onDragStart = (e: React.DragEvent, m: Media) => {
+    let list = picked;
+    if (!picked.includes(m)) { list = [m]; selectMedia(m.id); }
+    e.dataTransfer.setData('application/x-moa-media', list.map((x) => x.id).join(','));
+    if (list.length < 2) return;
+    const tag = document.createElement('div');
+    tag.className = 'drag-count';
+    tag.textContent = `${list.length}개`;
+    document.body.append(tag);
+    e.dataTransfer.setDragImage(tag, -8, -8);
+    setTimeout(() => tag.remove());
+  };
+  /** pressing on an empty spot and dragging draws a box; the files it touches are selected */
+  const onEmptyDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('.media-item, .media-bar, button, input, select, textarea, a, label')) return;
+    e.preventDefault(); // no text selection while drawing the box
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const el = root.current!, scroller = el.closest('.left-body');
+    const r0 = el.getBoundingClientRect();
+    const x0 = e.clientX - r0.left, y0 = e.clientY - r0.top;
+    const before = e.shiftKey || e.metaKey || e.ctrlKey ? mediaSel : [];
+    setMediaSel(before);
+    let last: PointerEvent | null = null, dragging = false, raf = 0;
+    const draw = (ev: PointerEvent) => {
+      last = ev;
+      const r = el.getBoundingClientRect();
+      const x1 = Math.max(0, Math.min(r.width, ev.clientX - r.left)), y1 = Math.max(0, Math.min(r.height, ev.clientY - r.top));
+      if (!dragging && Math.hypot(x1 - x0, y1 - y0) < 6) return;
+      dragging = true;
+      setBox({ x0, y0, x1, y1 });
+      const hit = [...el.querySelectorAll<HTMLElement>('.media-item')].filter((t) => {
+        const b = t.getBoundingClientRect();
+        return b.right - r.left > Math.min(x0, x1) && b.left - r.left < Math.max(x0, x1) && b.bottom - r.top > Math.min(y0, y1) && b.top - r.top < Math.max(y0, y1);
+      }).map((t) => t.dataset.media!);
+      setMediaSel([...new Set([...before, ...hit])]);
+    };
+    // a long list scrolls on by itself near the top and bottom
+    const edge = () => {
+      raf = requestAnimationFrame(edge);
+      if (!scroller || !last || !dragging) return;
+      const b = scroller.getBoundingClientRect(), top = scroller.scrollTop;
+      if (last.clientY > b.bottom - 30) scroller.scrollTop += 10;
+      else if (last.clientY < b.top + 30) scroller.scrollTop -= 10;
+      if (scroller.scrollTop !== top) draw(last);
+    };
+    raf = requestAnimationFrame(edge);
+    const up = () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pointermove', draw);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      setBox(null);
+    };
+    window.addEventListener('pointermove', draw);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
   const onDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     setOver(false);
@@ -74,7 +156,9 @@ function MediaTab({ audioOnly = false }: { audioOnly?: boolean }) {
   };
   return (
     <div
+      ref={root}
       className={`media-tab ${over ? 'over' : ''}`}
+      onPointerDown={onEmptyDown}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }}
       onDragLeave={() => setOver(false)}
       onDrop={onDrop}
@@ -90,14 +174,25 @@ function MediaTab({ audioOnly = false }: { audioOnly?: boolean }) {
         </button>
       )}
       {!audioOnly && <AutoEditCard />}
+      {media.length > 1 && (
+        <div className="media-bar">
+          {picked.length === media.length
+            ? <button onClick={() => setMediaSel([])}>선택 해제</button>
+            : <button onClick={() => setMediaSel(media.map((m) => m.id))}>모두 선택</button>}
+          <button className="primary" disabled={!picked.length} onClick={() => addAllToTimeline(picked)} title="고른 파일을 순서대로 재생 위치에 넣어요. 타임라인으로 끌어다 놓아도 돼요">
+            {picked.length ? `${picked.length}개 타임라인에 넣기` : '타임라인에 넣기'}
+          </button>
+        </div>
+      )}
       <div className="media-grid">
         {media.map((m) => (
           <div
             key={m.id}
-            className={`media-item kind-${m.kind} ${selectedMediaId === m.id ? 'sel' : ''}`}
-            onClick={() => selectMedia(m.id)}
+            className={`media-item kind-${m.kind} ${picked.includes(m) ? 'sel' : ''}`}
+            data-media={m.id}
+            onClick={(e) => onPick(e, m.id)}
             draggable
-            onDragStart={(e) => e.dataTransfer.setData('application/x-moa-media', m.id)}
+            onDragStart={(e) => onDragStart(e, m)}
             onDoubleClick={() => addMediaToTimeline(m)}
             title={m.name}
           >
@@ -105,13 +200,19 @@ function MediaTab({ audioOnly = false }: { audioOnly?: boolean }) {
               {m.kind === 'video' && <ThumbSkim media={m} />}
               {m.kind === 'audio' && <Icon name="audio" size={26} />}
               {m.kind !== 'image' && <span className="dur">{fmtTime(m.duration)}</span>}
-              <button className="add" title="타임라인에 추가" onClick={() => addMediaToTimeline(m)}><Icon name="plus" size={14} /></button>
+              <button className="add" title="타임라인에 추가" onDoubleClick={(e) => e.stopPropagation()}
+                onClick={(e) => { e.stopPropagation(); addMediaToTimeline(m); }}><Icon name="plus" size={14} /></button>
+              {media.length > 1 && (
+                <button className="tick" title="여러 개 고르기" aria-label="선택" aria-pressed={picked.includes(m)} onDoubleClick={(e) => e.stopPropagation()}
+                  onClick={(e) => { e.stopPropagation(); toggle(m.id); }}>{picked.includes(m) && <Icon name="check" size={12} />}</button>
+              )}
             </div>
             <div className="media-name">{m.name}</div>
           </div>
         ))}
       </div>
       {!media.length && <p className="muted center">아직 가져온 파일이 없어요</p>}
+      {box && <div className="marquee" style={{ left: Math.min(box.x0, box.x1), top: Math.min(box.y0, box.y1), width: Math.abs(box.x1 - box.x0), height: Math.abs(box.y1 - box.y0) }} />}
     </div>
   );
 }

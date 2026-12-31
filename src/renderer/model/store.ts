@@ -60,12 +60,17 @@ interface State {
   trimView: TrimViewState | null;
   setTrimView: (v: TrimViewState | null) => void;
   tool: Tool;
+  /** the file last clicked in the media list; mediaSel holds every selected one */
   selectedMediaId: string | null;
+  mediaSel: string[];
+  /** the last click was in the media list: ⌘A picks files there, not clips */
+  mediaFocus: boolean;
   playRate: number;
   playUntil: number | null;
   viewerFull: boolean;
   setTool: (t: Tool) => void;
   selectMedia: (id: string | null) => void;
+  setMediaSel: (ids: string[], lead?: string | null) => void;
   setPlayRate: (r: number) => void;
   setPlayUntil: (t: number | null) => void;
   setViewerFull: (b: boolean) => void;
@@ -81,6 +86,8 @@ interface State {
   update: (fn: (p: Project) => void, record?: boolean) => void;
   /** push current state to history (used before a drag that updates without recording) */
   checkpoint: () => void;
+  /** several updates made by fn become one undo step */
+  asOneStep: (fn: () => void) => void;
   undo: () => void;
   redo: () => void;
   select: (id: string | null) => void;
@@ -140,6 +147,8 @@ export const useStore = create<State>((set, get) => ({
   setTrimView: (v) => set({ trimView: v }),
   tool: 'select',
   selectedMediaId: null,
+  mediaSel: [],
+  mediaFocus: false,
   playRate: 1,
   playUntil: null,
   viewerFull: false,
@@ -149,7 +158,8 @@ export const useStore = create<State>((set, get) => ({
     const names = { select: '선택 도구 (A)', trim: '트리밍 도구 (T)', position: '위치 도구 (P): 다른 클립을 밀지 않고 놓아요', blade: '자르기 도구 (B)', zoom: '확대 도구 (Z) · ⌥ 누르면 축소', hand: '손 도구 (H)' } as const;
     get().showToast(names[t]);
   },
-  selectMedia: (id) => set({ selectedMediaId: id }),
+  selectMedia: (id) => set({ selectedMediaId: id, mediaSel: id ? [id] : [] }),
+  setMediaSel: (ids, lead) => set({ mediaSel: ids, selectedMediaId: lead ?? ids[ids.length - 1] ?? null }),
   setPlayRate: (r) => set({ playRate: r }),
   setPlayUntil: (t) => set({ playUntil: t }),
   setViewerFull: (b) => set({ viewerFull: b }),
@@ -159,7 +169,7 @@ export const useStore = create<State>((set, get) => ({
   requestFit: () => set({ fitTick: get().fitTick + 1 }),
   setExportOpen: (b) => set({ exportOpen: b }),
 
-  open: (p) => set({ syncPlan: null, nest: [], nestNext: [], skim: null, trimView: null, project: p, screen: 'editor', selectedId: null, multi: [], time: 0, playing: false, past: [], future: [], dirty: false }),
+  open: (p) => set({ selectedMediaId: null, mediaSel: [], syncPlan: null, nest: [], nestNext: [], skim: null, trimView: null, project: p, screen: 'editor', selectedId: null, multi: [], time: 0, playing: false, past: [], future: [], dirty: false }),
   close: () => set({ syncPlan: null, nest: [], nestNext: [], skim: null, trimView: null, project: null, screen: 'home', playing: false, selectedId: null, multi: [], past: [], future: [] }),
 
   update: (fn, record = true) => {
@@ -185,6 +195,11 @@ export const useStore = create<State>((set, get) => ({
     // called again before anything changed (clicking into a box and out again): one step is enough
     if (!cur || get().past.at(-1) === cur) return;
     set({ past: [...get().past, cur].slice(-HISTORY_LIMIT) });
+  },
+  asOneStep: (fn) => {
+    const { project: cur, past } = get();
+    fn();
+    if (cur && get().project !== cur) set({ past: [...past, cur].slice(-HISTORY_LIMIT) });
   },
   undo: () => {
     const { project, future } = get();

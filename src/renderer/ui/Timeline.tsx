@@ -20,7 +20,7 @@ import { addTrack, cleanupTracks, moveAudioClips, moveTrackTo, trackAccepts, clo
 import { fmtTime } from '../lib/util';
 import { getPeaks, onWaveformReady, PEAKS_PER_SEC } from '../lib/waveform';
 import {
-  addMediaToTimeline, copySelected, cutSelected, deleteSelected, detachAudio, duplicateSelected, freezeFrame, importMedia, paste,
+  addAllToTimeline, copySelected, cutSelected, deleteSelected, detachAudio, duplicateSelected, freezeFrame, importMedia, paste,
   replaceClipMedia, reverseClip, saveFrameAsPhoto, selectedIds, setCoverFromFrame, splitAtPlayhead, toggleDisabled,
 } from '../lib/actions';
 import { ContextMenu, MenuEntry } from './ContextMenu';
@@ -1080,24 +1080,15 @@ export function Timeline() {
       useStore.getState().select(hit.id);
       return;
     }
-    const mediaId = e.dataTransfer.getData('application/x-moa-media');
+    const ids = e.dataTransfer.getData('application/x-moa-media').split(',').filter(Boolean);
     let list: Media[] = [];
-    if (mediaId) {
-      const m = useStore.getState().project!.media.find((x) => x.id === mediaId);
-      if (m) list = [m];
-    } else if (e.dataTransfer.files.length) {
+    if (ids.length) list = useStore.getState().project!.media.filter((m) => ids.includes(m.id));
+    else if (e.dataTransfer.files.length) {
       const paths = [...e.dataTransfer.files].map((f) => window.moa.pathForFile(f)).filter(Boolean);
       list = await importMedia(paths);
+      useStore.getState().setMediaSel([]); // they are in the timeline already
     }
-    let at = t;
-    for (const m of list) {
-      const ok = track && (m.kind === 'audio' ? track.kind === 'audio' : track.kind !== 'audio');
-      addMediaToTimeline(m, at, ok ? track!.id : undefined, overlay && m.kind !== 'audio');
-      const added = findClip(useStore.getState().project!, useStore.getState().selectedId);
-      at = added ? added.clip.start + added.clip.duration : at + (m.kind === 'image' ? photoDuration() : m.duration);
-      overlay = false;
-      if (added && m.kind !== 'audio') track = added.track;
-    }
+    if (list.length) addAllToTimeline(list, t, track, overlay);
   };
 
   /** ⌘ (or a pinch) + scroll: longer / shorter in time. ⌥ + scroll: taller / lower clips, waves and pictures */

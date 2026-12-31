@@ -1,6 +1,6 @@
 import { rippleDelete } from './autocut';
 import { useStore } from '../model/store';
-import { AnimProp, BoardData, Clip, Media, Project } from '../model/types';
+import { AnimProp, BoardData, Clip, Media, Project, Track } from '../model/types';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
 import { presetText } from '../model/textLooks';
 import {
@@ -33,7 +33,10 @@ export async function importMedia(paths?: string[]) {
   const list = picked.filter((f) => !subs.includes(f));
   if (!list.length) return [];
   const media = await importFiles(list);
-  if (media.length) S().update((p) => { p.media.push(...media); });
+  if (media.length) {
+    S().update((p) => { p.media.push(...media); });
+    S().setMediaSel(media.map((m) => m.id)); // ready to go into the timeline together
+  }
   return media;
 }
 
@@ -83,6 +86,46 @@ export function addMediaToTimeline(m: Media, at?: number, trackId?: string, newO
     newId = c.id;
   });
   S().select(newId);
+}
+
+/** the files selected in the media list, in the order they are shown */
+export function selectedMedia(): Media[] {
+  const { project, mediaSel } = S();
+  return project?.media.filter((m) => mediaSel.includes(m.id)) ?? [];
+}
+
+/**
+ * several files one after another, as one undo step. Pictures and videos follow each other, and so do sounds,
+ * both from the same starting point. `put` adds one file at the given time and leaves its clip selected.
+ */
+function placeInRow(list: Media[], from: number | undefined, put: (m: Media, at: number | undefined, prev: ReturnType<typeof findClip>) => void) {
+  const made: string[] = [];
+  S().asOneStep(() => {
+    const start = from ?? S().time;
+    for (const group of [list.filter((m) => m.kind !== 'audio'), list.filter((m) => m.kind === 'audio')]) {
+      let at = group[0]?.kind === 'audio' ? start : from;
+      let prev: ReturnType<typeof findClip> = null;
+      for (const m of group) {
+        put(m, at, prev);
+        prev = findClip(S().project!, S().selectedId);
+        if (!prev) continue;
+        made.push(prev.clip.id);
+        at = prev.clip.start + prev.clip.duration;
+      }
+    }
+  });
+  if (made.length > 1) S().setMulti(made);
+}
+
+/** adds several files at once: at the playhead, or where they were dropped */
+export function addAllToTimeline(list: Media[], at?: number, track?: Track | null, newOverlay = false) {
+  placeInRow(list, at, (m, t, prev) => {
+    const fits = !!track && (m.kind === 'audio') === (track.kind === 'audio');
+    // the first one dropped above the tracks makes a new layer, the others follow on it
+    const over = newOverlay && m.kind !== 'audio';
+    addMediaToTimeline(m, t, over && prev ? prev.track.id : fits ? track!.id : undefined, over && !prev);
+  });
+  if (list.length > 1) S().showToast(`${list.length}개를 타임라인에 넣었어요`);
 }
 
 export function addText(presetId = 'plain', content = '텍스트를 입력하세요', asCaption = false) {
@@ -700,9 +743,12 @@ export function deleteLeaveGap() {
 
 /** E append, W insert, Q connect, D overwrite: put the media selected in the browser into the timeline */
 export function editSelectedMedia(mode: 'append' | 'insert' | 'connect' | 'overwrite') {
-  const { project, selectedMediaId, time } = S();
-  const m = project?.media.find((x) => x.id === selectedMediaId);
-  if (!project || !m) return S().showToast('왼쪽 미디어에서 넣을 클립을 먼저 선택하세요');
+  const list = selectedMedia();
+  if (!list.length) return S().showToast('왼쪽 미디어에서 넣을 클립을 먼저 선택하세요');
+  placeInRow(list, S().time, (m, at) => editOneMedia(m, mode, at!));
+}
+
+function editOneMedia(m: Media, mode: 'append' | 'insert' | 'connect' | 'overwrite', time: number) {
   if (m.kind === 'audio' || mode === 'connect') {
     // connected clips sit above (or below for audio) the main track at the playhead
     let id = '';
