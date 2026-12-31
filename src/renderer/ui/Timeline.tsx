@@ -1,4 +1,5 @@
 import { BOARD_KINDS } from '../render/board';
+import { EMPTY, fillCss, fillName } from '../render/fills';
 import { deletePickedKey, goToKey, KeyProp, keyTimes, MOTION, onKey } from '../lib/keyframes';
 import { breakApart, makeCompound, openCompound, timelineScroll } from '../lib/compound';
 import { TimelineNav } from './TimelineNav';
@@ -21,7 +22,7 @@ import { addTrack, cleanupTracks, moveAudioClips, moveTrackTo, trackAccepts, clo
 import { fmtTime } from '../lib/util';
 import { getPeaks, onWaveformReady, PEAKS_PER_SEC } from '../lib/waveform';
 import {
-  addAllToTimeline, applyTransition, copySelected, cutSelected, deleteSelected, detachAudio, duplicateSelected, freezeFrame, importMedia, paste,
+  addAllToTimeline, addFill, applyTransition, copySelected, cutSelected, deleteSelected, detachAudio, duplicateSelected, freezeFrame, importMedia, paste,
   replaceClipMedia, reverseClip, saveFrameAsPhoto, selectedIds, setTransitionSpan, setCoverFromFrame, splitAtPlayhead, toggleDisabled,
 } from '../lib/actions';
 import { afterOf, beforeOf, planTransition, transitionSpans } from '../model/transition';
@@ -36,7 +37,7 @@ const HEAD_W = 150;
 const RULER_H = 26;
 /** row height from what the track holds (layers can mix videos, text, stickers and effects) */
 function rowH(t: Track) {
-  const media = t.kind === 'audio' || t.kind === 'video' || t.clips.some((c) => c.mediaId || c.compound);
+  const media = t.kind === 'audio' || t.kind === 'video' || t.clips.some((c) => c.mediaId || c.compound || c.fill);
   if (media) {
     if (clipLook() === 'name') return 24;
     return Math.max(24, Math.round((t.height ?? (t.kind === 'audio' ? 44 : 72)) * clipScale()));
@@ -49,7 +50,7 @@ function trackLabel(t: Track, isMain: boolean, p: Project) {
   if (t.label) return t.label;
   if (isMain) return '메인';
   if (t.kind === 'audio') return t.name;
-  const kinds = new Set(t.clips.map((c) => (c.board ? '자료' : c.text ? '텍스트' : c.sticker ? '스티커' : c.effect ? '효과' : p.media.find((m) => m.id === c.mediaId)?.kind === 'image' ? '사진' : '영상')));
+  const kinds = new Set(t.clips.map((c) => (c.fill ? '배경' : c.board ? '자료' : c.text ? '텍스트' : c.sticker ? '스티커' : c.effect ? '효과' : p.media.find((m) => m.id === c.mediaId)?.kind === 'image' ? '사진' : '영상')));
   if (kinds.size === 1) return [...kinds][0];
   if (kinds.size === 2 && kinds.has('사진') && kinds.has('영상')) return '영상';
   return '레이어';
@@ -285,6 +286,8 @@ function ClipView({
   const inner = def ? def.tracks.flatMap((t) => t.clips).map((c) => project.media.find((x) => x.id === c.mediaId)).find((x) => x?.thumb) : undefined;
   const label = clip.gap
     ? '빈 공간'
+    : clip.fill
+    ? fillName(clip.fill)
     : clip.compound
     ? '⧉ ' + (def?.name ?? '묶음')
     : clip.board
@@ -298,12 +301,12 @@ function ClipView({
         : m?.name ?? '';
   return (
     <div
-      className={`clip clip-${kind} ${clip.gap ? 'clip-gap' : ''} ${clip.compound ? 'clip-compound' : ''} ${clip.disabled ? 'disabled-clip' : ''} ${hasWave ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
+      className={`clip clip-${kind} ${clip.gap || clip.fill === EMPTY ? 'clip-gap' : clip.fill ? 'clip-fill' : ''} ${clip.compound ? 'clip-compound' : ''} ${clip.disabled ? 'disabled-clip' : ''} ${hasWave ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
       style={{
         left: HEAD_W + clip.start * zoom,
         width: Math.max(4, clip.duration * zoom),
         ['--wave-h' as string]: waveH + 'px',
-        backgroundImage: picH < 8 ? undefined : kind === 'video' && m?.thumb && !(m.kind === 'video' && getFilmstrip(m)) ? `url(${m.thumb})` : inner?.thumb ? `url(${inner.thumb})` : undefined,
+        backgroundImage: clip.fill && clip.fill !== EMPTY ? fillCss(clip.fill) : picH < 8 ? undefined : kind === 'video' && m?.thumb && !(m.kind === 'video' && getFilmstrip(m)) ? `url(${m.thumb})` : inner?.thumb ? `url(${inner.thumb})` : undefined,
       }}
       onPointerDown={(e) => onPointerDown(e, 'move')}
       onDoubleClick={clip.compound ? (e) => { e.stopPropagation(); onOpen(e); } : undefined}
@@ -536,7 +539,7 @@ export function Timeline() {
     checkpoint();
     const y0 = e.clientY, h0 = rowH(track);
     const move = (ev: PointerEvent) => {
-      const media = track.kind !== 'text' || track.clips.some((c) => c.mediaId || c.compound);
+      const media = track.kind !== 'text' || track.clips.some((c) => c.mediaId || c.compound || c.fill);
       const h = Math.round(Math.max(24, Math.min(400, h0 + ev.clientY - y0)) / (media ? clipScale() : 1));
       update((p) => { const t = p.tracks.find((x) => x.id === track.id); if (t) t.height = h; }, false);
     };
@@ -693,7 +696,7 @@ export function Timeline() {
   /** two pictures at the cut while an edge of a picture clip is trimmed */
   const showTrim = (id: string, side: 'left' | 'right', leftId: string | undefined, rightId: string | undefined, diff: number) => {
     const p = useStore.getState().project!;
-    const pic = (c: Clip | undefined | null) => (c && (c.compound || (c.mediaId && p.media.find((m) => m.id === c.mediaId)?.kind !== 'audio') || c.gap) ? c : null);
+    const pic = (c: Clip | undefined | null) => (c && (c.compound || c.fill || (c.mediaId && p.media.find((m) => m.id === c.mediaId)?.kind !== 'audio') || c.gap) ? c : null);
     if (!pic(findClip(p, id)?.clip) || findClip(p, id)!.track.kind === 'audio') return;
     const L = pic(findClip(p, side === 'right' ? id : leftId ?? null)?.clip), R = pic(findClip(p, side === 'left' ? id : rightId ?? null)?.clip);
     const f = Math.round(diff * p.fps);
@@ -1137,7 +1140,7 @@ export function Timeline() {
 
   /** the clip after the cut nearest to t on a track */
   const cutNear = (track: Track | null, t: number) => (track && track.kind !== 'audio'
-    ? track.clips.filter((c) => !c.gap && (c.mediaId || c.compound) && prevAdjacent(track, c, project.fps)).sort((a, b) => Math.abs(a.start - t) - Math.abs(b.start - t))[0] : undefined);
+    ? track.clips.filter((c) => !c.gap && (c.mediaId || c.compound || c.fill) && prevAdjacent(track, c, project.fps)).sort((a, b) => Math.abs(a.start - t) - Math.abs(b.start - t))[0] : undefined);
   const onRowDrop = async (e: React.DragEvent, track: Track | null, overlay = false) => {
     e.preventDefault();
     setDropRow(null);
@@ -1162,6 +1165,8 @@ export function Timeline() {
       useStore.getState().select(hit.id);
       return;
     }
+    const fill = e.dataTransfer.getData('application/x-moa-fill');
+    if (fill) return addFill(fill, t, track && track.kind !== 'audio' ? track.id : undefined, overlay);
     const ids = e.dataTransfer.getData('application/x-moa-media').split(',').filter(Boolean);
     let list: Media[] = [];
     if (ids.length) list = useStore.getState().project!.media.filter((m) => ids.includes(m.id));
@@ -1212,6 +1217,7 @@ export function Timeline() {
     const canPaste = !!st.clipboard?.length;
     if (!clipId) return [
       { label: '붙여넣기', hint: '⌘V', onClick: paste, disabled: !canPaste },
+      { label: '여기에 빈 화면 넣기', hint: '⌥W', onClick: () => addFill(EMPTY) },
       { label: '모두 선택', hint: '⌘A', onClick: () => st.setMulti(st.project!.tracks.flatMap((t) => t.clips.map((c) => c.id))) },
       '-',
       { label: '지금 화면을 사진으로 저장', onClick: saveFrameAsPhoto },
@@ -1234,6 +1240,7 @@ export function Timeline() {
       { label: '잘라내기', hint: '⌘X', onClick: cutSelected },
       { label: '붙여넣기', hint: '⌘V', onClick: paste, disabled: !canPaste },
       { label: '복제', hint: '⌘D', onClick: duplicateSelected },
+      { label: '재생 위치에 빈 화면 넣기', hint: '⌥W', onClick: () => addFill(EMPTY) },
       '-',
       { label: '설정 복사', onClick: copyAttributes, disabled: many },
       { label: '설정 붙여넣기…', hint: '⌘⇧V', onClick: openPasteAttributes, disabled: !st.attrSource },

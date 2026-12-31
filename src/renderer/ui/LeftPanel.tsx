@@ -20,12 +20,14 @@ import { ASR_LANGS, ASR_MODELS, autoCaptions } from '../lib/captions';
 import { SaveTemplatePanel } from './TemplatePanels';
 import { TtsTab } from './TtsPanel';
 import { BoardTab } from './BoardPanel';
+import { BackgroundTab } from './BackgroundPanel';
 import { applyClipFx, clearClipFx, CLIP_FX, CLIP_FX_GROUPS } from '../lib/clipFx';
 import { applyTextStyle, applyTextStyleToCaptions, removeTextStyle, renameTextStyle, saveTextStyle, useSavedTextStyles } from '../lib/textStyles';
 
 const TABS: { id: LeftTab; name: string; icon: string }[] = [
   { id: 'media', name: '미디어', icon: 'media' },
   { id: 'audio', name: '오디오', icon: 'audio' },
+  { id: 'background', name: '배경', icon: 'background' },
   { id: 'text', name: '텍스트', icon: 'text' },
   { id: 'board', name: '표·자료', icon: 'board' },
   { id: 'sticker', name: '스티커', icon: 'sticker' },
@@ -505,6 +507,7 @@ export function LeftPanel() {
       <div className="left-body">
         {tab === 'media' && <MediaTab />}
         {tab === 'audio' && <AudioTab />}
+        {tab === 'background' && <BackgroundTab />}
         {tab === 'text' && <TextTab />}
         {tab === 'board' && <BoardTab />}
         {tab === 'sticker' && <StickerTab />}

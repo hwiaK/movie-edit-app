@@ -17,6 +17,8 @@ import {
 } from '../lib/actions';
 import { projectDuration } from '../model/defaults';
 import { saveNow } from '../lib/persist';
+import { addFill } from '../lib/actions';
+import { EMPTY } from '../render/fills';
 import { openProjectFile, saveProjectFile } from '../lib/projectFile';
 import { checkMissing, missingText, relinkMissing, useMissing } from '../lib/missing';
 import { baseName } from '../lib/util';
@@ -93,6 +95,7 @@ export function Editor() {
         else if (code === 'BracketRight') { stop(); s.atSkim(() => trimToPlayhead('right')); }
         else if (code === 'KeyF') { stop(); s.atSkim(() => { freezeFrame(); }); }
         else if (code === 'KeyG') { stop(); makeCompound(); }
+        else if (code === 'KeyW') { stop(); s.atSkim(() => addFill(EMPTY)); }
         else if (code === 'KeyX') { stop(); s.setRange(null); }
         else if (code === 'Semicolon') { stop(); jumpToAnyKey(-1); }
         else if (code === 'Quote') { stop(); jumpToAnyKey(1); }

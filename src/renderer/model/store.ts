@@ -13,7 +13,7 @@ export interface ClipFrom { main: string[]; media: Media[]; compounds: Record<st
 export type Screen = 'home' | 'editor';
 /** Final Cut tools: A select, T trim, P position, B blade, Z zoom, H hand */
 export type Tool = 'select' | 'trim' | 'position' | 'blade' | 'zoom' | 'hand';
-export type LeftTab = 'media' | 'audio' | 'text' | 'board' | 'sticker' | 'effect' | 'transition' | 'filter' | 'tts' | 'template';
+export type LeftTab = 'media' | 'audio' | 'background' | 'text' | 'board' | 'sticker' | 'effect' | 'transition' | 'filter' | 'tts' | 'template';
 
 interface State {
   screen: Screen;

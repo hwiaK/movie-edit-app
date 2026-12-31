@@ -7,6 +7,7 @@ import { presetText } from '../model/textLooks';
 import {
   addTrack, carve, cleanupTracks, cutKeys, fillGaps, insertMain, positionPlace, setSpeed, settleLength, slideClip, clipForMedia, closeGaps, findClip, followMain, freeTrack, mediaOf, nextAdjacent, prevAdjacent, removeClip, resolveOverlaps, splitClip, trackEnd, trackFor,
 } from '../model/ops';
+import { photoDuration } from './prefs';
 import { baseName, kindFromPath, uid } from './util';
 import { usedBy } from '../model/compound';
 import { importFiles } from './mediaImport';
@@ -59,34 +60,77 @@ export function addMediaToTimeline(m: Media, at?: number, trackId?: string, newO
       newId = c.id;
       return;
     }
-    const main = trackFor(p, 'video');
-    const target = newOverlay ? addTrack(p, 'video', '오버레이') : (trackId && p.tracks.find((t) => t.id === trackId && t.kind !== 'audio' && !t.locked)) || main;
     const c = clipForMedia(m, 0);
-    if (target === main) {
-      // magnetic main track: snap to the nearest cut, never leave a gap
-      const want = at ?? time;
-      const hit = main.clips.find((x) => want > x.start + 0.05 && want < x.start + x.duration - 0.05);
-      let start: number;
-      if (hit && at === undefined) {
-        splitClip(p, hit.id, want);
-        start = want;
-      } else if (hit) start = want - hit.start < hit.duration / 2 ? hit.start : hit.start + hit.duration;
-      else start = Math.min(want, trackEnd(main));
-      c.start = start;
-      // before a clip that starts at the same spot (the right half of a split), like Final Cut's insert
-      const at0 = main.clips.findIndex((x) => x.start >= c.start - 1e-6);
-      main.clips.splice(at0 < 0 ? main.clips.length : at0, 0, c);
-      resolveOverlaps(main, c.id);
-      closeGaps(main);
-      followMain(S().project!, p); // titles over the main track move with their picture
-    } else {
-      c.start = at ?? time;
-      target.clips.push(c);
-      resolveOverlaps(target, c.id);
-    }
+    placeVisual(p, c, at, trackId, newOverlay);
     newId = c.id;
   });
   S().select(newId);
+}
+
+/** puts a new picture clip on the magnetic main track, or on the layer it was dropped on */
+function placeVisual(p: Project, c: Clip, at?: number, trackId?: string, newOverlay = false) {
+  const { time } = S();
+  const main = trackFor(p, 'video');
+  const target = newOverlay ? addTrack(p, 'video', '오버레이') : (trackId && p.tracks.find((t) => t.id === trackId && t.kind !== 'audio' && !t.locked)) || main;
+  if (target === main) {
+    // magnetic main track: snap to the nearest cut, never leave a gap
+    const want = at ?? time;
+    const hit = main.clips.find((x) => want > x.start + 0.05 && want < x.start + x.duration - 0.05);
+    let start: number;
+    if (hit && at === undefined) {
+      splitClip(p, hit.id, want);
+      start = want;
+    } else if (hit) start = want - hit.start < hit.duration / 2 ? hit.start : hit.start + hit.duration;
+    else start = Math.min(want, trackEnd(main));
+    c.start = start;
+    // before a clip that starts at the same spot (the right half of a split), like Final Cut's insert
+    const at0 = main.clips.findIndex((x) => x.start >= c.start - 1e-6);
+    main.clips.splice(at0 < 0 ? main.clips.length : at0, 0, c);
+    resolveOverlaps(main, c.id);
+    closeGaps(main);
+    followMain(S().project!, p); // titles over the main track move with their picture
+  } else {
+    c.start = at ?? time;
+    target.clips.push(c);
+    resolveOverlaps(target, c.id);
+  }
+}
+
+/** changes what a background clip (or a gap left by the position tool) shows; false when none is selected */
+function changeFill(fn: (c: Clip) => void, live = false): boolean {
+  const { project, selectedId } = S();
+  const f = project && findClip(project, selectedId);
+  if (!f || !(f.clip.fill || f.clip.gap)) return false;
+  if (blocked([f.clip.id])) return true;
+  S().update((p) => { const c = findClip(p, selectedId)!.clip; c.gap = undefined; fn(c); }, !live);
+  return true;
+}
+
+/** adds an empty screen or a colour / pattern background as a clip, at the playhead or where it was dropped */
+export function addFill(fill: string, at?: number, trackId?: string, newOverlay = false) {
+  const target = S().project!.tracks.find((t) => (trackId ? t.id === trackId : t.kind === 'video'));
+  if (target?.locked && !newOverlay) return S().showToast(LOCKED);
+  const c = makeClip({ duration: photoDuration(), fill });
+  S().update((p) => placeVisual(p, c, at, trackId, newOverlay));
+  S().select(c.id);
+}
+
+/** a colour or pattern was picked: the selected background changes, otherwise a new one is added */
+export function pickFill(fill: string, live = false) {
+  if (!changeFill((c) => { c.fill = fill; }, live)) addFill(fill);
+}
+
+/** a photo of the user as a full-screen background: in place of the selected background, or as a new clip */
+export async function pickFillPhoto() {
+  const id = S().selectedId;
+  const list = await importMedia();
+  const m = list.find((x) => x.kind === 'image');
+  if (!m) return list.length ? S().showToast('배경은 사진 파일만 쓸 수 있어요') : undefined;
+  S().select(id);
+  if (changeFill((c) => { c.fill = undefined; c.mediaId = m.id; c.fit = 'fill'; })) return;
+  const c = { ...clipForMedia(m, 0), fit: 'fill' as const };
+  S().update((p) => placeVisual(p, c));
+  S().select(c.id);
 }
 
 /** the files selected in the media list, in the order they are shown */
@@ -500,7 +544,7 @@ export function applyTransition(type: string | null, duration?: number, all = fa
     });
     return S().showToast(!type ? '전환을 모두 지웠어요' : n ? `모든 클립 사이에 전환을 넣었어요. 남은 영상이 없는 ${n}곳은 두 클립을 겹쳤어요` : '모든 클립 사이에 전환을 넣었어요');
   }
-  if (!f || f.track.kind === 'audio' || !(f.clip.mediaId || f.clip.compound)) return S().showToast('전환을 넣을 영상과 영상 사이를 골라 주세요');
+  if (!f || f.track.kind === 'audio' || !(f.clip.mediaId || f.clip.compound || f.clip.fill)) return S().showToast('전환을 넣을 영상과 영상 사이를 골라 주세요');
   if (blocked([f.clip.id])) return;
   if (!prevAdjacent(f.track, f.clip, project.fps)) return S().showToast('바로 앞에 붙어 있는 클립이 있어야 전환을 넣을 수 있어요');
   const id = f.clip.id, was = lapped(f.clip);
@@ -527,7 +571,7 @@ export function setTransitionSpan(id: string, pre: number, post: number, hold?: 
 export function applyFilterPreset(preset: string | null, all = false) {
   const { project } = S();
   if (!project) return;
-  const takes = (p: Project, c: Clip | undefined) => !!c && (!!c.compound || !!c.sticker || (!!c.mediaId && mediaOf(p, c)?.kind !== 'audio'));
+  const takes = (p: Project, c: Clip | undefined) => !!c && (!!c.compound || !!c.sticker || !!c.fill || (!!c.mediaId && mediaOf(p, c)?.kind !== 'audio'));
   if (all) {
     S().update((p) => {
       for (const t of p.tracks) if (t.kind !== 'audio') for (const c of t.clips) if (!c.sticker && takes(p, c)) c.filter.preset = preset;

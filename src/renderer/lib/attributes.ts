@@ -33,6 +33,7 @@ export function availableCats(src: Clip, p: Project): AttrCat[] {
   if (visual) out.push('transform', 'blend', 'mask', 'anim');
   if (visual && src.mediaId) out.push('fit', 'filter', 'chroma');
   if (src.compound) out.push('filter', 'speed', 'audio');
+  if (src.fill) out.push('filter');
   if (src.sticker && src.sticker.kind !== 'emoji') out.push('filter');
   if (src.transition) out.push('transition');
   if (src.mediaId && m?.kind !== 'image') out.push('speed');
@@ -117,7 +118,7 @@ export function pasteAttributes(ids: string[], cats: AttrCat[]) {
       if (cats.includes('fit') && c.mediaId && m?.kind !== 'audio') {
         c.fit = src.fit; c.flipH = src.flipH; c.flipV = src.flipV; c.crop = clone(src.crop);
       }
-      if (cats.includes('filter') && (c.mediaId || c.sticker || c.compound) && m?.kind !== 'audio') c.filter = clone(src.filter);
+      if (cats.includes('filter') && (c.mediaId || c.sticker || c.compound || c.fill) && m?.kind !== 'audio') c.filter = clone(src.filter);
       if (cats.includes('chroma') && c.mediaId && m?.kind !== 'audio') c.chroma = clone(src.chroma);
       if (cats.includes('mask') && isVisual) c.mask = clone(src.mask);
       if (cats.includes('blend') && isVisual) c.blend = src.blend;
@@ -126,7 +127,7 @@ export function pasteAttributes(ids: string[], cats: AttrCat[]) {
         c.animOut = src.animOut && { ...src.animOut, duration: Math.min(src.animOut.duration, c.duration / 2) };
         if (!c.text && !src.text) c.loop = clone(src.loop);
       }
-      if (cats.includes('transition') && f.track.kind !== 'audio' && (!!c.mediaId || !!c.compound) && prevAdjacent(f.track, c, p.fps)) {
+      if (cats.includes('transition') && f.track.kind !== 'audio' && (!!c.mediaId || !!c.compound || !!c.fill) && prevAdjacent(f.track, c, p.fps)) {
         const { duration: _d, before: _b, lap: _l, ...look } = src.transition ?? { type: '', duration: 0 };
         setTransition(p, c.id, src.transition ? { ...clone(look), pre: beforeOf(src.transition), post: afterOf(src.transition) } : null);
         touched.add(f.track);
