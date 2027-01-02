@@ -175,7 +175,8 @@ if (chip === 'gpu') {
   const starts = r.lines.map(([t, x]) => [src(t + 0.01), x]);
   const late = truth.filter((x) => x.good).map((x) => { const c = starts.filter(([t]) => t > x.s - 1 && t < x.e).sort((a, b) => Math.abs(a[0] - x.s) - Math.abs(b[0] - x.s))[0]; return c ? c[0] - x.s : NaN; });
   say('notice', 'caption minus voice ' + late.map((x) => x.toFixed(2)).join(' '));
-  const off = late.filter((x) => !(x < 0.25 && x > -0.35)).length;
+  // (a line the recogniser missed altogether has no caption: that is not about time)
+  const off = late.filter((x) => x >= 0.25 || x <= -0.35).length;
   ok('captions come with the voice', off <= (scene === 'flow' ? 2 : 1), `${off} of ${late.length} off`);
 }
 await app.close();

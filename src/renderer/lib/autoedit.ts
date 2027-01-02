@@ -156,13 +156,14 @@ export function tightenWords(words: Word[], s: Sound): Word[] {
     return { t: w.t, s: Math.max(w.s, best[0] * HOP), e: Math.min(w.e, best[1] * HOP), from: w.s, to: w.e };
   });
   // the first word after a pause is now and then timed too late: it starts where the talking starts
+  // (ㅎ, ㅅ and ㅋ inside a word are quiet for up to a tenth of a second)
   out.forEach((w, i) => {
     const before = i ? out[i - 1].e : 0;
     if (w.s - before < 0.1) return;
     const { t } = thr.find((x) => w.s >= x.r.t0 - 0.1 && w.s <= x.r.t1) ?? thr[0];
     const stop = Math.max(Math.ceil((before + 0.04) / HOP), Math.floor((w.s - 0.6) / HOP));
     let at = Math.round(w.s / HOP);
-    for (let k = at - 1, still = 0; k >= stop && still < 3; k--) { if (s.db[k] > t && !s.hiss?.[k]) { at = k; still = 0; } else still++; }
+    for (let k = at - 1, still = 0; k >= stop && still < 7; k--) { if (s.db[k] > t && !s.hiss?.[k]) { at = k; still = 0; } else still++; }
     w.s = Math.min(w.s, at * HOP);
   });
   return out;

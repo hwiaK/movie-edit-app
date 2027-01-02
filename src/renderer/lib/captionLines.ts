@@ -8,11 +8,13 @@ const STOP = /[.?!…]["'”’)]?$/;
 /** the end of a clause ("…하고", "…하면", "…합니다") */
 const CLAUSE = /(고|면|서|데|지만|니까|며|려고|도록|거나|다가|라서|다|요|죠|까|네|자)$/;
 const PARTICLE = /(이|가|을|를|에|로|와|과|랑|도|만|부터|까지|에게|한테|처럼|보다|마다)$/;
+/** the end of a sentence, also when the recogniser wrote no full stop */
+export const FINAL = /(니다|니까|세요|거든요|어요|아요|해요|예요|에요|네요|까요|시죠)$/;
 /** belongs to the noun after it ("하는 것", "기타의 목") */
 const LEANS = /(하는|되는|있는|없는|않는|싶은|같은|의|한|된|할|될|있을|번째)$/;
 const LEAN_WORD = /^(그|이|저|한|두|세|네|첫|안|못|잘|더|가장|제일|아주|정말|너무|매우|약|총|각|매)$/;
 /** can't begin a line: it finishes the word before it ("할 수 있어요", "눌러 주세요") */
-const TAIL = /^((것|거|게|건|걸|수|때|줄|적|뿐|데|번째|번|개|초|분|점)(이|가|은|는|을|를|도|에|만|로|까지|부터|입니다|이에요|예요|에요|죠|다)?|겁니다|(있|없|않|싶|같)\p{L}*|주세요|주시\p{L}*|줍니다|보세요|봅시다|볼게요|보겠\p{L}*|보시\p{L}*|드리\p{L}*|드릴\p{L}*|합니다|해요|하겠\p{L}*|됩니다|돼요)$/u;
+const TAIL = /^((것|거|게|건|걸|수|때|줄|적|뿐|데|번째|번|개|초|분|점)(이|가|은|는|을|를|도|에|만|로|까지|부터|입니다|이에요|예요|에요|죠|다)?|겁니다|(있|없|않|싶|같)\p{L}*|주세요|주시\p{L}*|줍니다|보세요|봅시다|볼게요|보겠\p{L}*|보시\p{L}*|드리\p{L}*|드릴\p{L}*|합니다|해요|하겠\p{L}*|됩니다|돼요|위해서?|위한|대해서?|대한|통해서?|때문\p{L}*)$/u;
 const bare = (t: string) => t.replace(/[^\p{L}\p{N}]+$/u, '');
 
 /** how bad it is to end a line between two words: about 0 = natural, 1 or more = ugly */
@@ -20,6 +22,7 @@ export function breakCost(a: Token, b: Token, guided: boolean) {
   const t = bare(a.text), gap = b.s - a.e;
   let c: number;
   if (STOP.test(a.text)) c = -0.6;
+  else if (!guided && FINAL.test(t)) c = -0.4;
   else if (guided) c = a.brk ? -0.1 : 1.2;
   else if (/[,;:]$/.test(a.text)) c = 0;
   else if (LEAN_WORD.test(t) || LEANS.test(t)) c = 1.1;

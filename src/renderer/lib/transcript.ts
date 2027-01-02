@@ -1,7 +1,7 @@
 // The transcript the automatic edit works on: words with times → sentences, and what can be found in it without any
 // AI (sentences said again, false starts, fillers). Pure functions, no app state.
 
-import type { Token } from './captionLines';
+import { FINAL, type Token } from './captionLines';
 
 /** from, to: the time the recogniser gave, before it was pulled in to the sound */
 export interface Word { t: string; s: number; e: number; from?: number; to?: number }
@@ -61,7 +61,7 @@ export function makeSentences(words: Word[]): Sentence[] {
     const gap = next ? next.s - words[i].e : 99;
     const t = words[i].t.trim();
     const len = joinWords(cur).length;
-    if (gap >= 0.7 || ENDED.test(t) || (gap >= 0.3 && SOFT_END.test(t) && !/^\s*(번째|번|개|줄|가지|마디)/.test(next.t)) || (gap >= 0.25 && sameStart(cur, words.slice(i + 1, i + 3))) || (len > 90 && gap >= 0.15) || len > 160) { out.push(cur); cur = []; }
+    if (gap >= 0.7 || ENDED.test(t) || (gap >= 0.15 && FINAL.test(t) && !/니까$/.test(t)) || (gap >= 0.3 && SOFT_END.test(t) && !/^\s*(번째|번|개|줄|가지|마디)/.test(next.t)) || (gap >= 0.25 && sameStart(cur, words.slice(i + 1, i + 3))) || (len > 90 && gap >= 0.15) || len > 160) { out.push(cur); cur = []; }
   }
   return out.map((w, i) => {
     const heard = joinWords(w);
