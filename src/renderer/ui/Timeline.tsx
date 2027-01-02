@@ -18,7 +18,7 @@ import { useStore } from '../model/store';
 import { Clip, Marker, Media, Project, Track } from '../model/types';
 import { projectDuration } from '../model/defaults';
 
-import { addTrack, cleanupTracks, moveAudioClips, moveTrackTo, trackAccepts, closeGaps, findClip, freeTrack, maxDuration, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, followMain, positionPlace, shiftVolumeKeys, snap, snapPoints, sortTrack } from '../model/ops';
+import { addTrack, cleanupTracks, moveAudioClips, moveTrackTo, trackAccepts, closeGaps, findClip, freeTrack, maxDuration, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, liftLonger, followMain, positionPlace, shiftVolumeKeys, snap, snapPoints, sortTrack } from '../model/ops';
 import { fmtTime } from '../lib/util';
 import { getPeaks, onWaveformReady, PEAKS_PER_SEC } from '../lib/waveform';
 import {
@@ -765,6 +765,9 @@ export function Timeline() {
     const pts = snapOn ? snapPoints(s.project!, clip.id, s.time) : [];
     const thr = SNAP_PX / zoom;
     const maxD = maxDuration(s.project!, clip);
+    /** an edge dragged on a layer above the main track (the position tool overwrites instead) */
+    const lifts = tool !== 'position' && track !== s.project!.tracks.find((t) => t.kind === 'video')
+      && !clip.transition && !(afterId && findClip(s.project!, afterId)?.clip.transition);
     let moved = false;
     let trackId = track.id;
     /** set while the pointer is over the empty area above the tracks / the "new track" row */
@@ -834,6 +837,8 @@ export function Timeline() {
           if (snapOn) { const sn = snap(ne, pts, thr); if (sn !== ne) guide = sn; ne = sn; }
           c.duration = Math.max(MIN_CLIP, Math.min(ne - orig.start, orig.dur + (maxD - orig.dur)));
         }
+        // a longer clip goes over its neighbour on another row while it is dragged, nothing is pushed away
+        if (mode !== 'move' && lifts) liftLonger(p, clip.id, origTrack);
       }, false);
       setSnapLine(guide);
       if (mode !== 'move') {
@@ -899,7 +904,7 @@ export function Timeline() {
             nt.clips.push(c);
             sortTrack(nt);
             cleanupTracks(p);
-          } else resolveOverlaps(f.track, clip.id);
+          } else if (!lifts) resolveOverlaps(f.track, clip.id);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
