@@ -25,6 +25,7 @@ import { baseName } from '../lib/util';
 import { ContextMenu } from './ContextMenu';
 import { previewZoomKey } from './Preview';
 import { dialogOpen, isTextEditing } from '../lib/keys';
+import { closeFind, openFind } from '../lib/find';
 
 /** keys that still work in the full screen view */
 const WATCH_KEYS = ['Space', 'KeyJ', 'KeyK', 'KeyL', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Escape'];
@@ -49,6 +50,8 @@ export function Editor() {
     // Cmd+Z / Shift+Cmd+Z / Cmd+C / X / V / A arrive through the app menu (App.tsx).
     const isMac = window.moa.platform === 'darwin';
     const onKey = (e: KeyboardEvent) => {
+      // ⌘F also while typing in a text box
+      if ((isMac ? e.metaKey : e.ctrlKey) && e.code === 'KeyF' && !e.shiftKey && !e.altKey && !dialogOpen() && !useStore.getState().viewerFull) { e.preventDefault(); openFind(); return; }
       if (isTextEditing(e.target)) return;
       const s = useStore.getState();
       // a window is open on top (export, paste settings…) or something is being made: keys must not edit the timeline
@@ -148,7 +151,7 @@ export function Editor() {
       else if (k === 'escape') { if (s.viewerFull) s.setViewerFull(false); else { s.select(null); s.setRange(null); s.setMediaSel([]); } }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onKey); closeFind(); };
   }, []);
 
   // videos that were moved or deleted since the last time: say so instead of showing black

@@ -27,6 +27,7 @@ const P: Record<string, React.ReactNode> = {
   template: <><rect x="3" y="3" width="8" height="10" rx="2" /><rect x="13" y="3" width="8" height="6" rx="2" /><rect x="13" y="11" width="8" height="10" rx="2" /><rect x="3" y="15" width="8" height="6" rx="2" /></>,
   export: <><path d="M12 15V3" /><path d="M7 8l5-5 5 5" /><path d="M5 15v4a2 2 0 002 2h10a2 2 0 002-2v-4" /></>,
   home: <><path d="M4 11l8-7 8 7" /><path d="M6 10v10h12V10" /></>,
+  search: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></>,
   zoomIn: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /><path d="M11 8v6M8 11h6" /></>,
   zoomOut: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /><path d="M8 11h6" /></>,
   diamond: <path d="M12 4l7 8-7 8-7-8z" />,

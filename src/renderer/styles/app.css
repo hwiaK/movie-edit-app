@@ -817,3 +817,30 @@ button.link { background: none; padding: 0; color: var(--accent); text-decoratio
 .tr-swatch.tr-clock b { clip-path: polygon(50% 50%, 50% 0, 100% 0, 100% 100%, 40% 100%); }
 .tr-swatch.tr-blinds b { inset: 0; background: repeating-linear-gradient(90deg, #8b5cf6 0 9px, transparent 9px 18px); }
 .tr-swatch.tr-doors b { inset: 0 28%; }
+
+/* find and replace (⌘F), beside the timeline */
+.tl-body { flex: 1; min-height: 0; display: flex; }
+.tl-body .tl-scroll { min-width: 0; }
+.find-panel { width: 330px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 0 0; border-right: 1px solid var(--line); background: var(--panel); }
+.find-row { display: flex; align-items: center; gap: 4px; padding: 0 8px; }
+.find-row input { flex: 1; min-width: 0; padding: 5px 8px; }
+.find-row button { font-size: 12px; padding: 5px 8px; white-space: nowrap; flex-shrink: 0; }
+.find-row .icon-btn { padding: 5px; font-size: 10px; }
+.find-count { min-width: 44px; text-align: center; font-size: 11px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.find-opts button { border-radius: 20px; padding: 3px 10px; font-size: 11px; background: var(--panel-2); }
+.find-opts button.on { background: rgba(255, 122, 89, 0.18); }
+.find-list { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line); }
+.find-list .hint { padding: 0 10px; }
+.find-hit { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 7px; padding: 0 10px; cursor: pointer; font-size: 12px; border-left: 3px solid transparent; }
+.find-hit:hover { background: var(--panel-2); }
+.find-hit.on { background: var(--panel-3); border-left-color: #ffd43b; }
+.find-hit > svg { flex-shrink: 0; color: var(--muted); }
+.find-hit em { flex-shrink: 0; font-style: normal; font-size: 10px; color: var(--muted); }
+.find-time { flex-shrink: 0; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.find-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.find-line, .find-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find-text small { font-size: 10px; color: var(--muted); }
+.find-line mark { background: #ffd43b; color: #1a1922; border-radius: 2px; }
+.find-foot { display: flex; justify-content: space-between; padding: 6px 10px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+.clip.found { border-color: #ffd43b; }
+.clip.found.selected { border-color: #fff; box-shadow: 0 0 0 1px #ffd43b; }

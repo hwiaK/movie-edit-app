@@ -1,7 +1,8 @@
-import { BOARD_KINDS } from '../render/board';
-import { EMPTY, fillCss, fillName } from '../render/fills';
+import { EMPTY, fillCss } from '../render/fills';
 import { deletePickedKey, goToKey, KeyProp, keyTimes, MOTION, onKey } from '../lib/keyframes';
 import { breakApart, makeCompound, openCompound, timelineScroll } from '../lib/compound';
+import { clipName, closeFind, openFind, useFind } from '../lib/find';
+import { FindPanel } from './FindPanel';
 import { TimelineNav } from './TimelineNav';
 import { ClipLookButton, useClipLook } from './ClipLookButton';
 import { partsOf } from '../model/compound';
@@ -15,8 +16,7 @@ import { addMarkerAtPlayhead, clearMarkers, cutAtBeats, findBeats, fitClipsToBea
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../model/store';
 import { Clip, Marker, Media, Project, Track } from '../model/types';
-import { projectDuration, EFFECTS } from '../model/defaults';
-import { stickerName as STICKER_NAME } from '../model/stickers';
+import { projectDuration } from '../model/defaults';
 
 import { addTrack, cleanupTracks, moveAudioClips, moveTrackTo, trackAccepts, closeGaps, findClip, freeTrack, maxDuration, splitClip, MIN_CLIP, prevAdjacent, resolveOverlaps, followMain, positionPlace, shiftVolumeKeys, snap, snapPoints, sortTrack } from '../model/ops';
 import { fmtTime } from '../lib/util';
@@ -284,24 +284,11 @@ function ClipView({
   const picH = look === 'name' ? 0 : inH - (hasWave ? waveH : 0);
   const canFade = (kind === 'audio' ? sounds.length > 0 : hasWave) && waveH > 0 && !track.locked;
   const inner = def ? def.tracks.flatMap((t) => t.clips).map((c) => project.media.find((x) => x.id === c.mediaId)).find((x) => x?.thumb) : undefined;
-  const label = clip.gap
-    ? '빈 공간'
-    : clip.fill
-    ? fillName(clip.fill)
-    : clip.compound
-    ? '⧉ ' + (def?.name ?? '묶음')
-    : clip.board
-    ? '▦ ' + (clip.board.title || BOARD_KINDS.find((k) => k.id === clip.board!.kind)?.name || '자료')
-    : clip.text
-    ? clip.text.content.replace(/\n/g, ' ')
-    : clip.sticker
-      ? clip.sticker.kind === 'emoji' ? clip.sticker.value : STICKER_NAME(clip.sticker.value)
-      : clip.effect
-        ? EFFECTS.find((e) => e.id === clip.effect!.type)?.name ?? clip.effect.type
-        : m?.name ?? '';
+  const label = (clip.compound ? '⧉ ' : clip.board ? '▦ ' : '') + clipName(project, clip);
+  const found = useFind((s) => s.lit.has(clip.id));
   return (
     <div
-      className={`clip clip-${kind} ${clip.gap || clip.fill === EMPTY ? 'clip-gap' : clip.fill ? 'clip-fill' : ''} ${clip.compound ? 'clip-compound' : ''} ${clip.disabled ? 'disabled-clip' : ''} ${hasWave ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${track.locked ? 'locked' : ''}`}
+      className={`clip clip-${kind} ${clip.gap || clip.fill === EMPTY ? 'clip-gap' : clip.fill ? 'clip-fill' : ''} ${clip.compound ? 'clip-compound' : ''} ${clip.disabled ? 'disabled-clip' : ''} ${hasWave ? 'has-wave' : ''} ${selected ? 'selected' : ''} ${found ? 'found' : ''} ${track.locked ? 'locked' : ''}`}
       style={{
         left: HEAD_W + clip.start * zoom,
         width: Math.max(4, clip.duration * zoom),
@@ -579,6 +566,7 @@ export function Timeline() {
   };
   const rows = displayOrder(project);
   const duration = projectDuration(project);
+  const finding = useFind((s) => s.open);
   const [viewW, setViewW] = useState(800);
   const [viewH, setViewH] = useState(300);
 
@@ -1300,6 +1288,7 @@ export function Timeline() {
           </>
         )}
         <span className="grow" />
+        <button className={`icon-btn find-btn ${finding ? 'on' : ''}`} title="글자로 클립 찾기·바꾸기 (⌘F)" onClick={(e) => { e.currentTarget.blur(); if (finding) closeFind(); else openFind(); }}><Icon name="search" /></button>
         <ClipLookButton />
         <button className={`icon-btn ${skimOn ? 'on' : ''}`} title="훑어보기 (S): 마우스를 클립 위로 움직이면 그 장면이 바로 보여요" onClick={() => useStore.getState().setSkimOn(!skimOn)}><Icon name="skim" /></button>
         <button className={`icon-btn ${snapOn ? 'on' : ''}`} title="자석 (N)" onClick={() => setSnapOn(!snapOn)}><Icon name="magnet" /></button>
@@ -1308,6 +1297,8 @@ export function Timeline() {
         <button className="icon-btn" title="확대 (Ctrl/⌘ =)" onClick={() => setZoom(zoom * 1.4)}><Icon name="zoomIn" /></button>
         <button className="tool-btn" title="전체 보기 (Shift+Z)" onClick={() => setZoom(viewW / Math.max(5, duration + 2))}>맞춤</button>
       </div>
+      <div className="tl-body">
+      <FindPanel />
       <div
         className={`tl-scroll tool-${tool} ${altDown ? 'alt-down' : ''}`}
         ref={scrollRef}
@@ -1463,6 +1454,7 @@ export function Timeline() {
           {snapLine !== null && <div className="snap-line" style={{ left: HEAD_W + snapLine * zoom, height: totalH }} />}
           {bladeX !== null && <div className="blade-line" style={{ left: HEAD_W + bladeX * zoom, height: totalH }} />}
         </div>
+      </div>
       </div>
     </div>
   );
