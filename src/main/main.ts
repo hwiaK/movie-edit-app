@@ -121,6 +121,8 @@ function buildMenu() {
       { label: '붙여넣기', accelerator: 'CmdOrCtrl+V', click: forward('paste') },
       { label: '속성 붙여넣기…', accelerator: 'Shift+CmdOrCtrl+V', click: forward('pasteAttributes') },
       { label: '모두 선택', accelerator: 'CmdOrCtrl+A', click: forward('selectAll') },
+      { type: 'separator' },
+      { label: '찾기 및 바꾸기…', accelerator: 'CmdOrCtrl+F', click: forward('find') },
     ],
   };
   const template: Electron.MenuItemConstructorOptions[] = [];

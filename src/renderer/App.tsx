@@ -6,6 +6,7 @@ import { Editor } from './ui/Editor';
 import { saveNow, startAutosave } from './lib/persist';
 import { UpdateBanner } from './ui/UpdateBanner';
 import { dialogOpen, isTextEditing } from './lib/keys';
+import { openFind } from './lib/find';
 import { copySelected, cutSelected, paste } from './lib/actions';
 import { openProjectFile, saveProjectFile } from './lib/projectFile';
 
@@ -13,6 +14,11 @@ import { openProjectFile, saveProjectFile } from './lib/projectFile';
 function onMenuCommand(cmd: string) {
   if (cmd === 'openFile') return void openProjectFile();
   if (cmd === 'saveFile' || cmd === 'saveArchive') return void saveProjectFile(cmd === 'saveArchive');
+  if (cmd === 'find') {
+    const s = useStore.getState();
+    if (s.screen === 'editor' && !s.viewerFull && !dialogOpen()) openFind();
+    return;
+  }
   if (isTextEditing(document.activeElement)) {
     // a page may not paste by itself (nor copy when a menu asks): the window does it
     window.moa.editText(cmd === 'pasteAttributes' ? 'paste' : cmd);
