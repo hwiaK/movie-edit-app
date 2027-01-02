@@ -11,7 +11,7 @@ export type AttrCat =
 export const ATTR_CATS: { id: AttrCat; name: string; detail: string }[] = [
   { id: 'transform', name: '위치·크기·회전·불투명도', detail: '키프레임 포함' },
   { id: 'fit', name: '화면 채우기·자르기·반전', detail: '' },
-  { id: 'filter', name: '필터·조정', detail: '밝기, 대비, 채도 등' },
+  { id: 'filter', name: '필터·조정', detail: 'LUT, 밝기, 대비, 채도 등' },
   { id: 'chroma', name: '크로마키', detail: '' },
   { id: 'mask', name: '마스크', detail: '' },
   { id: 'blend', name: '혼합 모드', detail: '' },
@@ -51,7 +51,7 @@ export function defaultCats(src: Clip, p: Project): AttrCat[] {
   if (t.x !== 0.5 || t.y !== 0.5 || t.scale !== 1 || t.rotation !== 0 || t.opacity !== 1 || Object.keys(src.keyframes).some((k) => k !== 'volume')) changed.push('transform');
   if (src.fit !== 'fit' || src.flipH || src.flipV || src.crop.l || src.crop.r || src.crop.t || src.crop.b) changed.push('fit');
   const f = src.filter;
-  if (f.preset || f.brightness || f.contrast || f.saturation || f.temperature || f.hue || f.blur || f.vignette) changed.push('filter');
+  if (f.preset || f.lut || f.brightness || f.contrast || f.saturation || f.temperature || f.hue || f.blur || f.vignette) changed.push('filter');
   if (src.chroma) changed.push('chroma');
   if (src.mask) changed.push('mask');
   if (src.blend) changed.push('blend');

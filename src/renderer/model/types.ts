@@ -32,7 +32,12 @@ export interface Transform {
   opacity: number;
 }
 
+/** a LUT (.cube colour table from the user's list) worn by a clip */
+export interface LutUse { id: string; name: string; strength: number } // strength 0..1
+
 export interface FilterSettings {
+  /** drawn before the other filter settings */
+  lut?: LutUse;
   preset: string | null;
   intensity: number; // 0..1, strength of the preset
   brightness: number; // -1..1
@@ -164,7 +169,7 @@ export interface Clip {
   fadeOut: number;
   reversedPath?: string;
   /** speed curve: the clip plays a re-timed copy; the original media range is kept so the curve can be changed or removed */
-  /** colour LUT applied by ffmpeg: the clip plays a graded copy whose time 0 is `offset` in the original media */
+  /** older projects: colour LUT applied by ffmpeg (new ones use filter.lut): the clip plays a graded copy whose time 0 is `offset` in the original media */
   lut?: { id: string; name: string; strength: number; mediaId: string; offset: number };
   /** stabilized: the clip plays a steadied copy whose time 0 is `offset` in the original media */
   stab?: { level: number; mediaId: string; offset: number };

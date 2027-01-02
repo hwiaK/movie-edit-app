@@ -15,10 +15,12 @@ import { copyAttributes, openPasteAttributes } from '../lib/attributes';
 import { afterOf, beforeOf, blendsSound, standsStill } from '../model/transition';
 import { propValue, transitionDefaultDir } from '../render/compositor';
 import {
-  SPEED_CURVES, VOICE_PRESETS, applyTransition, setTransitionSpan, setClipSpeed, setSpeedCurve, setStabilize, setLut, speakTextClips, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, pickFill, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
+  SPEED_CURVES, VOICE_PRESETS, applyTransition, setTransitionSpan, setClipSpeed, setSpeedCurve, setStabilize, applyLutFilter, speakTextClips, applyStyleToAllCaptions, detachAudio, setVoice, hasKeyframeAt, pickBackgroundImage, pickCoverImage, pickFill, replaceClipMedia, saveFrameAsPhoto, setAnimProp, setCoverFromFrame, toggleKeyframe,
 } from '../lib/actions';
 import { mediaUrl } from '../lib/util';
 import { deleteKeys, jumpToKey, keyBeside, KeyProp, keyTimes, MOTION, onKey } from '../lib/keyframes';
+import { addLuts, lutMissing, onLutReady, refreshLuts, useLuts } from '../lib/luts';
+import { lutOf } from './LutPanel';
 import { Icon } from './icons';
 import { FontPicker } from './FontPicker';
 import { BoardDataEditor } from './BoardPanel';
@@ -739,48 +741,36 @@ function AnimSection({ clip }: { clip: Clip }) {
   );
 }
 
-function LutBox({ clip, project }: { clip: Clip; project: Project }) {
-  const [luts, setLuts] = useState<{ id: string; name: string }[]>([]);
-  const [strength, setStrength] = useState(clip.lut?.strength ?? 1);
-  useEffect(() => { window.moa.lutList().then(setLuts).catch(() => {}); }, []);
-  const isVideo = clip.lut || mediaOf(project, clip)?.kind === 'video';
-  if (!isVideo) return null;
-  const add = async () => {
-    try {
-      const added = await window.moa.lutImport();
-      setLuts(await window.moa.lutList());
-      if (added[0]) setLut(clip.id, added[0], strength);
-    } catch (e) { S().showToast(String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
-  };
+function LutBox({ clip }: { clip: Clip }) {
+  const { list } = useLuts();
+  const [, redraw] = useState(0);
+  useEffect(() => { refreshLuts(); return onLutReady(() => redraw((n) => n + 1)); }, []);
+  const now = lutOf(clip);
+  const live = clip.filter.lut;
+  const chips = now && !list.some((l) => l.id === now.id) ? [...list, now] : list;
   return (
     <div className="lut-box">
-      <h4>LUT (카메라 색 되살리기)</h4>
-      <p className="hint">DJI D-Log M, 아이폰 Apple Log처럼 "로그"로 찍어 회색빛으로 탁한 영상에 써요. 카메라 회사에서 받은 .cube 파일을 한 번 불러오면 계속 쓸 수 있어요. 일반 모드로 찍은 영상에는 필요 없어요.</p>
+      <h4>LUT</h4>
       <div className="anim-chips">
-        <button className={!clip.lut ? 'on' : ''} onClick={() => setLut(clip.id, null)}>끄기</button>
-        {luts.map((l) => (
-          <button key={l.id} className={clip.lut?.id === l.id ? 'on' : ''} title="오른쪽 클릭: 목록에서 지우기" onClick={() => setLut(clip.id, l, strength)}
-            onContextMenu={async (e) => { e.preventDefault(); if (confirm(`"${l.name}" LUT를 목록에서 지울까요?`)) { await window.moa.lutRemove(l.id); setLuts(await window.moa.lutList()); } }}>
-            {l.name}
-          </button>
+        <button className={!now ? 'on' : ''} onClick={() => applyLutFilter(null)}>끄기</button>
+        {chips.map((l) => (
+          <button key={l.id} className={now?.id === l.id ? 'on' : ''} title={l.name} onClick={() => applyLutFilter(l)}>{l.name}</button>
         ))}
-        <button onClick={add}>+ LUT 불러오기…</button>
+        <button onClick={async () => { const added = await addLuts(); if (added.length === 1) applyLutFilter(added[0]); }}>+ LUT 가져오기…</button>
       </div>
-      <div className="anim-chips">
-        <span className="muted" style={{ alignSelf: 'center' }}>세기</span>
-        {[0.5, 0.75, 1].map((k) => (
-          <button key={k} className={Math.abs(strength - k) < 0.01 ? 'on' : ''} onClick={() => { setStrength(k); if (clip.lut) setLut(clip.id, { id: clip.lut.id, name: clip.lut.name }, k); }}>{Math.round(k * 100)}%</button>
-        ))}
-      </div>
+      {live && lutMissing(live.id) && <p className="hint">이 LUT 파일이 이 컴퓨터에 없어서 원래 색으로 보여요. .cube 파일을 다시 가져와 주세요.</p>}
+      {live && <Slider label="LUT 세기" value={live.strength} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { if (c.filter.lut) c.filter.lut.strength = v; })} unit={U.pct} />}
+      {clip.lut && <p className="hint">이전 버전에서 넣은 LUT예요. 위에서 한 번 더 누르면 세기를 바로 조절할 수 있게 바뀌어요.</p>}
+      {!now && <p className="hint">DJI D-Log M, Apple Log처럼 회색빛으로 찍힌 영상의 색을 살리거나, 내려받은 색감 LUT를 입힐 때 써요.</p>}
     </div>
   );
 }
 
-function FilterSection({ clip, project }: { clip: Clip; project: Project }) {
+function FilterSection({ clip }: { clip: Clip }) {
   const f = clip.filter;
   return (
     <section>
-      <LutBox clip={clip} project={project} />
+      <LutBox clip={clip} />
       <h4>필터</h4>
       <div className="preset-chips">
         <button className={!f.preset ? 'on' : ''} onClick={() => edit(clip.id, (c) => { c.filter.preset = null; }, false)}>원본</button>
@@ -799,7 +789,7 @@ function FilterSection({ clip, project }: { clip: Clip; project: Project }) {
       <Slider label="색조" value={f.hue} min={-180} max={180} step={1} onChange={(v) => edit(clip.id, (c) => { c.filter.hue = v; })} unit={U.deg} />
       <Slider label="흐림" value={f.blur} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.blur = v; })} unit={U.k100} />
       <Slider label="비네팅" value={f.vignette} min={0} max={1} onChange={(v) => edit(clip.id, (c) => { c.filter.vignette = v; })} unit={U.k100} />
-      <button className="wide-btn" onClick={() => edit(clip.id, (c) => { c.filter = { ...defaultFilter(), preset: c.filter.preset, intensity: c.filter.intensity }; }, false)}>조정값 초기화</button>
+      <button className="wide-btn" onClick={() => edit(clip.id, (c) => { c.filter = { ...defaultFilter(), lut: c.filter.lut, preset: c.filter.preset, intensity: c.filter.intensity }; }, false)}>조정값 초기화</button>
     </section>
   );
 }
@@ -1078,7 +1068,7 @@ export function Inspector() {
         {active === 'audio' && <AudioSection clip={c} project={project} time={time} />}
         {active === 'speed' && <SpeedSection clip={c} project={project} />}
         {active === 'anim' && <AnimSection clip={c} />}
-        {active === 'filter' && <FilterSection clip={c} project={project} />}
+        {active === 'filter' && <FilterSection clip={c} />}
         {active === 'transition' && <TransitionSection clip={c} project={project} />}
         {active === 'effect' && <EffectSection clip={c} />}
       </div>

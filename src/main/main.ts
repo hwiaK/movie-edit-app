@@ -14,6 +14,7 @@ import { aiAsk, aiModels, aiOpen, aiSetGeminiKey, aiStatus } from './ai';
 import { cancelSignIn, signIn as chatgptSignIn, signOut as chatgptSignOut } from './chatgpt';
 import { keyStatus as claudeKeyStatus, pickShorts, setKey as claudeSetKey, ShortsAsk } from './claude';
 import { HISS_N, isHiss } from './hiss';
+import { LUT_ID, LutShelf } from './luts';
 
 // ffmpeg binary that ships with the app. When packaged, it lives outside the asar archive.
 function ffmpegPath(): string {
@@ -41,6 +42,7 @@ const dirs = {
   cache: () => path.join(dataDir(), 'cache'),
   luts: () => path.join(dataDir(), 'luts'),
 };
+const luts = new LutShelf(dirs.luts);
 
 const MIME: Record<string, string> = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
@@ -588,39 +590,21 @@ function registerIpc() {
   });
 
   // ---- LUTs (.cube colour tables, e.g. DJI D-Log M or Apple Log to normal colour) ----
-  // kept in <userData>/luts as lut-<hash>.cube with a .json side file holding the display name
-  const listLuts = async () => {
-    const out: { id: string; name: string }[] = [];
-    for (const f of await fsp.readdir(dirs.luts()).catch(() => [] as string[])) {
-      if (!f.endsWith('.json')) continue;
-      try { out.push(JSON.parse(await fsp.readFile(path.join(dirs.luts(), f), 'utf8'))); } catch { /* skip */ }
-    }
-    return out.sort((a, b) => a.name.localeCompare(b.name));
-  };
-  ipcMain.handle('lut:list', () => listLuts());
+  ipcMain.handle('lut:list', () => luts.list());
+  ipcMain.handle('lut:read', (_e, id: string) => luts.read(id));
+  ipcMain.handle('lut:add', (_e, paths: string[]) => luts.add(paths));
   ipcMain.handle('lut:import', async () => {
-    const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'LUT (.cube)', extensions: ['cube'] }] });
-    if (r.canceled) return [];
-    const added: { id: string; name: string }[] = [];
-    for (const file of r.filePaths) {
-      const text = await fsp.readFile(file, 'utf8');
-      if (!/LUT_3D_SIZE/i.test(text)) throw new Error(path.basename(file) + ': 3D LUT(.cube)가 아니에요');
-      const id = 'lut-' + hashKey(text.length, text.slice(0, 2000), text.slice(-2000));
-      await fsp.writeFile(path.join(dirs.luts(), id + '.cube'), text);
-      const meta = { id, name: path.basename(file).replace(/\.cube$/i, '') };
-      await fsp.writeFile(path.join(dirs.luts(), id + '.json'), JSON.stringify(meta));
-      added.push(meta);
-    }
-    return added;
+    const r = await dialog.showOpenDialog(win!, {
+      // on a Mac one window picks files and folders alike
+      properties: ['openFile', 'multiSelections', ...(process.platform === 'darwin' ? ['openDirectory' as const] : [])],
+      filters: [{ name: 'LUT (.cube)', extensions: ['cube'] }],
+    });
+    return r.canceled ? { added: [], failed: [] } : luts.add(r.filePaths);
   });
-  ipcMain.handle('lut:remove', async (_e, id: string) => {
-    if (!/^lut-[0-9a-f]+$/.test(id)) return;
-    await fsp.unlink(path.join(dirs.luts(), id + '.cube')).catch(() => {});
-    await fsp.unlink(path.join(dirs.luts(), id + '.json')).catch(() => {});
-  });
+  ipcMain.handle('lut:remove', (_e, id: string) => luts.remove(id));
   // makes a colour-corrected copy of a clip range: the LUT is applied by ffmpeg on the original (10-bit) pictures
   ipcMain.handle('media:applyLut', async (_e, file: string, inT: number, outT: number, lutId: string, strength: number) => {
-    if (!/^lut-[0-9a-f]+$/.test(lutId)) throw new Error('bad lut');
+    if (!LUT_ID.test(lutId)) throw new Error('bad lut');
     const out = path.join(dirs.cache(), `graded-${hashKey(file, inT, outT, lutId, strength)}.mp4`);
     if (fs.existsSync(out)) return out;
     const info = await probe(file);
@@ -629,9 +613,7 @@ function registerIpc() {
       const m = /time=(\d+:\d+:[\d.]+)/.exec(s);
       if (m) send('media:proxyProgress', { file, progress: Math.min(1, parseTime(m[1]) / dur) });
     };
-    const k = Math.max(0, Math.min(1, strength));
-    const lut = `lut3d=file=${lutId}.cube:interp=tetrahedral`;
-    const vf = k >= 0.999 ? `${lut},format=yuv420p` : `split[a][b];[b]${lut}[l];[a][l]blend=all_expr='A+(B-A)*${k.toFixed(3)}',format=yuv420p`;
+    const vf = lutChain(lutId, strength) + ',format=yuv420p';
     const args = ['-y', '-ss', String(inT), '-to', String(outT), '-i', file, '-vf', vf, '-c:v', 'libx264', '-preset', 'fast', '-crf', '15'];
     if (info.hasAudio) args.push('-c:a', 'aac', '-b:a', '192k');
     args.push(out + '.part.mp4');
@@ -1068,7 +1050,9 @@ function registerIpc() {
       filters: [{ name: 'Movie Edit App Template', extensions: ['moatpl'] }],
     });
     if (r.canceled || !r.filePath) return false;
-    await fsp.writeFile(r.filePath, json, 'utf8');
+    // the LUTs it uses go along, so the template looks the same on another computer
+    const packed = await luts.pack(json);
+    await fsp.writeFile(r.filePath, packed.length ? JSON.stringify({ ...JSON.parse(json), luts: packed }) : json, 'utf8');
     return true;
   });
   ipcMain.handle('template:importFile', async () => {
@@ -1079,8 +1063,12 @@ function registerIpc() {
     if (r.canceled) return [];
     const out: string[] = [];
     for (const f of r.filePaths) {
-      const text = await fsp.readFile(f, 'utf8');
-      if (text.length > 20 * 1024 * 1024) continue; // refuse oversized files
+      let text = await fsp.readFile(f, 'utf8');
+      if (text.length > 60 * 1024 * 1024) continue; // refuse oversized files
+      try {
+        const { luts: packed, ...rest } = JSON.parse(text);
+        if (packed) { await luts.unpack(packed); text = JSON.stringify(rest); }
+      } catch { /* not a template: the page says so */ }
       out.push(text);
     }
     return out;
@@ -1149,7 +1137,7 @@ else app.on('second-instance', (_e, argv) => { const f = argv.find((a) => /\.moa
 
 type PMedia = { id: string; path: string; playPath: string; name: string; thumb?: string };
 type PTrack = { clips: { sticker?: { kind: string; value: string }; voice?: { file: string } }[] };
-type PFile = { id: string; name: string; media: PMedia[]; tracks: PTrack[]; compounds?: Record<string, { tracks?: PTrack[] }>; savedFrom?: string };
+type PFile = { id: string; name: string; media: PMedia[]; tracks: PTrack[]; compounds?: Record<string, { tracks?: PTrack[] }>; savedFrom?: string; luts?: unknown };
 /** every clip, also the ones inside compound clips */
 const clipsOf = (p: PFile) => [...p.tracks, ...Object.values(p.compounds ?? {}).flatMap((d) => d.tracks ?? [])].flatMap((t) => t.clips ?? []);
 const exists = (p: string) => fsp.access(p).then(() => true, () => false);
@@ -1165,6 +1153,8 @@ async function saveProjectFile(json: string, name: string, archive: boolean): Pr
   });
   if (r.canceled || !r.filePath) return null;
   const p = JSON.parse(json) as PFile;
+  const packed = await luts.pack(json);
+  if (packed.length) p.luts = packed;
   if (!archive) {
     const out = /\.moa$/i.test(r.filePath) ? r.filePath : r.filePath + '.moa';
     await fsp.writeFile(out, JSON.stringify(p), 'utf8');
@@ -1279,6 +1269,8 @@ async function openProjectFile(file?: string): Promise<{ json: string; file: str
   }
   const p = JSON.parse(await fsp.readFile(file, 'utf8')) as PFile;
   if (!Array.isArray(p.media) || !Array.isArray(p.tracks)) throw new Error('Movie Edit App 프로젝트 파일이 아니에요');
+  await luts.unpack(p.luts);
+  delete p.luts;
   const dir = path.dirname(file);
   // where every referenced file is now: relative to the .moa, as saved, or next to the .moa
   const resolve = async (src: string): Promise<string | null> => {
@@ -1359,16 +1351,24 @@ interface Decoder {
 }
 const decoders = new Map<string, Decoder>();
 
+/** ffmpeg filters for a LUT at some strength; run in the luts folder, so no path needs escaping */
+function lutChain(id: string, strength: number) {
+  const k = Math.max(0, Math.min(1, strength)), lut = `lut3d=file=${id}.cube:interp=tetrahedral`;
+  return k >= 0.999 ? lut : `split[a][b];[b]${lut}[l];[l][a]blend=all_mode=normal:all_opacity=${k.toFixed(3)}`;
+}
+
 ipcMain.handle(
   'decoder:open',
-  (_e, id: string, o: { path: string; in: number; sourceLen: number; speed: number; fps: number; width: number; height: number }) => {
+  (_e, id: string, o: { path: string; in: number; sourceLen: number; speed: number; fps: number; width: number; height: number; lut?: { id: string; strength: number } }) => {
     const vf = [
       `setpts=(PTS-STARTPTS)/${o.speed.toFixed(6)}`,
       `fps=${o.fps}`,
       `scale=${o.width}:${o.height}:flags=bicubic`,
+      // the LUT works on the camera's full colour depth (10-bit log footage would show steps in the sky otherwise)
+      ...(o.lut && LUT_ID.test(o.lut.id) ? ['format=gbrp16le', lutChain(o.lut.id, o.lut.strength)] : []),
     ].join(',');
     const args = ['-v', 'error', '-ss', o.in.toFixed(4), '-t', o.sourceLen.toFixed(4), '-i', o.path, '-an', '-vf', vf, '-f', 'rawvideo', '-pix_fmt', 'rgba', 'pipe:1'];
-    const proc = spawn(ffmpegPath(), args, { windowsHide: true });
+    const proc = spawn(ffmpegPath(), args, { windowsHide: true, cwd: o.lut ? dirs.luts() : undefined });
     const d: Decoder = { proc, frameSize: o.width * o.height * 4, chunks: [], buffered: 0, ended: false, waiter: null };
     proc.stdout.on('data', (c: Buffer) => {
       d.chunks.push(c);
