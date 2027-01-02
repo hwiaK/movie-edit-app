@@ -5,6 +5,7 @@ import { useStore } from '../model/store';
 import { flatten } from '../model/compound';
 import { Clip, Project } from '../model/types';
 import { renderFrame } from '../render/compositor';
+import { onLutReady } from '../lib/luts';
 import { PreviewSources } from '../render/previewSources';
 
 export interface TrimSide { clip: Clip; /** which end of the clip to show */ edge: 'first' | 'last'; label: string }
@@ -37,7 +38,8 @@ function Pane({ side, which }: { side: TrimSide | null; which: 'left' | 'right' 
     ps.onUpdate = () => requestAnimationFrame(draw);
     src.current = ps;
     draw();
-    return () => { src.current = null; ps.dispose(); };
+    const offLut = onLutReady(ps.onUpdate);
+    return () => { offLut(); src.current = null; ps.dispose(); };
   }, []);
   useEffect(draw);
   const k = Math.min(1, 640 / Math.max(project.width, project.height));

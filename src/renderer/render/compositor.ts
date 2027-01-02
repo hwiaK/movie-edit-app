@@ -7,6 +7,7 @@ import { AnimProp, Clip, FilterSettings, Project, TextStyle, Track } from '../mo
 import { FILTER_PRESETS } from '../model/defaults';
 import { defOf, innerView } from '../model/compound';
 import { drawTextAtOrigin, isRich, LETTER_INS, loopMods, measureText } from './textArt';
+import { withLut } from './lut';
 import { applyEffect2, effectShape } from './effects2';
 import { clamp, easeInOut, easeOut, easeOutBack, lerp } from '../lib/util';
 
@@ -14,6 +15,8 @@ export interface Drawable {
   img: CanvasImageSource;
   w: number;
   h: number;
+  /** already in the colours of its clip's LUT */
+  graded?: boolean;
 }
 
 export interface SourceProvider {
@@ -275,13 +278,16 @@ function drawClip(
     target.fillText(clip.sticker.value, 0, px * 0.05);
   } else if (d) {
     target.filter = cssFilter(rf, blurPx);
-    const src = clip.chroma ? chromaKey(d, clip.chroma, clip.crop) : null;
-    if (src) {
+    // the key colour is looked for in the camera's own colours, so the LUT comes after it
+    const keyed = clip.chroma ? chromaKey(d, clip.chroma, clip.crop) : null;
+    if (keyed) {
+      const src = withLut(keyed, clip.filter.lut);
       target.drawImage(src.img, 0, 0, src.w, src.h, -size.w / 2, -size.h / 2, size.w, size.h);
     } else {
-      const sx = d.w * clip.crop.l, sy = d.h * clip.crop.t;
-      const sw = d.w * (1 - clip.crop.l - clip.crop.r), sh = d.h * (1 - clip.crop.t - clip.crop.b);
-      target.drawImage(d.img, sx, sy, sw, sh, -size.w / 2, -size.h / 2, size.w, size.h);
+      const pic = withLut(d, clip.filter.lut);
+      const sx = pic.w * clip.crop.l, sy = pic.h * clip.crop.t;
+      const sw = pic.w * (1 - clip.crop.l - clip.crop.r), sh = pic.h * (1 - clip.crop.t - clip.crop.b);
+      target.drawImage(pic.img, sx, sy, sw, sh, -size.w / 2, -size.h / 2, size.w, size.h);
     }
   }
   target.restore();
@@ -372,14 +378,15 @@ function drawClip(
       ctx.rotate((rot * Math.PI) / 180);
       ctx.scale(scale * (clip.flipH ? -1 : 1), scale * (clip.flipV ? -1 : 1));
       ctx.filter = cssFilter(rf, blurPx + (cut.blur * Math.min(W, H)) / 1080 * 30);
-      const sx = d.w * clip.crop.l, sy = d.h * clip.crop.t;
-      const sw = d.w * (1 - clip.crop.l - clip.crop.r), sh = d.h * (1 - clip.crop.t - clip.crop.b);
+      const pic = withLut(d, clip.filter.lut);
+      const sx = pic.w * clip.crop.l, sy = pic.h * clip.crop.t;
+      const sw = pic.w * (1 - clip.crop.l - clip.crop.r), sh = pic.h * (1 - clip.crop.t - clip.crop.b);
       // keep the blur inside the clip's frame and draw it a bit larger so the edges don't fade out
       ctx.beginPath();
       ctx.rect(-size.w / 2, -size.h / 2, size.w, size.h);
       ctx.clip();
       const k = 1.08;
-      ctx.drawImage(d.img, sx, sy, sw, sh, (-size.w * k) / 2, (-size.h * k) / 2, size.w * k, size.h * k);
+      ctx.drawImage(pic.img, sx, sy, sw, sh, (-size.w * k) / 2, (-size.h * k) / 2, size.w * k, size.h * k);
       ctx.restore();
     }
     ctx.save();
@@ -954,7 +961,7 @@ function compoundPicture(clip: Clip, t: number, W: number, H: number, provider: 
 /** the picture for a blurred background: the clip's own video or photo, inside a compound clip the lowest one */
 function backdropOf(p: Project, clip: Clip, t: number, provider: SourceProvider): Drawable | null {
   if (clip.disabled) return null;
-  if (!clip.compound) return clip.mediaId ? provider.visual(clip, t) : null;
+  if (!clip.compound) { const d = clip.mediaId ? provider.visual(clip, t) : null; return d && withLut(d, clip.filter.lut); }
   const v = innerView(p, clip), it = clip.in + (t - clip.start) * clip.speed;
   for (const tr of v.tracks) {
     if (tr.kind === 'audio' || tr.hidden) continue;
@@ -1006,7 +1013,7 @@ export function renderFrame(
     if (d) {
       const k = Math.max(W / d.w, H / d.h) * 1.1;
       ctx.filter = `blur(${((Math.min(W, H) / 1080) * 40).toFixed(1)}px) brightness(0.8)`;
-      ctx.drawImage(d.img, W / 2 - (d.w * k) / 2, H / 2 - (d.h * k) / 2, d.w * k, d.h * k);
+      ctx.drawImage(d.img, 0, 0, d.w, d.h, W / 2 - (d.w * k) / 2, H / 2 - (d.h * k) / 2, d.w * k, d.h * k);
       ctx.filter = 'none';
     }
   }

@@ -4,6 +4,7 @@ import { useStore } from '../model/store';
 import { Box, renderFrame } from '../render/compositor';
 import { ensureProjectFonts } from '../lib/fonts';
 import { loadSegmenter, onSegmenterReady } from '../lib/segment';
+import { ensureLuts, onLutReady } from '../lib/luts';
 import { PreviewSources } from '../render/previewSources';
 import { ASPECTS, projectDuration } from '../model/defaults';
 import { findClip } from '../model/ops';
@@ -28,6 +29,7 @@ export async function captureFrame(): Promise<ArrayBuffer | null> {
   const src = previewSourcesRef.current;
   if (!s.project || !src) return null;
   await ensureProjectFonts(flatten(s.project));
+  await ensureLuts(s.project);
   const c = new OffscreenCanvas(s.project.width, s.project.height);
   renderFrame(c.getContext('2d')!, s.project, s.time, src);
   const blob = await c.convertToBlob({ type: 'image/png' });
@@ -40,6 +42,7 @@ export async function captureClip(clipId: string, t: number, withBackground: boo
   const src = previewSourcesRef.current;
   const f = p && findClip(p, clipId);
   if (!p || !f || !src) return null;
+  await ensureLuts(p);
   const clip = { ...f.clip, transition: undefined, animIn: undefined, animOut: undefined };
   const c = new OffscreenCanvas(p.width, p.height);
   renderFrame(c.getContext('2d')!, { ...p, background: withBackground ? p.background : 'transparent', tracks: [{ ...f.track, hidden: false, clips: [clip] }] }, t, src);
@@ -269,12 +272,14 @@ export function Preview() {
     if (s0.project) ensureProjectFonts(flatten(s0.project)).then(request);
     // the person-segmentation model loads on demand; redraw once it is ready
     const offSeg = onSegmenterReady(request);
+    const offLut = onLutReady(request);
     const needSeg = (p: typeof s0.project) => !!p && p.tracks.some((t) => t.clips.some((c) => c.cutout));
     if (needSeg(s0.project)) loadSegmenter();
     const unsubSeg = useStore.subscribe((s, prev) => { if (s.project !== prev.project && needSeg(s.project)) loadSegmenter(); });
     return () => {
       document.fonts?.removeEventListener?.('loadingdone', onFonts);
       offSeg();
+      offLut();
       unsubSeg();
       unsub();
       src.dispose();

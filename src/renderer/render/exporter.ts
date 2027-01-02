@@ -1,6 +1,7 @@
 import { Clip, Media, Project } from '../model/types';
 import { projectDuration } from '../model/defaults';
 import { ensureProjectFonts } from '../lib/fonts';
+import { ensureLuts } from '../lib/luts';
 import { loadSegmenter } from '../lib/segment';
 import { Drawable, SourceProvider, clipsNeedingSource, renderFrame } from './compositor';
 import { ImageCache, stickerSrc } from './previewSources';
@@ -25,7 +26,7 @@ class ExportSources implements SourceProvider {
   images = new ImageCache();
   image(src: string) { return this.images.get(src); }
   private decoders = new Map<string, {
-    id: string; canvas: OffscreenCanvas; w: number; h: number; index: number; ended: boolean; tail: number; t0: number;
+    id: string; canvas: OffscreenCanvas; w: number; h: number; index: number; ended: boolean; tail: number; t0: number; graded: boolean;
   }>();
   constructor(private project: Project, private fps: number, private W: number, private H: number) {}
 
@@ -41,7 +42,7 @@ class ExportSources implements SourceProvider {
     if (m.kind === 'image') return this.images.get(mediaUrl(m.playPath));
     const d = this.decoders.get(clip.id);
     if (!d || d.index < 0) return null;
-    return { img: d.canvas, w: d.w, h: d.h };
+    return { img: d.canvas, w: d.w, h: d.h, graded: d.graded };
   }
 
   /** advance decoders so every clip needed at time t has its frame ready */
@@ -59,11 +60,13 @@ class ExportSources implements SourceProvider {
         const long = Math.max(this.W, this.H) * 1.25;
         const k = Math.min(1, long / Math.max(m.width, m.height));
         const w = even(m.width * k), h = even(m.height * k);
+        // ffmpeg puts the LUT on (full colour depth), unless the original colours are still needed for a colour key
+        const lut = c.chroma ? undefined : c.filter.lut;
         const id = c.id + '-' + Math.random().toString(36).slice(2, 7);
         await window.moa.decoderOpen(id, {
-          path: m.playPath, in: c.in - head * c.speed, sourceLen: (c.duration + head + tail) * c.speed + 0.1, speed: c.speed, fps: this.fps, width: w, height: h,
+          path: m.playPath, in: c.in - head * c.speed, sourceLen: (c.duration + head + tail) * c.speed + 0.1, speed: c.speed, fps: this.fps, width: w, height: h, lut,
         });
-        d = { id, canvas: new OffscreenCanvas(w, h), w, h, index: -1, ended: false, tail, t0: c.start - head };
+        d = { id, canvas: new OffscreenCanvas(w, h), w, h, index: -1, ended: false, tail, t0: c.start - head, graded: !!lut };
         this.decoders.set(c.id, d);
       }
       const want = Math.floor((t - d.t0) * this.fps + 1e-6);
@@ -141,6 +144,8 @@ export function runExport(project: Project, opts: ExportOptions, onProgress: (p:
     }
     await src.images.preload(imgs);
     await ensureProjectFonts(flat);
+    const lost = await ensureLuts(project);
+    if (lost.length) throw new Error(`LUT 파일이 없어요: ${lost.join(', ')}. 필터 탭에서 다시 가져오거나 클립에서 LUT를 빼 주세요`);
     if (flat.tracks.some((t) => t.clips.some((c) => c.cutout))) await loadSegmenter();
 
     await window.moa.exportStart({

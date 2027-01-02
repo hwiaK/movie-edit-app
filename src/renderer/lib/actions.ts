@@ -1,3 +1,4 @@
+import { addLuts } from './luts';
 import { afterOf, beforeOf, ridingIds, setTransition, settleTransitions } from '../model/transition';
 import { rippleDelete } from './autocut';
 import { useStore } from '../model/store';
@@ -28,11 +29,14 @@ export async function importMedia(paths?: string[]) {
     picked = x.files;
   }
   // subtitle files (.srt/.vtt) become caption clips instead of media, like Final Cut
+  // LUT files go to the filter tab
+  const cubes = picked.filter((f) => /\.cube$/i.test(f));
+  if (cubes.length && (await addLuts(cubes)).length) S().setLeftTab('filter');
   const subs = picked.filter((f) => /\.(srt|vtt)$/i.test(f));
   for (const f of subs) {
     try { importCaptionText(await window.moa.readCaptions(f), f.split(/[\\/]/).pop()); } catch (e) { console.error(e); S().showToast('자막 파일을 읽지 못했어요'); }
   }
-  const list = picked.filter((f) => !subs.includes(f));
+  const list = picked.filter((f) => !subs.includes(f) && !cubes.includes(f));
   if (!list.length) return [];
   const media = await importFiles(list);
   if (media.length) {
@@ -568,10 +572,37 @@ export function setTransitionSpan(id: string, pre: number, post: number, hold?: 
   changeTransitions((p) => { setTransition(p, id, { ...look, pre, post }, { hold, follow: true }); }, record);
 }
 
+/** clips that can wear a filter or a LUT */
+const takes = (p: Project, c: Clip | undefined) => !!c && (!!c.compound || !!c.sticker || !!c.fill || (!!c.mediaId && mediaOf(p, c)?.kind !== 'audio'));
+
+/** puts a LUT (.cube) on the selected clips, or on every clip; null takes it off. The strength they have stays */
+export async function applyLutFilter(lut: { id: string; name: string } | null, all = false, strength?: number) {
+  const { project } = S();
+  if (!project) return;
+  const ids = (all ? project.tracks.filter((t) => t.kind !== 'audio').flatMap((t) => t.clips).filter((c) => !c.sticker).map((c) => c.id) : selectedIds())
+    .filter((id) => takes(project, findClip(project, id)?.clip));
+  if (!ids.length) return S().showToast('LUT를 넣을 영상이나 사진을 선택하세요');
+  // one put in by an older version is a recoloured copy of the video: back to the original first
+  const old = new Map<string, number>();
+  for (const id of ids) {
+    const was = findClip(project, id)!.clip.lut;
+    if (!was) continue;
+    old.set(id, was.strength);
+    await setLut(id, null);
+  }
+  S().update((p) => {
+    for (const id of ids) {
+      const c = findClip(p, id)?.clip;
+      if (!c || c.lut) continue; // could not be taken off: a second LUT on top would be wrong
+      if (lut) c.filter.lut = { id: lut.id, name: lut.name, strength: strength ?? c.filter.lut?.strength ?? old.get(id) ?? 1 };
+      else delete c.filter.lut;
+    }
+  });
+}
+
 export function applyFilterPreset(preset: string | null, all = false) {
   const { project } = S();
   if (!project) return;
-  const takes = (p: Project, c: Clip | undefined) => !!c && (!!c.compound || !!c.sticker || !!c.fill || (!!c.mediaId && mediaOf(p, c)?.kind !== 'audio'));
   if (all) {
     S().update((p) => {
       for (const t of p.tracks) if (t.kind !== 'audio') for (const c of t.clips) if (!c.sticker && takes(p, c)) c.filter.preset = preset;

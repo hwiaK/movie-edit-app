@@ -19,6 +19,7 @@ import { Icon } from './icons';
 import { ASR_LANGS, ASR_MODELS, autoCaptions } from '../lib/captions';
 import { SaveTemplatePanel } from './TemplatePanels';
 import { TtsTab } from './TtsPanel';
+import { LutSection } from './LutPanel';
 import { BoardTab } from './BoardPanel';
 import { BackgroundTab } from './BackgroundPanel';
 import { applyClipFx, clearClipFx, CLIP_FX, CLIP_FX_GROUPS } from '../lib/clipFx';
@@ -475,6 +476,8 @@ function FilterTab() {
   return (
     <div>
       <p className="hint">영상이나 사진 클립을 선택하고 필터를 고르세요. 세기는 오른쪽 패널에서 조절해요.</p>
+      <LutSection />
+      <h4>기본 필터</h4>
       <div className="preset-grid">
         <button className={`filter-item ${!current ? 'active' : ''}`} onClick={() => applyFilterPreset(null)}>
           <span className="filter-swatch" style={{ background: '#444' }}>없음</span><small>원본</small>
