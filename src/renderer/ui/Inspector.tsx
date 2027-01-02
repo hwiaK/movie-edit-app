@@ -965,7 +965,7 @@ function ProjectSection({ project }: { project: Project }) {
           <li><b>자르기</b> <kbd>⌘B</kbd> 재생 위치 · <kbd>⇧⌘B</kbd> 모든 트랙 · <kbd>⌥[</kbd><kbd>⌥]</kbd> 앞/뒤 잘라내기</li>
           <li><b>넣기</b> (왼쪽 미디어 선택 후) <kbd>E</kbd> 뒤에 붙이기 · <kbd>W</kbd> 끼워넣기 · <kbd>Q</kbd> 위에 겹치기 · <kbd>D</kbd> 덮어쓰기</li>
           <li><b>클립</b> <kbd>V</kbd> 끄기/켜기 · <kbd>Delete</kbd> 삭제 · <kbd>⇧Delete</kbd> 빈자리 남기고 삭제 · <kbd>,</kbd><kbd>.</kbd> 1프레임 밀기 (메인은 앞뒤 클립이 맞춰져요)</li>
-          <li><b>편집</b> <kbd>⌘Z</kbd> · <kbd>⇧⌘Z</kbd> · <kbd>⌘X</kbd><kbd>⌘C</kbd><kbd>⌘V</kbd> · <kbd>⌘D</kbd> 복제</li>
+          <li><b>편집</b> <kbd>⌘Z</kbd> · <kbd>⇧⌘Z</kbd> · <kbd>⌘X</kbd><kbd>⌘C</kbd><kbd>⌘V</kbd> · <kbd>⌘D</kbd> 복제 · <kbd>⌘F</kbd> 글자 찾기·바꾸기</li>
           <li><b>기타</b> <kbd>⌘T</kbd> 디졸브 · <kbd>⌃T</kbd> 제목 · <kbd>⌃⇧T</kbd> 하단 자막 · <kbd>⌥F</kbd> 정지 화면 · <kbd>⌥W</kbd> 빈 화면 · <kbd>⌃=</kbd><kbd>⌃-</kbd> 볼륨</li>
           <li><b>보기</b> <kbd>⌘=</kbd><kbd>⌘-</kbd> 확대/축소 · <kbd>⇧Z</kbd> 전체 · <kbd>N</kbd> 스냅 · <kbd>S</kbd> 훑어보기 · <kbd>⇧⌘F</kbd> 전체 화면</li>
           <li><b>파일</b> <kbd>⌘I</kbd> 가져오기 · <kbd>⌘E</kbd> 내보내기 · <kbd>⌘S</kbd> 저장</li>
