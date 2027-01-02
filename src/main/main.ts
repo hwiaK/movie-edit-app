@@ -712,7 +712,7 @@ function registerIpc() {
   // and, from the same reading, which of those pieces are only air (breaths)
   const listenTo = async (file: string, what: 'levels' | 'hiss') => {
     const st = await fsp.stat(file);
-    const cache = (k: string) => path.join(dirs.cache(), `${k}-${hashKey(file, st.size, st.mtimeMs)}.bin`);
+    const cache = (k: string) => path.join(dirs.cache(), `${k}2-${hashKey(file, st.size, st.mtimeMs)}.bin`);
     const cacheFile = cache(what);
     if (fs.existsSync(cacheFile)) {
       const b = await fsp.readFile(cacheFile);
@@ -723,7 +723,7 @@ function registerIpc() {
     let carry: Buffer = Buffer.alloc(0);
     let sum = 0, n = 0;
     await new Promise<void>((resolve, reject) => {
-      const p = spawn(ffmpegPath(), ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', 'pipe:1'], { windowsHide: true });
+      const p = spawn(ffmpegPath(), ['-v', 'error', '-i', file, '-vn', '-af', 'aresample=async=1:first_pts=0', '-ac', '1', '-ar', String(RATE), '-f', 's16le', 'pipe:1'], { windowsHide: true });
       p.stdout.on('data', (chunk: Buffer) => {
         const buf = carry.length ? Buffer.concat([carry, chunk]) : chunk;
         const usable = buf.length - (buf.length % 2);
@@ -761,7 +761,7 @@ function registerIpc() {
     let carry: Buffer = Buffer.alloc(0);
     let cur = 0, n = 0;
     await new Promise<void>((resolve) => {
-      const p = spawn(ffmpegPath(), ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', 'pipe:1'], { windowsHide: true });
+      const p = spawn(ffmpegPath(), ['-v', 'error', '-i', file, '-vn', '-af', 'aresample=async=1:first_pts=0', '-ac', '1', '-ar', String(RATE), '-f', 's16le', 'pipe:1'], { windowsHide: true });
       p.stdout.on('data', (chunk: Buffer) => {
         const buf = carry.length ? Buffer.concat([carry, chunk]) : chunk;
         const usable = buf.length - (buf.length % 2);

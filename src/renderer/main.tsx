@@ -15,6 +15,7 @@ import { parseBoardText } from './lib/boardParse';
 import { defaultBoard } from './lib/boards';
 import { shortProject } from './lib/shorts';
 import * as autoedit from './lib/autoedit';
+import * as captionLines from './lib/captionLines';
 import * as transcript from './lib/transcript';
 import './styles/app.css';
 
@@ -24,7 +25,7 @@ import './styles/app.css';
 (window as unknown as { __moaCollectAudio: unknown }).__moaCollectAudio = collectAudio;
 (window as unknown as { __moaCaptions: unknown }).__moaCaptions = { autoCaptions, useTestRecognizer };
 (window as unknown as { __moaShorts: unknown }).__moaShorts = { shortProject };
-(window as unknown as { __moaAutoEdit: unknown }).__moaAutoEdit = { ...autoedit, ...transcript };
+(window as unknown as { __moaAutoEdit: unknown }).__moaAutoEdit = { ...autoedit, ...transcript, ...captionLines };
 (window as unknown as { __moaBeats: unknown }).__moaBeats = beats;
 (window as unknown as { __moaBoards: unknown }).__moaBoards = { parseBoardText, defaultBoard };
 (window as unknown as { __moaStickers: unknown }).__moaStickers = () => [...STICKERS, ...STICKERS_3D].map((s) => ({ id: s.id, url: stickerUrl(s.id) }));

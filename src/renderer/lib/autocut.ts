@@ -84,7 +84,8 @@ function hissOf(db: Float32Array) {
 /**
  * parts of [a, b) (frame indices) to keep.
  * words: optional, frames (same indexing as db) where captions say someone talks; short sounds outside them are dropped.
- * spoken: optional, frames where a word was heard (exact word times): quiet word starts and endings there are kept.
+ * spoken: optional, 1 = beside a word that was heard (exact word times), 2 = the word itself: quiet word starts and endings
+ *   there are kept.
  * hiss: optional, frames that are only air: breaths right beside or between words are cut too.
  */
 export function keptRanges(db: Float32Array, a: number, b: number, strength: CutStrength, words?: Uint8Array | null, spoken?: Uint8Array, hiss?: Uint8Array | null): [number, number][] {
@@ -107,8 +108,9 @@ export function keptRanges(db: Float32Array, a: number, b: number, strength: Cut
     raw = raw.filter(([s, e]) => e - s >= n(NOWORD_LEN) || words!.subarray(s + a, e + a).some((x) => x > 0) || missed.some((m) => s >= m[0] && e <= m[1]));
   }
   if (words && spoken) {
-    // a word fades in and out below the line ("…ㅂ니다"): follow it down to just above the room noise, 0.3 s at most
-    const low = Math.min(thr, Math.max(floor + 4, floor + (loud - floor) * 0.18));
+    // a word fades in and out below the line ("…ㅂ니다"): follow it down a little, 0.3 s at most. (Not
+    // down to the room noise: in a quiet room that is 20 dB lower, and the echo of every word stayed as a pause.)
+    const low = Math.min(thr, Math.max(floor + 4, floor + (loud - floor) * 0.18, thr - 4));
     const more = (i: number) => i >= 0 && i < mask.length && (db[i + a] ?? -200) > low && spoken[i + a] > 0;
     for (const r of raw) {
       for (let k = 0; k < n(0.3) && more(r[0] - 1); k++) r[0]--;
@@ -124,10 +126,10 @@ export function keptRanges(db: Float32Array, a: number, b: number, strength: Cut
   if (!spoken) {
     // without exact word times: follow a fading word ending ("…ㅂ니다") down below the line, as long as it only gets quieter
     const room = Array.from(db.subarray(a, b)).sort((x, y) => x - y)[Math.floor((b - a) * 0.3)] ?? -90;
-    const low = Math.max(thr - 12, room + 6);
+    const low = Math.max(thr - 6, room + 6);
     for (const r of voiced) {
       let m = Infinity;
-      for (let k = 0; k < n(0.6) && r[1] < b - a && db[r[1] + a] > low && db[r[1] + a] <= m + 3; k++) { m = Math.min(m, db[r[1] + a]); r[1]++; }
+      for (let k = 0; k < n(0.3) && r[1] < b - a && db[r[1] + a] > low && db[r[1] + a] <= m + 3; k++) { m = Math.min(m, db[r[1] + a]); r[1]++; }
       for (let k = 0; k < n(0.25) && r[0] > 0 && db[r[0] - 1 + a] > low; k++) r[0]--;
     }
   }
@@ -166,7 +168,7 @@ export function keptRanges(db: Float32Array, a: number, b: number, strength: Cut
       const cut: [number, number] | null =
         strength !== 'loose' && e - s >= n(0.24) && air > (e - s) / 2 ? [s + n(0.06), e - n(0.1)]
         : e - s >= n(strength === 'loose' ? 0.75 : 0.3) && kept.some(([x, y]) => x < s0 && e < y) ? [s + n(0.1), e - n(0.15)] : null;
-      if (cut && !(spoken && spoken.subarray(cut[0] + a, cut[1] + a).some((x) => x > 0))) cuts.push(cut);
+      if (cut && !(spoken && spoken.subarray(cut[0] + a, cut[1] + a).some((x) => x > 1))) cuts.push(cut);
     }
     const mk = n(MIN_KEEP), out: [number, number][] = [];
     for (const [s, e] of kept) {

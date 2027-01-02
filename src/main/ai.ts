@@ -71,22 +71,31 @@ async function askGemini(prompt: string) {
   const names = ((await list.json()) as { models?: { name: string }[] }).models?.map((m) => m.name.replace('models/', '')) ?? [];
   const flash = names.map((n) => ({ n, v: /^gemini-(\d+(?:\.\d+)?)-flash$/.exec(n)?.[1] })).filter((x) => x.v).sort((a, b) => +b.v! - +a.v!).slice(0, 3);
   let err = new Error('nomodel');
-  for (const { n } of flash) {
-    const r = await fetch(`${GEMINI}/models/${n}:generateContent`, {
-      method: 'POST', headers, signal: AbortSignal.timeout(280_000),
-      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json' } }),
-    });
-    if (r.ok) {
-      const j = await r.json() as { candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
-      const c = j.candidates?.[0];
-      const text = c?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? '').join('') ?? '';
-      if (!text) throw new Error('refusal');
-      if (c?.finishReason === 'MAX_TOKENS') throw new Error('parse');
-      return text;
+  for (let round = 0; round < 2; round++) {
+    let wait = Infinity;
+    for (const { n } of flash) {
+      const r = await fetch(`${GEMINI}/models/${n}:generateContent`, {
+        method: 'POST', headers, signal: AbortSignal.timeout(280_000),
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json' } }),
+      });
+      if (r.ok) {
+        const j = await r.json() as { candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+        const c = j.candidates?.[0];
+        const text = c?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? '').join('') ?? '';
+        if (!text) throw new Error('refusal');
+        if (c?.finishReason === 'MAX_TOKENS') throw new Error('parse');
+        return text;
+      }
+      const body = await r.clone().text().catch(() => '');
+      err = await fail(r);
+      // no free use, gone, or too busy just now: try the model before it
+      if (r.status !== 429 && r.status !== 404 && r.status !== 503) throw err;
+      const secs = /"retryDelay":\s*"([\d.]+)s"/.exec(body)?.[1];
+      if (secs) wait = Math.min(wait, +secs);
     }
-    err = await fail(r);
-    // a model without free use, or gone: try the one before it
-    if (r.status !== 429 && r.status !== 404) break;
+    // only so many questions a minute are free: a long video asks several in a row
+    if (wait > 65) break;
+    await new Promise((res) => setTimeout(res, (wait + 1) * 1000));
   }
   throw err;
 }
