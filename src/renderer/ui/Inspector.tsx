@@ -10,7 +10,7 @@ import { AnimProp, BoxShape, Clip, MaskSpec, Project, TextStyle } from '../model
 import {
   ANIMATIONS_IN, ANIMATIONS_OUT, ASPECTS, EFFECT_GROUPS, EFFECTS, FILTER_PRESETS, TEXT_PRESETS, TRANSITIONS, defaultFilter,
 } from '../model/defaults';
-import { closeGaps, findClip, maxDuration, mediaOf, prevAdjacent, resolveOverlaps, followMain } from '../model/ops';
+import { closeGaps, findClip, maxDuration, mediaOf, prevAdjacent, liftLonger, followMain } from '../model/ops';
 import { copyAttributes, openPasteAttributes } from '../lib/attributes';
 import { afterOf, beforeOf, blendsSound, standsStill } from '../model/transition';
 import { propValue, transitionDefaultDir } from '../render/compositor';
@@ -987,7 +987,10 @@ function DurationBox({ clip, project }: { clip: Clip; project: Project }) {
         if (!f) return;
         f.clip.duration = v;
         if (f.track === p.tracks.find((t) => t.kind === 'video')) { closeGaps(f.track); followMain(S().project!, p); }
-        else resolveOverlaps(f.track, clip.id);
+        else {
+          const was = S().past.at(-1);
+          liftLonger(p, clip.id, (was && findClip(was, clip.id)?.track.id) ?? f.track.id);
+        }
       }, false)} />
     </span>
   );

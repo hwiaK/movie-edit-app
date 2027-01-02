@@ -51,6 +51,43 @@ export function resolveOverlaps(t: Track, fixedId: string) {
   sortTrack(t);
 }
 
+/**
+ * after one clip was made longer on a layer: its neighbours stay where they are. Where it would run into one, it goes
+ * to the next row up (sounds: down), like Final Cut, and back to its own row `homeId` once it fits there again.
+ * Only clips joined to it by a transition still make room, so the transition is kept.
+ */
+export function liftLonger(p: Project, id: string, homeId: string) {
+  const f = findClip(p, id);
+  if (!f) return;
+  const c = f.clip;
+  const home = p.tracks.find((t) => t.id === homeId) ?? f.track;
+  const hits = (t: Track) => t.clips.filter((o) => o !== c && o.start < c.start + c.duration - 1e-4 && o.start + o.duration > c.start + 1e-4);
+  const clash = hits(home);
+  if (clash.length && f.track !== home && !hits(f.track).length) return;
+  let to = home;
+  if (clash.length) {
+    const next = home.clips.filter((o) => o !== c && o.start > c.start).sort((a, b) => a.start - b.start)[0];
+    if (c.transition || next?.transition) return resolveOverlaps(home, id);
+    const at = p.tracks.indexOf(home);
+    // the nearest row of the same kind with room; a row of another kind is not jumped over, so the layers keep their order
+    let row: Track | undefined;
+    for (const t of p.tracks.slice(at + 1)) {
+      if (t.kind !== home.kind) break;
+      if (!t.locked && !t.hidden === !home.hidden && !t.muted === !home.muted && !hits(t).length) { row = t; break; }
+    }
+    if (!row) {
+      row = { ...makeTrack(home.kind), muted: home.muted, hidden: home.hidden, height: home.height };
+      p.tracks.splice(at + 1, 0, row);
+    }
+    to = row;
+  }
+  if (to === f.track) return;
+  f.track.clips = f.track.clips.filter((o) => o !== c);
+  to.clips.push(c);
+  sortTrack(to);
+  cleanupTracks(p);
+}
+
 export function trackFor(p: Project, kind: TrackKind, preferId?: string | null): Track {
   if (preferId) {
     const t = p.tracks.find((x) => x.id === preferId && x.kind === kind);
