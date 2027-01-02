@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         model: [small, base, large-v3-turbo]
-        scene: [easy, hard]
+        scene: [easy, hard, flow]
     continue-on-error: ${{ matrix.model == 'base' }}
     steps:
       - uses: actions/checkout@v4

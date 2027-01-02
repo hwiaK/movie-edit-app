@@ -60,6 +60,8 @@ export function buildAudioMix(segs: AudioSegment[], duration: number, float: boo
     inputs.push('-ss', from.toFixed(4), '-t', (s.out - from + LEAD).toFixed(4), '-i', s.path);
     const len = (s.out - s.in) / s.speed; // length on the timeline
     const chain = [
+      // sound that starts a moment after the picture, or has a hole in it, keeps its place (as in the preview)
+      'aresample=async=1:first_pts=0',
       `atrim=start=${(s.in - from).toFixed(4)}:end=${(s.out - from).toFixed(4)}`,
       'asetpts=PTS-STARTPTS',
       `aformat=sample_rates=48000:channel_layouts=stereo${float ? ':sample_fmts=flt' : ''}`,

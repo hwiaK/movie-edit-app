@@ -3,7 +3,7 @@
 // Checks how exact the word times are and that nothing of the good sentences is lost.
 // "hard" is closer to a real recording: about two minutes, room noise, breaths, a line said softly, short stops in the
 // middle of a sentence, "음", a cue to the editor, a retake after a wrong word, and look-alike sentences that must stay.
-// usage: node scripts/autoedit-real-test.mjs [whisper model] [easy|hard] [gpu]      prints GitHub annotations in CI
+// usage: node scripts/autoedit-real-test.mjs [whisper model] [easy|hard|flow] [gpu]      prints GitHub annotations in CI
 // "gpu": a graphics chip in software writes it down and is broken off in the middle: the rest has to come all the same.
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -54,7 +54,20 @@ const HARD = [
   ['다음 시간에는 밤에 사진을 찍는 방법을 배워 보겠습니다.', 0.6, true],
   ['감사합니다.', 1.2, true],
 ];
-const SAY = scene === 'hard' ? HARD : EASY, voice = scene === 'hard' ? 'ai:M1' : 'ai:F1';
+// someone who hardly stops: the pieces given to the recogniser begin and end anywhere, and no pause shows where words are
+const FLOW = [
+  ['안녕하세요. 오늘은 통기타를 처음 배우는 분들을 위해 기본 자세를 알려 드리겠습니다.', 0.3],
+  ['의자에 앉을 때는 허리를 펴고 기타를 오른쪽 허벅지 위에 올려 주세요.', 0.2],
+  ['이때 기타의 머리가 아래로 내려가지 않게 살짝 들어 주는 것이 좋습니다.', 0.35],
+  ['왼손 엄지는 목 뒤쪽 가운데에 두고 나머지 손가락은 둥글게 세웁니다.', 0.2],
+  ['손가락이 누우면 옆에 있는 줄까지 건드려서 소리가 막히거든요.', 0.25],
+  ['그래서 처음에는 천천히 한 줄씩 눌러 보면서 소리를 확인해 보세요.', 0.3],
+  ['오른손은 힘을 빼고 손목으로 가볍게 내려 치면 됩니다.', 0.2],
+  ['팔 전체를 움직이면 금방 지치고 박자도 흔들리기 쉽습니다.', 0.3],
+  ['메트로놈을 느리게 켜고 하루에 십 분만 연습해도 충분해요.', 0.2],
+  ['일주일 정도 지나면 손끝이 단단해지고 코드도 편하게 잡힐 거예요.', 0.9],
+].map((x) => [...x, true]);
+const SAY = scene === 'hard' ? HARD : scene === 'flow' ? FLOW : EASY, voice = scene === 'hard' ? 'ai:M1' : 'ai:F1';
 const app = await electron.launch({ args: ['--no-sandbox', '--disable-gpu-sandbox', '--use-gl=swiftshader', '--disable-dev-shm-usage', ...(chip === 'gpu' ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'] : []), '.'], env: { ...process.env, MOA_USER_DATA: '/tmp/moa-aivoicedata' } });
 const win = await app.firstWindow();
 win.on('pageerror', (e) => say('warning', 'pageerror ' + e.message));
@@ -124,7 +137,7 @@ const r = await win.evaluate(async ([file, model]) => {
   const list = A.useAutoEdit.getState().list;
   const res = await A.applyEdit({ pauses: 'normal', captions: true, emphasis: false });
   const p = store.getState().project;
-  return { err: res, list, v: p.tracks.find((t) => t.kind === 'video').clips.map((c) => ({ i: c.in, d: c.duration })), caps: p.tracks.flatMap((t) => t.clips).filter((c) => c.text?.isCaption).map((c) => c.text.content) };
+  return { err: res, list, v: p.tracks.find((t) => t.kind === 'video').clips.map((c) => ({ i: c.in, d: c.duration })), at: p.tracks.find((t) => t.kind === 'video').clips.map((c) => c.start), lines: p.tracks.flatMap((t) => t.clips).filter((c) => c.text?.isCaption).map((c) => [c.start, c.text.content]), caps: p.tracks.flatMap((t) => t.clips).filter((c) => c.text?.isCaption).map((c) => c.text.content) };
 }, [`${D}/talk.mp4`, model]);
 ok(`transcribed (${model})`, !r.err, `${r.err ?? ''} ${((Date.now() - t0) / 1000).toFixed(0)}s for ${at.toFixed(0)}s of video`);
 if (chip === 'gpu') {
@@ -157,6 +170,13 @@ if (chip === 'gpu') {
   const left = truth.slice(0, -1).map((x, i) => share(x.e, truth[i + 1].s) * (truth[i + 1].s - x.e));
   ok('pauses short', left.every((x) => x < 0.5), left.map((x) => x.toFixed(2)).join(' '));
   say('notice', 'captions ' + r.caps.join(' | '));
+  // the first caption of every sentence that stays comes when the sentence is said (video seconds)
+  const src = (t) => { const k = r.v.findIndex((c, i) => t >= r.at[i] - 1e-6 && t < r.at[i] + c.d); return k < 0 ? -1 : r.v[k].i + t - r.at[k]; };
+  const starts = r.lines.map(([t, x]) => [src(t + 0.01), x]);
+  const late = truth.filter((x) => x.good).map((x) => { const c = starts.filter(([t]) => t > x.s - 1 && t < x.e).sort((a, b) => Math.abs(a[0] - x.s) - Math.abs(b[0] - x.s))[0]; return c ? c[0] - x.s : NaN; });
+  say('notice', 'caption minus voice ' + late.map((x) => x.toFixed(2)).join(' '));
+  const off = late.filter((x) => !(x < 0.25 && x > -0.35)).length;
+  ok('captions come with the voice', off <= (scene === 'flow' ? 2 : 1), `${off} of ${late.length} off`);
 }
 await app.close();
 process.exit(fails ? 1 : 0);

@@ -8,8 +8,10 @@ import { addTrack } from '../model/ops';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
 import { CUT_STRENGTHS, CutStrength, frameGaps, keptRanges, levelsOf, otherSounds, removeGaps, soundsFor, without } from './autocut';
 import { checkMissing } from './missing';
+import { HISS_N, isHiss } from '../../main/hiss';
 import { CaptionOptions, freeRecognizer, isInvented, recognize, speechRegions, WORD_MIN } from './captions';
-import { findMistakes, makeSentences, Sentence, settleRepeats, timedText, VideoKind, Word } from './transcript';
+import { captionLines } from './captionLines';
+import { findMistakes, joinUnfinished, makeSentences, Sentence, settleRepeats, timedText, VideoKind, Word } from './transcript';
 
 const S = () => useStore.getState();
 const HOP = 0.02, RATE = 16000;
@@ -25,6 +27,8 @@ interface Sound {
   edges: Set<number>;
   /** where a second recording (a guitar line) can be heard, timeline seconds */
   played?: [number, number][];
+  /** 20 ms pieces that are only air (breaths), see main/hiss.ts */
+  hiss?: Uint8Array;
 }
 interface State {
   projectId: string | null;
@@ -98,13 +102,14 @@ async function listen(p: Project): Promise<Sound | null> {
   if (!ranges.length) return null;
   const pcm = await window.moa.timelinePcm(projectDuration(p), segs);
   if (!pcm?.length) return null;
-  const hop = RATE * HOP, db = new Float32Array(Math.floor(pcm.length / hop));
+  const hop = RATE * HOP, db = new Float32Array(Math.floor(pcm.length / hop)), hiss = new Uint8Array(db.length);
   for (let i = 0; i < db.length; i++) {
     let s = 0;
     for (let k = i * hop; k < (i + 1) * hop; k++) s += pcm[k] * pcm[k];
     db[i] = 20 * Math.log10(Math.sqrt(s / hop) + 1e-7);
+    hiss[i] = isHiss(pcm.subarray(i * hop, i * hop + HISS_N)) ? 1 : 0;
   }
-  return { pcm, db, ranges, edges, played };
+  return { pcm, db, hiss, ranges, edges, played };
 }
 
 const frames = (s: Sound, r: { t0: number; t1: number }) => [Math.floor(r.t0 / HOP), Math.min(s.db.length, Math.ceil(r.t1 / HOP))] as const;
@@ -128,7 +133,7 @@ function runsIn(db: Float32Array, a: number, b: number, thr: number, loud: boole
 export function tightenWords(words: Word[], s: Sound): Word[] {
   const thr = s.ranges.map((r) => { const l = levelsOf(s.db, ...frames(s, r)); return { r, t: l.thr, loud: l.loud }; });
   const given = words.map((w) => ({ ...w }));
-  return given.map((w, i) => {
+  const out = given.map((w, i) => {
     const { t, loud: high } = thr.find((x) => w.s >= x.r.t0 - 0.1 && w.s <= x.r.t1) ?? thr[0];
     const loud = runsIn(s.db, Math.floor(w.s / HOP), Math.ceil(w.e / HOP), t, true);
     const joined: [number, number][] = [];
@@ -150,6 +155,17 @@ export function tightenWords(words: Word[], s: Sound): Word[] {
     const best = longest(own.length ? own : joined);
     return { t: w.t, s: Math.max(w.s, best[0] * HOP), e: Math.min(w.e, best[1] * HOP), from: w.s, to: w.e };
   });
+  // the first word after a pause is now and then timed too late: it starts where the talking starts
+  out.forEach((w, i) => {
+    const before = i ? out[i - 1].e : 0;
+    if (w.s - before < 0.1) return;
+    const { t } = thr.find((x) => w.s >= x.r.t0 - 0.1 && w.s <= x.r.t1) ?? thr[0];
+    const stop = Math.max(Math.ceil((before + 0.04) / HOP), Math.floor((w.s - 0.6) / HOP));
+    let at = Math.round(w.s / HOP);
+    for (let k = at - 1, still = 0; k >= stop && still < 3; k--) { if (s.db[k] > t && !s.hiss?.[k]) { at = k; still = 0; } else still++; }
+    w.s = Math.min(w.s, at * HOP);
+  });
+  return out;
 }
 
 /** step 1: listen to the video and write down what is said, with the time of every word */
@@ -174,7 +190,7 @@ export async function transcribe(opts: CaptionOptions, kind: VideoKind): Promise
     }).map((x, i) => ({ ...x, n: i + 1 }));
     if (!list.length) return '알아들은 말이 없어요.';
     findMistakes(list, kind);
-    useAutoEdit.getState().set({ projectId: p.id, sig: signature(p), kind, list, sound });
+    useAutoEdit.getState().set({ projectId: p.id, sig: signature(p), kind, list: joinUnfinished(list), sound });
     return null;
   } catch (e) {
     console.error(e);
@@ -238,11 +254,14 @@ export function planCuts(list: Sentence[], s: Sound, pauses: Pauses, fps: number
       // up to half a second past the word: its ending may be too soft for the line it was measured with
       spoken.fill(1, Math.max(0, Math.floor((w.s - 0.1) / HOP)), Math.ceil((w.e + 0.3) / HOP));
     }
+    for (const w of words) {
+      spoken.fill(2, Math.max(0, Math.floor(w.s / HOP)), Math.ceil(w.e / HOP));
+    }
     const quietGaps: [number, number][] = [];
     for (const r of s.ranges) {
       const [a, b] = frames(s, r);
       let pos = r.t0;
-      for (const [x, y] of keptRanges(s.db, a, b, pauses, near, spoken)) {
+      for (const [x, y] of keptRanges(s.db, a, b, pauses, near, spoken, s.hiss)) {
         if (x * HOP > pos + 1e-6) quietGaps.push([pos, Math.min(r.t1, x * HOP)]);
         pos = Math.max(pos, Math.min(r.t1, y * HOP));
       }
@@ -281,6 +300,9 @@ export async function ensureSound(): Promise<Sound | null> {
   }
 }
 
+/** letters in one caption line */
+export const captionWidth = (p: Project) => (p.height > p.width ? 16 : 26);
+
 export interface ApplyOptions { pauses: Pauses; captions: boolean; emphasis: boolean }
 
 /** last step: cut everything that is switched on, and add captions and big words. One undo takes it all back */
@@ -295,12 +317,12 @@ export async function applyEdit(o: ApplyOptions): Promise<string | null> {
   if (!kept.length) return '모든 문장이 자르기로 되어 있어요. 남길 문장을 켜 주세요.';
   // where a moment of the old timeline ends up
   const to = (t: number) => t - gaps.reduce((s, [a, b]) => s + Math.max(0, Math.min(t, b) - a), 0);
-  const maxChars = p0.height > p0.width ? 16 : 26;
   const lines: { s: number; e: number; text: string }[] = [];
   if (o.captions) for (const x of kept) {
-    let cur: (typeof lines)[0] | null = null;
-    for (const w of timedText(x)) {
-      if (cur && (cur.text + ' ' + w.text).length <= maxChars) { cur.text += ' ' + w.text; cur.e = to(w.e); } else lines.push((cur = { s: to(w.s), e: to(w.e), text: w.text }));
+    for (const l of captionLines(timedText(x), captionWidth(p0))) {
+      // a touch early reads better than late, but not over the line before
+      const s = Math.max(lines[lines.length - 1]?.e ?? 0, to(l.s) - 0.06);
+      lines.push({ s, e: Math.max(s, to(l.e)), text: l.text });
     }
   }
   // each line stays until the next one comes, unless there is a real pause

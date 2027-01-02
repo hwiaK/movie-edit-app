@@ -3,8 +3,8 @@ import { create } from 'zustand';
 import { useStore } from '../model/store';
 import { fmtTime } from '../lib/util';
 import { ASR_LANGS, ASR_MODELS } from '../lib/captions';
-import { applyEdit, ensureSound, forget, Pauses, planCuts, recheck, resume, transcribe, useAutoEdit } from '../lib/autoedit';
-import { applyAnswer, buildPrompts, parseAnswer, Sentence, VideoKind, WHY } from '../lib/transcript';
+import { applyEdit, captionWidth, ensureSound, forget, Pauses, planCuts, recheck, resume, transcribe, useAutoEdit } from '../lib/autoedit';
+import { applyAnswer, buildPrompts, corrected, parseAnswer, parseTopic, reflow, Sentence, Topic, topicPrompt, VideoKind, WHY } from '../lib/transcript';
 import { missingText, relinkMissing, useMissing } from '../lib/missing';
 import { Icon } from './icons';
 
@@ -181,9 +181,9 @@ function Row({ x }: { x: Sentence }) {
       <div className="ae-text">
         {typing ? (
           <input autoFocus defaultValue={x.text} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur(); }}
-            onBlur={(e) => { const v = e.target.value.trim(); setTyping(false); if (v && v !== x.text) edit(x.n, (y) => { y.text = v; }); }} />
+            onBlur={(e) => { const v = e.target.value.trim(); setTyping(false); if (v && v !== x.text) edit(x.n, (y) => { y.text = v; y.brk = undefined; }); }} />
         ) : (
-          <span className="ae-say" title={x.text !== x.heard ? `들린 대로: ${x.heard}` : '눌러서 글자 고치기'} onClick={() => setTyping(true)}>{x.text}{x.text !== x.heard && <em>고침</em>}</span>
+          <span className="ae-say" title={x.text !== x.heard ? `들린 대로: ${x.heard}` : '눌러서 글자 고치기'} onClick={() => setTyping(true)}>{x.text}{corrected(x) && <em>고침</em>}</span>
         )}
         <div className="ae-tags">
           {x.cut && <span className={cut ? 'on' : ''}>{cut ? '자름' : '확인해 보세요'}: {x.cut.note || (cut || x.cut.why !== 'retake' ? WHY[x.cut.why] : '뒤에 비슷한 말이 있음')}</span>}
@@ -229,6 +229,9 @@ const ERRORS: Record<string, string> = {
 };
 const errText = (e: string) => ERRORS[e] ?? `AI 오류: ${e}`;
 
+interface Used { fix: number; cut: number; emph: number; read: number; asked: number }
+const NONE: Used = { fix: 0, cut: 0, emph: 0, read: 0, asked: 0 };
+
 function AiBox({ list, kind }: { list: Sentence[]; kind: VideoKind }) {
   const [way, setWay] = useState<Way>(() => pref('moa.autoEditWay', 'chatgpt') as Way);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -239,7 +242,13 @@ function AiBox({ list, kind }: { list: Sentence[]; kind: VideoKind }) {
   useEffect(() => setDone([]), [kind]);
   const choose = (w: Way) => { setWay(w); setMsg(null); localStorage.setItem('moa.autoEditWay', w); };
 
-  /** puts one answer in the list; false when it can't be read */
+  const width = useStore((s) => captionWidth(s.project!));
+  // what the video is about, in the user's words: kept with the project
+  const hintKey = 'moa.autoEditHint.' + useStore((s) => s.project!.id);
+  const [hint, setHint] = useState(() => pref(hintKey, ''));
+  const about: Topic = { hint: hint.trim() || undefined };
+
+  /** puts one answer in the list; null when it can't be read */
   const take = (raw: string, range?: { from: number; to: number }) => {
     const ans = parseAnswer(raw);
     if (!ans) return null;
@@ -248,22 +257,40 @@ function AiBox({ list, kind }: { list: Sentence[]; kind: VideoKind }) {
     useAutoEdit.getState().set({ list: next });
     return { ans, used };
   };
-  const sum = { fix: 0, cut: 0, emph: 0 };
-  const report = (u: typeof sum) => setMsg({ ok: true, text: `AI가 글자 ${u.fix}문장을 고치고, 자를 곳 ${u.cut}군데와 강조할 말 ${u.emph}개를 골랐어요. 아래에서 확인해 주세요.` });
+  /** when every part has been answered: put the sentences together the way the AI read them */
+  const settle = () => useAutoEdit.getState().set({ list: reflow(useAutoEdit.getState().list) });
+  const report = (u: Used) => {
+    const size = useAutoEdit.getState().list.length, left = u.read ? Math.max(0, u.asked - u.read) : 0;
+    const note = left ? ` ${left}문장은 AI가 빠뜨렸거나 뜻을 바꿔 써서 받아쓴 그대로 뒀어요.` : '';
+    setMsg({ ok: true, text: `AI가 ${u.read ? `${u.read}문장을 읽고 ` : ''}글자 ${u.fix}문장을 고치고, 자를 곳 ${u.cut}군데와 강조할 말 ${u.emph}개를 골랐어요. 지금은 ${size}문장이에요.${note} 아래에서 확인해 주세요.` });
+  };
 
   const ask = async (provider: string, model?: string) => {
     setMsg(null);
-    const parts = buildPrompts(useAutoEdit.getState().list, kind, true, provider === 'ollama' ? 6000 : 40000);
-    const u = { ...sum };
+    const list = useAutoEdit.getState().list, local = provider === 'ollama';
+    // short enough to be read line by line; a small AI on this computer manages less
+    const size = local ? 4000 : 9000;
+    const build = (t: Topic) => buildPrompts(list, kind, true, size, t, width);
+    let parts = build(about);
+    const u = { ...NONE, asked: list.length };
     try {
+      if (parts.length > 1 && !local) {
+        setAsking('AI가 무슨 영상인지 먼저 읽는 중…');
+        const r = await window.moa.aiAsk(provider, topicPrompt(list, about.hint), model);
+        if (!alive.current) return;
+        if (r.error && r.error !== 'parse' && r.error !== 'refusal') { setMsg({ ok: false, text: errText(r.error) }); return; }
+        const t = r.text ? parseTopic(r.text) : null;
+        if (t) parts = build({ ...t, hint: about.hint });
+      }
       for (const p of parts) {
         setAsking(`AI가 읽는 중… ${parts.length > 1 ? `${p.part}/${p.of}` : ''}`);
         const r = await window.moa.aiAsk(provider, p.prompt, model);
         if (!alive.current) return;
         const got = r.text ? take(r.text, p) : null;
-        if (!got) { setMsg({ ok: false, text: errText(r.error ?? 'parse') }); return; }
-        u.fix += got.used.fix; u.cut += got.used.cut; u.emph += got.used.emph;
+        if (!got) { setMsg({ ok: false, text: errText(r.error ?? 'parse') + (p.part > 1 ? ` (${p.of}개 중 ${p.part - 1}개까지는 고쳐 두었어요.)` : '') }); return; }
+        u.fix += got.used.fix; u.cut += got.used.cut; u.emph += got.used.emph; u.read += got.used.read;
       }
+      settle();
       report(u);
     } finally {
       if (alive.current) setAsking('');
@@ -276,9 +303,11 @@ function AiBox({ list, kind }: { list: Sentence[]; kind: VideoKind }) {
         <b>AI에게 맥락 봐 달라고 하기</b>
         <span className="hint">잘못 받아쓴 단어를 고치고, 틀린 말과 강조할 말을 골라요. 글만 보내고 영상은 보내지 않아요. 건너뛰어도 돼요.</span>
       </div>
+      <input className="ae-hint" placeholder="무슨 영상인지, 자주 나오는 말 (선택) 예: 통기타 강의, 타브 악보, 프렛, 펜타토닉" value={hint} disabled={!!asking}
+        onChange={(e) => { setHint(e.target.value); localStorage.setItem(hintKey, e.target.value); }} onKeyDown={(e) => e.stopPropagation()} />
       <div className="seg">{WAYS.map((w) => <button key={w.id} className={way === w.id ? 'on' : ''} disabled={!!asking} onClick={() => choose(w.id)}>{w.name}</button>)}</div>
       {way === 'chatgpt' && <ChatgptWay asking={asking} ask={ask} setMsg={setMsg} />}
-      {way === 'paste' && <PasteWay list={list} kind={kind} done={done} setDone={setDone} take={take} report={report} setMsg={setMsg} />}
+      {way === 'paste' && <PasteWay list={list} kind={kind} about={about} width={width} settle={settle} done={done} setDone={setDone} take={take} report={report} setMsg={setMsg} />}
       {way === 'key' && <KeyWay asking={asking} ask={ask} />}
       {way === 'local' && <LocalWay asking={asking} ask={ask} setMsg={setMsg} />}
       {msg && <p className={`hint ${msg.ok ? 'good' : 'err'}`}>{msg.text}</p>}
@@ -344,13 +373,13 @@ function ChatgptWay({ asking, ask, setMsg }: AskProps & { setMsg: (m: Msg) => vo
   );
 }
 
-function PasteWay({ list, kind, done, setDone, take, report, setMsg }: {
-  list: Sentence[]; kind: VideoKind; done: number[]; setDone: (d: number[]) => void;
-  take: (raw: string, range?: { from: number; to: number }) => { ans: { part?: number }; used: { fix: number; cut: number; emph: number } } | null;
-  report: (u: { fix: number; cut: number; emph: number }) => void; setMsg: (m: Msg) => void;
+function PasteWay({ list, kind, about, width, settle, done, setDone, take, report, setMsg }: {
+  list: Sentence[]; kind: VideoKind; about: Topic; width: number; settle: () => void; done: number[]; setDone: (d: number[]) => void;
+  take: (raw: string, range?: { from: number; to: number }) => { ans: { part?: number }; used: Omit<Used, 'asked'> } | null;
+  report: (u: Used) => void; setMsg: (m: Msg) => void;
 }) {
-  const key = list.length + kind;
-  const parts = useMemo(() => buildPrompts(list, kind, true, 12000), [key]);
+  const key = list.length + kind + width + (about.hint ?? '');
+  const parts = useMemo(() => buildPrompts(list, kind, true, 9000, about, width), [key]);
   const [at, setAt] = useState(0);
   const [copied, setCopied] = useState(false);
   const [text, setText] = useState('');
@@ -372,7 +401,8 @@ function PasteWay({ list, kind, done, setDone, take, report, setMsg }: {
     setDone(d);
     const next = parts.findIndex((p) => !d.includes(p.part));
     if (next >= 0) setAt(next);
-    report(got.used);
+    else { settle(); setDone([]); setAt(0); }
+    report({ ...got.used, asked: mine.to - mine.from + 1 });
   };
   const paste = async () => {
     const t = await window.moa.clipboardText();

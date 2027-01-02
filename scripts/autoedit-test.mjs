@@ -154,6 +154,17 @@ const unit = await win.evaluate(() => {
       return l.map((x) => `${x.cut?.on ? 'C' : '-'}${x.heard}@${x.s}`).join('/');
     })(),
     parse: [parseAnswer('네! 여기 있어요 {참고}\n```json\n{"part":1,"fix":[],"cut":[{"n":"3","part":"","why":"중복 } 문장"},],"emph":[]}\n```\n도움이 되셨길')?.cut.length, parseAnswer('{“fix”: [], “cut”: [{“n”: 2, “why”: “x”}]}')?.cut[0].n, parseAnswer('없어요')],
+    // what the AI sends back: every line, corrected, with places to break, and lines that belong together
+    ai: (() => {
+      const { applyAnswer, reflow, timedText, captionLines } = window.__moaAutoEdit;
+      const l = mk(['에프 코두를 자브면 소리가 나는데', '줄이 안 울려요 그럼 손목을 조금 내려 주세요', '이건 그대로 둡니다.']);
+      const used = applyAnswer(l, parseAnswer(JSON.stringify({ part: 1, lines: [{ n: 1, text: 'F 코드를 잡으면 / 소리가 나는데', next: true }, { n: 2, text: '줄이 안 울려요. 그럼 손목을 / 조금 내려 주세요.' }, { n: 3, text: '완전히 새로 지어낸 다른 이야기를 길게 씁니다.' }], cut: [], emph: [] })));
+      const r = reflow(l);
+      return { used, text: r.map((x) => `${x.n} ${x.text}`), last: r[1].s > r[0].e && r[1].words[0].t.trim(), lines: r.flatMap((x) => captionLines(timedText(x), 26).map((y) => y.text)) };
+    })(),
+    joined: (() => { const l = mk(['이제 손목을', '조금만 내려 주세요.', '좋아요.']); findMistakes(l, 'lesson'); return window.__moaAutoEdit.joinUnfinished(l).map((x) => `${x.n} ${x.heard}`).join('/'); })(),
+    breaks: ['그래서 왼손 검지를 이용해서 첫 번째 줄을 눌러 주시면 소리가 훨씬 깨끗하게 날 수 있습니다.', '기타를 처음 배우는 분들이 제일 많이 하는 실수가 바로 이겁니다.'].map((t) => window.__moaAutoEdit.captionLines(t.split(' ').map((text, i) => ({ text, s: i * 0.3, e: i * 0.3 + 0.28 })), 26).map((x) => x.text)),
+    topic: [window.__moaAutoEdit.parseTopic('```json\n{"topic":"기타","terms":["타브"],"wrong":[{"heard":"탑","right":"타브"},{"heard":1}]}\n```'), buildPrompts(mk(['탑을 보세요.']), 'lesson', true, 600, { hint: '통기타', terms: ['타브'], wrong: [{ heard: '탑', right: '타브' }] })[0].prompt],
     parts: buildPrompts(mk(Array.from({ length: 60 }, (_, i) => `문장 번호 ${i} 입니다 그래서 이렇게 말합니다.`)), 'info', true, 600).map((p) => [p.from, p.to]),
   };
 });
@@ -170,7 +181,21 @@ ok('a sound after the pause goes to the word after it', unit.over === Array(2).f
 ok('English "-ing" is no NG', !/[Cm]/.test(unit.english), unit.english);
 ok('same point much later: only shown', /m0$/.test(unit.far) && !/C/.test(unit.far), unit.far);
 ok('answers with chatter, commas, curly quotes', unit.parse[0] === 1 && unit.parse[1] === 2 && unit.parse[2] === null, JSON.stringify(unit.parse));
+ok('AI: words corrected, invented line refused', unit.ai.used.fix === 2 - 1 && unit.ai.used.read === 2 && unit.ai.used.skipped === 1 && unit.ai.text[0].includes('F 코드를 잡으면'), JSON.stringify(unit.ai));
+ok('AI: lines joined and split at the ends of sentences', unit.ai.text.length === 3 && unit.ai.text[0].endsWith('울려요.') && unit.ai.text[1] === '2 그럼 손목을 조금 내려 주세요.' && unit.ai.last === '그럼');
+ok('a stop in the middle of a sentence does not end it', unit.joined === '1 이제 손목을 조금만 내려 주세요./2 좋아요.', unit.joined);
+ok('caption lines end at natural places', unit.breaks.flat().every((x) => x.length <= 26 && x.length > 5 && !/(첫|번째|제일|훨씬|바로|배우는)$/.test(x) && !/^(수|주시면|번째|줄을|있습니다)/.test(x)), JSON.stringify(unit.breaks));
+ok('topic and terms go into the question', unit.topic[0].wrong.length === 1 && /통기타/.test(unit.topic[1]) && /탑 → 타브/.test(unit.topic[1]), JSON.stringify(unit.topic[0]));
 ok('long transcript is split without gaps', unit.parts.length > 2 && unit.parts.every((p, i) => i === 0 || p[0] === unit.parts[i - 1][1] + 1), JSON.stringify(unit.parts));
+
+// --- a file whose sound begins half a second after its picture: a beep 1 s into the sound is at 1.5 s of the video
+ff('-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=6', '-itsoffset', '0.5', '-f', 'lavfi', '-i', "aevalsrc='0.5*sin(2*PI*440*t)*between(t,1,1.2)':s=48000:d=5", '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', `${D}/late.mp4`);
+const beep = await win.evaluate(async (f) => {
+  const first = (v, hop, lim) => v.findIndex((x) => x > lim) * hop;
+  const seg = (a) => ({ path: f, in: a, out: 5, start: 0, speed: 1, volume: 1, fadeIn: 0, fadeOut: 0 });
+  return [first(await window.moa.timelinePcm(6, [seg(0)]), 1 / 16000, 0.1), 1 + first(await window.moa.timelinePcm(6, [seg(1)]), 1 / 16000, 0.1), first(await window.moa.levels(f), 0.02, -20)];
+}, `${D}/late.mp4`);
+ok('sound that starts late in the file keeps its place', beep.every((x) => Math.abs(x - 1.5) < 0.05), beep.map((x) => x.toFixed(2)).join(' '));
 
 // --- the whole way
 await win.evaluate(async ([file, truth]) => {

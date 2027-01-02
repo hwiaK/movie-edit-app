@@ -5,6 +5,8 @@ import { useStore } from '../model/store';
 import { addTrack } from '../model/ops';
 import { defaultText, makeClip, projectDuration, TEXT_PRESETS } from '../model/defaults';
 import { collectAudio } from '../render/exporter';
+import { levelsOf } from './autocut';
+import { captionLines, spreadWords } from './captionLines';
 
 const S = () => useStore.getState();
 
@@ -89,26 +91,6 @@ async function loadModel(id: string, onProgress: (p: number, label: string) => v
   else r = await tryLoad('wasm');
   loaded = { id, ...r };
   return loaded;
-}
-
-/** splits a long sentence into caption-sized lines, sharing its time by length */
-function splitLine(text: string, start: number, end: number, maxChars: number) {
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let cur = '';
-  for (const w of words) {
-    if (cur && (cur + ' ' + w).length > maxChars) { lines.push(cur); cur = w; } else cur = cur ? cur + ' ' + w : w;
-  }
-  if (cur) lines.push(cur);
-  const total = lines.reduce((s, l) => s + l.length, 0) || 1;
-  const out: { start: number; end: number; text: string }[] = [];
-  let t = start;
-  for (const l of lines) {
-    const d = ((end - start) * l.length) / total;
-    out.push({ start: t, end: t + d, text: l });
-    t += d;
-  }
-  return out;
 }
 
 /**
@@ -347,7 +329,11 @@ export async function autoCaptions(opts: CaptionOptions) {
     const items = await recognize(pcm, opts, false, busy);
     if (!items.length) return S().showToast('알아들은 말이 없어요');
     const maxChars = project.height > project.width ? 16 : 26;
-    const lines = items.flatMap((it) => splitLine(it.text, it.start, it.end, maxChars));
+    // the phrase times are rough: start each line where the sound of it starts
+    const db = new Float32Array(Math.floor(pcm.length / 320));
+    for (let i = 0; i < db.length; i++) { let q = 0; for (let k = i * 320; k < (i + 1) * 320; k++) q += pcm[k] * pcm[k]; db[i] = 20 * Math.log10(Math.sqrt(q / 320) + 1e-7); }
+    const { thr } = levelsOf(db, 0, db.length);
+    const lines = items.flatMap((it) => captionLines(spreadWords(it.text, it.start, it.end, (i) => db[i] > thr), maxChars)).map((l) => ({ text: l.text, start: l.s, end: l.e + 0.1 }));
     S().update((p) => {
       const tr = addTrack(p, 'text', '자막');
       const preset = TEXT_PRESETS.find((x) => x.id === 'caption')!;
